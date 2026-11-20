@@ -21,15 +21,38 @@ import {
 } from "../../components/license/types";
 import { gapiRequest, GapiError } from "./core";
 
+const parseCloudRunLocationFromName = (name?: string): string | undefined => {
+  if (!name) return undefined;
+  const match = name.match(/\/locations\/([^/]+)/);
+  return match?.[1];
+};
+
 export const listCloudRunServices = async (config: Config, region: string): Promise<{ services?: CloudRunService[] }> => {
   const url = `https://${region}-run.googleapis.com/v2/projects/${config.projectId}/locations/${region}/services`;
-  return gapiRequest<{ services?: CloudRunService[] }>(url, "GET", config.projectId);
+  const res = await gapiRequest<{ services?: CloudRunService[] }>(url, "GET", config.projectId);
+  if (!res?.services) {
+    return res;
+  }
+  return {
+    ...res,
+    services: res.services.map((service) => ({
+      ...service,
+      location: service.location || parseCloudRunLocationFromName(service.name) || region,
+    })),
+  };
 };
 
 export const getCloudRunService = async (name: string, config: Config) => {
-  const region = name.split("/")[3];
+  const region = parseCloudRunLocationFromName(name) || name.split("/")[3];
   const url = `https://${region}-run.googleapis.com/v2/${name}`;
-  return gapiRequest<CloudRunService>(url, "GET", config.projectId);
+  const service = await gapiRequest<CloudRunService>(url, "GET", config.projectId);
+  if (!service) {
+    return service;
+  }
+  return {
+    ...service,
+    location: service.location || parseCloudRunLocationFromName(service.name) || region,
+  };
 };
 
 export const deleteCloudRunService = async (name: string, config: Config): Promise<Record<string, unknown>> => {
@@ -686,7 +709,7 @@ export const fetchGroupLicensingRunReport = async ({
         );
       } catch (schedErr) {
         // Cloud Scheduler job lookup is optional enrichment when Cloud Run logs are empty
-        console.debug("Could not read Cloud Scheduler job status during report poll:", schedErr);
+        console.warn("Could not read Cloud Scheduler job status during report poll:", schedErr);
       }
     }
 

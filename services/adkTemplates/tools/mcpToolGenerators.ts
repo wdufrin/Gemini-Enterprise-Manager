@@ -2,10 +2,33 @@ import { AdkAgentConfig } from "../types";
 
 export const generateMcpToolsets = (config: AdkAgentConfig, isV2: boolean): string => {
   let code = "";
+  const allowAdcFallback = Boolean(config.allowAdcFallback);
   if (!isV2) {
+    const adcFallbackBlock = allowAdcFallback
+      ? `    # 2. Fallback to Application Default Credentials (ADC)
+    try:
+        import google.auth
+        import google.auth.transport.requests
+        adc_creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if not adc_creds.valid:
+            adc_creds.refresh(google.auth.transport.requests.Request())
+        if adc_creds.token:
+            logger.info("Using Application Default Credentials (ADC) as fallback for MCP call.")
+            headers["Authorization"] = f"Bearer {adc_creds.token}"
+            return headers
+    except Exception as e:
+        logger.warning(f"Failed to acquire ADC fallback credentials: {e}")
+
+    return headers`
+      : `    # 2. Strict End-User Authentication (ADC Fallback Disabled)
+    raise PermissionError(
+        "Authentication required: no valid end-user OAuth token found in context "
+        "and ADC service account fallback is disabled (allowAdcFallback=False)."
+    )`;
+
     code += `
 def _get_mcp_auth_headers(context: Any) -> Dict[str, str]:
-    """Provider for dynamic auth headers with end-user OAuth delegation and ADC fallback."""
+    """Provider for dynamic auth headers with end-user OAuth delegation${allowAdcFallback ? " and ADC fallback" : " (strict user auth; ADC fallback disabled)"}."""
     headers = {}
     project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("PROJECT_ID") or os.getenv("BQ_USER_PROJECT")
     if project_id:
@@ -25,21 +48,7 @@ def _get_mcp_auth_headers(context: Any) -> Dict[str, str]:
     except Exception as e:
         logger.debug(f"Could not retrieve user credentials from context: {e}")
 
-    # 2. Fallback to Application Default Credentials (ADC)
-    try:
-        import google.auth
-        import google.auth.transport.requests
-        adc_creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
-        if not adc_creds.valid:
-            adc_creds.refresh(google.auth.transport.requests.Request())
-        if adc_creds.token:
-            logger.info("Using Application Default Credentials (ADC) as fallback for MCP call.")
-            headers["Authorization"] = f"Bearer {adc_creds.token}"
-            return headers
-    except Exception as e:
-        logger.warning(f"Failed to acquire ADC fallback credentials: {e}")
-
-    return headers
+${adcFallbackBlock}
 
 def get_logging_mcp_toolset() -> McpToolset:
     """
@@ -66,11 +75,11 @@ def create_a2a_tool(url: str, tool_name: str):
         invoke_url = url.rstrip('/') + "/invoke"
         payload = {
             "jsonrpc": "2.0",
-            "method": "chat",
+            "method": "message/send",
             "params": {
                 "message": {
                     "role": "user",
-                    "parts": [{"text": message}]
+                    "parts": [{"kind": "text", "text": message}]
                 }
             },
             "id": "1"

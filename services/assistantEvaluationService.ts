@@ -270,11 +270,15 @@ export interface EvaluateAssistantInput {
 }
 
 const KNOWN_LEGACY_MODEL_IDS = new Set([
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
   'gemini-1.5-pro',
   'gemini-1.5-flash',
   'gemini-1.0-pro',
   'gemini-pro',
-  'gemini-2.5-flash-image',
 ]);
 
 const FANOUT_ANTI_PATTERN_REGEX =
@@ -3843,14 +3847,25 @@ interface VertexGenerateContentResponse {
   }>;
 }
 
-function resolveVertexAiLocation(appLocation?: string): string {
-  if (!appLocation || appLocation === 'global' || appLocation === 'us') {
+const DISCOVERY_TO_VERTEX_REGION_MAP: Record<string, string> = {
+  global: 'us-central1',
+  us: 'us-central1',
+  eu: 'europe-west4',
+  ca: 'northamerica-northeast1',
+  br: 'southamerica-east1',
+  'europe-west2': 'europe-west2',
+  'asia-northeast1': 'asia-northeast1',
+  sg: 'asia-southeast1',
+  in: 'asia-south1',
+  au: 'australia-southeast1',
+};
+
+export function resolveVertexAiLocation(appLocation?: string): string {
+  const normalized = (appLocation || '').trim().toLowerCase();
+  if (!normalized) {
     return 'us-central1';
   }
-  if (appLocation === 'eu') {
-    return 'europe-west4';
-  }
-  return appLocation;
+  return DISCOVERY_TO_VERTEX_REGION_MAP[normalized] || normalized;
 }
 
 async function callVertexGeminiJson<T>(
@@ -3861,13 +3876,13 @@ async function callVertexGeminiJson<T>(
     throw new Error('Project ID is required to synthesize custom guidance with Vertex AI Gemini.');
   }
   const validLoc = resolveVertexAiLocation(config.appLocation);
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-pro'];
+  const modelsToTry = ['gemini-3.8-flash', 'gemini-3.5-flash'];
   let response: VertexGenerateContentResponse | null = null;
   let lastError: unknown = null;
 
   for (const model of modelsToTry) {
     try {
-      const url = `https://${validLoc}-aiplatform.googleapis.com/v1beta1/projects/${config.projectId}/locations/${validLoc}/publishers/google/models/${model}:generateContent`;
+      const url = `https://${validLoc}-aiplatform.googleapis.com/v1/projects/${config.projectId}/locations/${validLoc}/publishers/google/models/${model}:generateContent`;
       const requestBody = {
         contents: [
           {
@@ -3959,7 +3974,7 @@ function sanitizeHarmonizedSkillInstruction(
 }
 
 /**
- * Uses Vertex AI Gemini (`gemini-2.5-flash` / `gemini-2.5-pro`) to inspect the live
+ * Uses Vertex AI Gemini (`gemini-3.8-flash` / `gemini-3.5-flash`) to inspect the live
  * MCP server's full tool schemas (including parameter types, descriptions, and enums)
  * and synthesize a bespoke `mcp_server_description`, `mcp_agent_instructions`, and
  * Companion Skill tailored specifically to this MCP server.
@@ -4074,7 +4089,7 @@ Return ONLY a valid JSON object matching this exact schema:
 }
 
 /**
- * Uses Vertex AI Gemini (`gemini-2.5-flash` / `gemini-2.5-pro`) to synthesize a bespoke
+ * Uses Vertex AI Gemini (`gemini-3.8-flash` / `gemini-3.5-flash`) to synthesize a bespoke
  * Organizational Query-Routing Skill tailored to the Assistant's connected DataStores and BYOMCP servers.
  */
 export async function synthesizeSkillWithGemini(

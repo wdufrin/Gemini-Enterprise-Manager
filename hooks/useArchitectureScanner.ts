@@ -15,8 +15,9 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { GraphNode, GraphEdge, AppEngine, ReasoningEngine, Assistant, Agent, Config } from '../types';
+import { GraphNode, GraphEdge, AppEngine, Assistant, Agent, Config } from '../types';
 import { toErrorMessage } from '../utils/errors';
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../utils/locations';
 import * as api from '../services/apiService';
 
 export const ALL_REASONING_ENGINE_LOCATIONS = [
@@ -25,11 +26,17 @@ export const ALL_REASONING_ENGINE_LOCATIONS = [
   'asia-east1', 'asia-southeast1',
 ];
 
-export const ALL_DISCOVERY_LOCATIONS = ['global', 'us', 'eu'];
+export const ALL_DISCOVERY_LOCATIONS = [...GEMINI_ENTERPRISE_LOCATION_IDS];
 
 export const ALL_CLOUD_RUN_LOCATIONS = [
   'us-central1', 'us-east1', 'us-west1', 'europe-west1', 'asia-northeast1',
 ];
+
+const parseLocationFromResourceName = (name?: string): string | undefined => {
+  if (!name) return undefined;
+  const match = name.match(/\/locations\/([^/]+)/);
+  return match?.[1];
+};
 
 export interface UseArchitectureScannerResult {
   nodes: GraphNode[];
@@ -107,6 +114,7 @@ export function useArchitectureScanner(projectNumber: string): UseArchitectureSc
     const newNodes: GraphNode[] = [];
     const newEdges: GraphEdge[] = [];
     const foundNodeIds = new Set<string>();
+    const foundEdgeIds = new Set<string>();
 
     const addNode = (node: GraphNode) => {
       if (!foundNodeIds.has(node.id)) {
@@ -125,7 +133,11 @@ export function useArchitectureScanner(projectNumber: string): UseArchitectureSc
 
     const addEdge = (sourceId: string, targetId: string) => {
       const edgeId = `${sourceId}__to__${targetId}`;
+      if (foundEdgeIds.has(edgeId)) {
+        return;
+      }
       if (foundNodeIds.has(sourceId) && foundNodeIds.has(targetId)) {
+        foundEdgeIds.add(edgeId);
         newEdges.push({ id: edgeId, source: sourceId, target: targetId });
       } else {
         addLog(
@@ -204,13 +216,21 @@ export function useArchitectureScanner(projectNumber: string): UseArchitectureSc
       const allCloudRunServices = (await Promise.all(cloudRunPromises)).flat();
 
       for (const service of allCloudRunServices) {
-        const locationNodeId = `${projectNodeId}/locations/${service.location}`;
+        const serviceLocation =
+          service.location || parseLocationFromResourceName(service.name) || 'us-central1';
+        const locationNodeId = `${projectNodeId}/locations/${serviceLocation}`;
         if (!foundNodeIds.has(locationNodeId)) {
-          addNode({ id: locationNodeId, type: 'Location', label: service.location, data: { name: locationNodeId } });
+          addNode({ id: locationNodeId, type: 'Location', label: serviceLocation, data: { name: locationNodeId } });
           addEdge(projectNodeId, locationNodeId);
         }
 
-        addNode({ id: service.name, type: 'CloudRunService', label: service.name.split('/').pop()!, data: service });
+        const serviceLabel = service.name?.split('/').pop() || service.name || 'Cloud Run Service';
+        addNode({
+          id: service.name,
+          type: 'CloudRunService',
+          label: serviceLabel,
+          data: { ...service, location: serviceLocation },
+        });
         addEdge(locationNodeId, service.name);
       }
       addLog(`Found ${allCloudRunServices.length} Cloud Run services.`);

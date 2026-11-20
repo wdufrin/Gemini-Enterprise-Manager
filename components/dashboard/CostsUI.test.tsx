@@ -5,9 +5,11 @@ import CostsUI, {
   validateSingleUserMultiplier,
   calculateEditionQuotas,
   resolveEditionFromTier,
+  buildFinOpsBillingExportQuery,
   DEFAULT_SINGLE_USER_MULTIPLIER,
   EDITION_QUOTA_SPECS,
 } from './CostsUI';
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../../utils/locations';
 import GEQuotaUsagePage from '../../pages/GEQuotaUsagePage';
 import * as api from '../../services/apiService';
 
@@ -254,5 +256,75 @@ describe('CostsUI & GEQuotaUsagePage', () => {
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE_FRONTLINE_STARTER')).toBe('Frontline Starter');
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE_FRONTLINE_WORKER')).toBe('Frontline Worker');
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE')).toBe('Standard');
+  });
+
+  it('builds FinOps SQL with _PARTITIONTIME pruning, project.id/project.number filter, GROUP BY currency, and rejects SQL injection filters', () => {
+    const sql = buildFinOpsBillingExportQuery(
+      'billing-proj.billing_export.gcp_billing_export_v1_012345',
+      { projectId: 'acme-prod', projectNumber: '9876543210' }
+    );
+
+    expect(sql).toContain('WHERE _PARTITIONTIME >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)');
+    expect(sql).toContain('AND usage_start_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)');
+    expect(sql).toContain("AND (project.id = 'acme-prod' OR project.number = '9876543210')");
+    expect(sql).toContain('GROUP BY service_description, sku_description, currency');
+    expect(sql).not.toContain('ANY_VALUE(currency)');
+
+    // Adversarial SQL injection payloads in projectId and projectNumber MUST be rejected
+    expect(() =>
+      buildFinOpsBillingExportQuery('billing-proj.ds.tbl', {
+        projectId: "acme' OR 1=1 --",
+      })
+    ).toThrow(/Invalid GCP projectId filter/i);
+
+    expect(() =>
+      buildFinOpsBillingExportQuery('billing-proj.ds.tbl', {
+        projectNumber: '12345 OR 1=1',
+      })
+    ).toThrow(/Invalid GCP projectNumber filter/i);
+  });
+
+  it('discovers project-local licenses across all 10 GEMINI_ENTERPRISE_LOCATIONS and renders all 10 regions in the billing region dropdown', async () => {
+    mockedApi.listBillingAccounts.mockResolvedValue({
+      billingAccounts: [{ name: 'billingAccounts/01A2B3', displayName: 'Corp Billing' }],
+    } as never);
+    mockedApi.listBillingAccountLicenseConfigs.mockResolvedValue({
+      billingAccountLicenseConfigs: [
+        {
+          name: 'billingAccounts/01A2B3/locations/global/licenseConfigs/ent-plus',
+          subscriptionTier: 'GEMINI_ENTERPRISE_PLUS',
+          licenseConfigDistributions: {
+            'projects/123456/locations/asia-northeast1': 25,
+          },
+        },
+      ],
+    } as never);
+
+    render(<CostsUI projectNumber="123456" />);
+
+    await waitFor(() => {
+      expect(mockedApi.listLicenseConfigsUsageStats).toHaveBeenCalledTimes(
+        GEMINI_ENTERPRISE_LOCATION_IDS.length
+      );
+    });
+
+    const queriedLocations = mockedApi.listLicenseConfigsUsageStats.mock.calls.map(
+      (call) => (call[0] as { appLocation: string }).appLocation
+    );
+    expect(queriedLocations).toEqual(expect.arrayContaining([...GEMINI_ENTERPRISE_LOCATION_IDS]));
+    expect(queriedLocations).toContain('asia-northeast1');
+    expect(queriedLocations).toContain('europe-west2');
+    expect(queriedLocations).toContain('ca');
+    expect(queriedLocations).toContain('br');
+    expect(queriedLocations).toContain('sg');
+    expect(queriedLocations).toContain('in');
+    expect(queriedLocations).toContain('au');
+
+    // Verify Project Region dropdown includes in-country DRZ locations
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /asia-northeast1/i })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /europe-west2/i })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /Canada \(In-Country DRZ\)/i })).toBeInTheDocument();
+    });
   });
 });

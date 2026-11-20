@@ -193,7 +193,8 @@ export function useDuplicateConnector({
     try {
       const op = await api.setUpDataConnector(finalPayload, config);
       if (op?.name && !op.done) {
-        const completedOp = await api.pollDiscoveryOperation(op, config);
+        // setUpDataConnector is a v1alpha RPC; poll its LRO on v1alpha (not default v1beta)
+        const completedOp = await api.pollDiscoveryOperation(op, config, 'v1alpha');
         if (completedOp?.error) {
           throw new Error(
             completedOp.error.message ||

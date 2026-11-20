@@ -498,6 +498,7 @@ export function useBackupOperations({
         return outcome;
       }
       const processor = async (data: { assistant?: Assistant }) => {
+        const processorOutcome = createRestoreOutcome();
         const agentsToRestore = data.assistant?.agents || [];
         const restoreConfig = apiConfig;
         if (!restoreConfig.appId) {
@@ -513,18 +514,24 @@ export function useBackupOperations({
             await api.updateAssistant(assistantName, payload, updateMask, restoreConfig);
             addLog(`  - UPDATED: Assistant '${assistantId}' settings applied.`);
           } catch (updateErr: unknown) {
-            addLog(`  - WARNING: Could not update assistant '${assistantId}' settings: ${toErrorMessage(updateErr)}`);
+            const reason = toErrorMessage(updateErr);
+            addLog(`  - ERROR: Could not update assistant '${assistantId}' settings: ${reason}`);
+            recordFailure(processorOutcome, 'Assistant', assistantId, reason);
           }
         }
         addLog(
           `Restoring ${agentsToRestore.length} agent(s) into selected assistant '${restoreConfig.assistantId}'...`
         );
-        return restoreAgentsIntoAssistant(
-          agentsToRestore,
-          restoreConfig,
-          addLog,
-          promptForSecret
+        mergeRestoreOutcomes(
+          processorOutcome,
+          await restoreAgentsIntoAssistant(
+            agentsToRestore,
+            restoreConfig,
+            addLog,
+            promptForSecret
+          )
         );
+        return processorOutcome;
       };
 
       setModalData({

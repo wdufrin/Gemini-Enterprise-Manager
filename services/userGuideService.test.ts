@@ -179,7 +179,7 @@ describe('userGuideService — Programmatic Verification Suite', () => {
         expectedSectionId: 'ch2-connectors-data-stores',
       },
       {
-        query: '156',
+        query: '159',
         expectedSectionId: 'ch2-connectors-data-stores',
       },
       {

@@ -92,14 +92,46 @@ const SUPPORTED_EXCLUSION_FILTER_TYPES = new Set([
   'RESPONSIBLE_AI',
 ]);
 
-// Regex Pattern Matching for unconstrained wildcard patterns (e.g. .*, .+, (.*), (?:.*), [\s\S]*, .{0,}, ^.*$, (?i).*)
-// and PARTIAL_MATCH universal single-character / anchor matchers (e.g. ".", "(?i).", "^", "$", "[\s\S]", "[\w\W]", "[\d\D]").
-// Known limits: Uses Regex Pattern Matching for common wildcard and universal-anchor constructs; does not parse arbitrary regex ASTs.
+// Regex Pattern Matching for unconstrained wildcard patterns (e.g. .*, .+, (?i)\b.*\b, (.*), (?:.*), [\s\S]*, .{0,}, ^.*$)
+// and PARTIAL_MATCH universal/overly-broad matchers (e.g. ".", "(?i).", "^", "$", "[\s\S]", "\w+", "[a-z]+", "[a-zA-Z]+").
+// Known limits: Uses Regex Pattern Matching and iterative outer-wrapper peeling; does not parse arbitrary regex ASTs.
 export const UNCONSTRAINED_WILDCARD_REGEX =
-  /^(?:\(\?[imsU-]+\))*\s*\^?(?:\((?:\?:)?)?(?:\.\*|\.\+|\.\{0,\d*\}|\.\{1,\d*\}|\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w)\][*+]|\[\\\^\][*+]|\[\^\][*+])\)*\$?\s*$/;
+  /^(?:\(\?[imsU-]+\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*(?:\((?:\?:)?)?(?:\.\*|\.\+|\.\{0,\d*\}|\.\{1,\d*\}|\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w)\][*+]|\[\\\^\][*+]|\[\^\][*+])(?:\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*$/;
 
 export const PARTIAL_MATCH_UNIVERSAL_REGEX =
-  /^(?:\(\?[imsU-]+\))*\s*(?:\((?:\?:)?)?(?:\^+|\$+|\^\$|\\A|\\z|\\Z|\\b|\\B|\^?\.(?:[*+?]|(?:\{[01](?:,\d*)?\}))?\$?|\^?\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w|\^)\](?:[*+?]|(?:\{[01](?:,\d*)?\}))?\$?)\)*\s*$/;
+  /^(?:\(\?[imsU-]+\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*(?:\((?:\?:)?)?(?:\.(?:[*+?]|(?:\{[01](?:,\d*)?\}))?|\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w|\^|\^\\s|\^ |\^\\n|a-z|A-Z|a-zA-Z|A-Za-z|a-z0-9|A-Z0-9|a-zA-Z0-9|A-Za-z0-9|a-zA-Z0-9_|a-zA-Z0-9_-|0-9)\](?:[*+?]|(?:\{[01](?:,\d*)?\}))?|\\[wWsSdD](?:[*+?]|(?:\{[01](?:,\d*)?\}))?)?(?:\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*$/;
+
+const hasMatchingOuterParens = (pattern: string): boolean => {
+  if (!pattern.startsWith('(') || !pattern.endsWith(')')) return false;
+  let depth = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0 && i < pattern.length - 1) return false;
+    }
+  }
+  return depth === 0;
+};
+
+const peelOuterRegexWrappers = (rawPattern: string): string => {
+  let core = rawPattern.trim();
+  for (let i = 0; i < 8; i++) {
+    const prev = core;
+    core = core.replace(/^(?:\(\?[imsU-]+\))+/, '').trim();
+    core = core.replace(/^(?:\^|\\A|\\b|\\B)+/, '').replace(/(?:\$|\\z|\\Z|\\b|\\B)+$/, '').trim();
+    if (hasMatchingOuterParens(core)) {
+      core = core.startsWith('(?:') ? core.slice(3, -1).trim() : core.slice(1, -1).trim();
+    }
+    if (core === prev) break;
+  }
+  return core;
+};
 
 export const isUnconstrainedExclusionRegex = (
   rawPattern: string,
@@ -107,10 +139,14 @@ export const isUnconstrainedExclusionRegex = (
 ): boolean => {
   const trimmed = rawPattern.trim();
   if (!trimmed) return false;
-  if (UNCONSTRAINED_WILDCARD_REGEX.test(trimmed)) {
+  const peeled = peelOuterRegexWrappers(trimmed);
+  if (UNCONSTRAINED_WILDCARD_REGEX.test(trimmed) || (peeled && UNCONSTRAINED_WILDCARD_REGEX.test(peeled))) {
     return true;
   }
-  if (matchingScope !== 'MATCHING_SCOPE_FULL_MATCH' && PARTIAL_MATCH_UNIVERSAL_REGEX.test(trimmed)) {
+  if (
+    matchingScope !== 'MATCHING_SCOPE_FULL_MATCH' &&
+    (!peeled || PARTIAL_MATCH_UNIVERSAL_REGEX.test(trimmed) || PARTIAL_MATCH_UNIVERSAL_REGEX.test(peeled))
+  ) {
     return true;
   }
   return false;

@@ -335,7 +335,8 @@ export function useConnectorFilters({
       const updateMaskSet = new Set<string>();
       const payload: any = {};
 
-      if (Array.isArray(connector.entities) && connector.entities.length > 0) {
+      const hasEntitiesArray = Array.isArray(connector.entities) && connector.entities.length > 0;
+      if (hasEntitiesArray) {
         const updatedEntities = connector.entities.map((entity: any) => {
           const entityName = entity.entityName || 'default';
           const entityParams = entity.params ? { ...entity.params } : {};
@@ -369,16 +370,26 @@ export function useConnectorFilters({
         'entraid',
       ];
 
-      if (topLevelFilterSources.includes(dataSource)) {
+      const isTopLevelFilterSource = topLevelFilterSources.includes(dataSource);
+      const hasCustomSqlConfigured =
+        Boolean(customSqlFilter.trim()) || Boolean(initialCustomSqlFilter.trim());
+      // If connector has no entities[], persist structured filters on top-level `params`
+      // instead of sending an empty `{}` body with updateMask `['entities']`.
+      const needsTopLevelFallback = !hasEntitiesArray;
+
+      if (isTopLevelFilterSource || hasCustomSqlConfigured || needsTopLevelFallback) {
         const mergedParams: Record<string, any> = {
           ...(connector.params || {}),
-          structured_search_filter: cleanInc,
-          structured_exclusion_search_filter: cleanExc,
         };
+
+        if (isTopLevelFilterSource || needsTopLevelFallback) {
+          mergedParams.structured_search_filter = cleanInc;
+          mergedParams.structured_exclusion_search_filter = cleanExc;
+        }
 
         if (customSqlFilter.trim()) {
           mergedParams.global_custom_sql_filter = customSqlFilter.trim();
-        } else {
+        } else if (isTopLevelFilterSource || hasCustomSqlConfigured) {
           delete mergedParams.global_custom_sql_filter;
         }
 
@@ -386,8 +397,9 @@ export function useConnectorFilters({
         updateMaskSet.add('params');
       }
 
-      if (updateMaskSet.size === 0) {
-        updateMaskSet.add('entities');
+      if (updateMaskSet.size === 0 || Object.keys(payload).length === 0) {
+        setSaveError('No filter fields available to update on this connector.');
+        return;
       }
 
       const updateMask = Array.from(updateMaskSet);

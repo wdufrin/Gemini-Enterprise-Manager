@@ -89,7 +89,7 @@ export const AdkBasicSettings: React.FC<AdkBasicSettingsProps> = ({
                 const cleanConfig: AdkAgentConfig = {
                   name: '',
                   description: 'An agent that can do awesome things.',
-                  model: 'gemini-2.5-flash',
+                  model: 'gemini-3.8-flash',
                   instruction: 'You are an awesome and helpful agent.',
                   tools: [],
                   useGoogleSearch: false,
@@ -228,7 +228,7 @@ export const AdkBasicSettings: React.FC<AdkBasicSettingsProps> = ({
         <div className="bg-gray-700/60 border border-gray-600 rounded-md px-3 py-2 text-sm text-gray-200 h-[42px] flex items-center justify-between">
           <span className="font-medium text-blue-400">Google ADK 2.x</span>
           <span className="text-[10px] bg-blue-900/60 text-blue-300 border border-blue-700 px-2 py-0.5 rounded font-mono">
-            google-adk &ge; 2.3.0
+            google-adk &ge; 2.15.0
           </span>
         </div>
       </div>
@@ -240,18 +240,21 @@ export const AdkBasicSettings: React.FC<AdkBasicSettingsProps> = ({
           onChange={handleAdkConfigChange}
           className="bg-gray-700 border border-gray-600 rounded-md px-3 py-2 text-sm text-gray-200 w-full h-[42px]"
         >
+          <optgroup label="Gemini 4 — Frontier GA Models (Global)">
+            <option value="gemini-4-argon">Gemini 4 Argon (GA - Global)</option>
+            <option value="gemini-4-carbon">Gemini 4 Carbon (GA - Global)</option>
+            <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (GA - Global)</option>
+            <option value="gemini-4-neon">Gemini 4 Neon (GA - Global)</option>
+          </optgroup>
           <optgroup label="Gemini 3.x — Cutting-Edge Reasoning (Global)">
-            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Recommended - Reasoning Depth)</option>
+            <option value="gemini-3.8-flash">Gemini 3.8 Flash (Recommended - Deep Reasoning)</option>
+            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced Reasoning)</option>
             <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (Fast Reasoning)</option>
-            <option value="gemini-3.8-flash">Gemini 3.8 Flash (Deep Reasoning)</option>
             <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro (Preview)</option>
             <option value="gemini-3-flash-preview">Gemini 3.0 Flash (Preview - Legacy)</option>
           </optgroup>
-          <optgroup label="Gemini 2.x — Production & Auto-Updating">
-            <option value="gemini-flash-latest">Gemini 2.x Flash (Latest Auto-Updating - Global)</option>
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Stable - Regional us-central1)</option>
-            <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (Stable - Regional us-central1)</option>
-            <option value="gemini-2.5-pro">Gemini 2.5 Pro (Stable - Regional us-central1)</option>
+          <optgroup label="Auto-Updating Alias">
+            <option value="gemini-flash-latest">Gemini Flash (Latest Auto-Updating - Global)</option>
           </optgroup>
         </select>
       </div>

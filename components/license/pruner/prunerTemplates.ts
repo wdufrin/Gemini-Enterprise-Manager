@@ -20,55 +20,92 @@ export const generateMainPy = (
   userStoreId: string,
 ): string => `
 import os
-import json
 import time
-import traceback
-import hashlib
+import logging
 from datetime import datetime, timezone, timedelta
-from flask import Flask, request, jsonify
+from flask import Flask, jsonify
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
 
-print("Container starting...") 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+logger.info("Container starting...")
 
 app = Flask(__name__)
 
 # Configuration defaults
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT")
-LOCATION = os.environ.get("LOCATION", "${location}") 
+LOCATION = os.environ.get("LOCATION", "${location}")
 USER_STORE_ID = os.environ.get("USER_STORE_ID", "${userStoreId}")
 PRUNE_DAYS = int(os.environ.get("PRUNE_DAYS", ${pruneDays}))
+
+
+def parse_iso_utc(timestamp_str):
+    """Parse an ISO-8601 timestamp into a timezone-aware UTC datetime without corrupting non-UTC offsets."""
+    parsed = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
 
 def list_all_licenses(session, base_url, parent):
     """Helper to fetch all licenses with pagination"""
     all_licenses = []
     next_page_token = None
-    
+
     while True:
         list_url = f"{base_url}/{parent}/userLicenses?pageSize=1000"
         if next_page_token:
             list_url += f"&pageToken={next_page_token}"
-        
+
         resp = session.get(list_url)
-        
+
         if resp.status_code != 200:
-            raise Exception(f"Failed to list licenses: {resp.text}")
-            
+            raise RuntimeError(f"Failed to list licenses (HTTP {resp.status_code}): {resp.text}")
+
         data = resp.json()
         licenses_page = data.get("userLicenses", [])
         all_licenses.extend(licenses_page)
-        
+
         next_page_token = data.get("nextPageToken")
         if not next_page_token:
             break
     return all_licenses
 
+
+def poll_operation(session, base_url, op_name, poll_interval=2, timeout_seconds=300):
+    """Poll a Discovery Engine long-running operation until done == True."""
+    op_url = f"{base_url}/{op_name.lstrip('/')}"
+    deadline = time.monotonic() + timeout_seconds
+
+    while True:
+        op_resp = session.get(op_url)
+        if op_resp.status_code != 200:
+            raise RuntimeError(
+                f"Failed to poll operation {op_name} (HTTP {op_resp.status_code}): {op_resp.text}"
+            )
+        op_data = op_resp.json()
+        if op_data.get("done") is True:
+            return op_data
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"Timed out waiting for operation {op_name} after {timeout_seconds}s"
+            )
+        time.sleep(poll_interval)
+
+
 @app.route("/", methods=["POST"])
 def prune_licenses():
-    print(f"Starting prune job. Project: {PROJECT_ID}, Location: {LOCATION}, Store: {USER_STORE_ID}, Days: {PRUNE_DAYS}")
-    
+    logger.info(
+        "Starting prune job. Project: %s, Location: %s, Store: %s, Days: %s",
+        PROJECT_ID,
+        LOCATION,
+        USER_STORE_ID,
+        PRUNE_DAYS,
+    )
+
     if not PROJECT_ID:
-        print("ERROR: GOOGLE_CLOUD_PROJECT environment variable is missing.")
+        logger.error("GOOGLE_CLOUD_PROJECT environment variable is missing.")
         return jsonify({"status": "error", "message": "GOOGLE_CLOUD_PROJECT environment variable is missing."}), 500
 
     try:
@@ -77,7 +114,7 @@ def prune_licenses():
         credentials, project = google.auth.default(scopes=scopes)
         authed_session = AuthorizedSession(credentials)
         authed_session.headers.update({"X-Goog-User-Project": str(PROJECT_ID)})
-        
+
         # Base URLs - Using regional Discovery Engine v1 endpoint when LOCATION != "global"
         normalized_loc = (LOCATION or "global").strip().lower()
         v1_base = (
@@ -86,57 +123,61 @@ def prune_licenses():
             else f"https://{normalized_loc}-discoveryengine.googleapis.com/v1"
         )
         parent = f"projects/{PROJECT_ID}/locations/{normalized_loc}/userStores/{USER_STORE_ID}"
-        
-        print(f"Listing licenses from: {v1_base}/{parent}/userLicenses")
-        
+
+        logger.info("Listing licenses from: %s/%s/userLicenses", v1_base, parent)
+
         # 2. Fetch all current licenses
         all_licenses = list_all_licenses(authed_session, v1_base, parent)
-        print(f"Successfully retrieved {len(all_licenses)} total licenses.")
-        
-        # 3. Identify Inactive Licenses
+        logger.info("Successfully retrieved %d total licenses.", len(all_licenses))
+
+        # 3. Identify Inactive ASSIGNED Licenses
         cutoff_date = datetime.now(timezone.utc) - timedelta(days=PRUNE_DAYS)
-        print(f"Cutoff Date for Inactivity (Prune if lastLogin < this): {cutoff_date.isoformat()}")
-        
-        licenses_to_delete = []
+        logger.info("Cutoff Date for Inactivity (Prune if lastLogin < this): %s", cutoff_date.isoformat())
+
+        licenses_to_revoke = []
         for lic in all_licenses:
             user_principal = lic.get("userPrincipal")
             resource_name = lic.get("name")
+            assignment_state = lic.get("licenseAssignmentState")
             last_login = lic.get("lastLoginTime")
-            
+
+            if assignment_state != "ASSIGNED":
+                logger.info("Skipping: %s (State: %s)", user_principal, assignment_state or "UNKNOWN")
+                continue
+
             should_prune = False
             if last_login:
                 try:
-                    clean_login = last_login.rstrip("Z")
-                    login_dt = datetime.fromisoformat(clean_login).replace(tzinfo=timezone.utc)
+                    login_dt = parse_iso_utc(last_login)
                     if login_dt < cutoff_date:
-                        print(f"Marking for prune: {user_principal} (Last login: {last_login})")
+                        logger.info("Marking for revoke: %s (Last login: %s)", user_principal, last_login)
                         should_prune = True
                     else:
-                        print(f"Keeping: {user_principal} (Last login: {last_login})")
-                except ValueError as ve:
-                    print(f"Warning: Could not parse date for {user_principal}. Keeping.")
+                        logger.info("Keeping: %s (Last login: %s)", user_principal, last_login)
+                except ValueError:
+                    logger.warning("Could not parse date for %s (%s). Keeping.", user_principal, last_login)
             else:
-                print(f"Keeping: {user_principal} (No last login time)")
-            
+                logger.info("Keeping: %s (No last login time)", user_principal)
+
             if should_prune:
-                licenses_to_delete.append({
+                licenses_to_revoke.append({
                     "userPrincipal": user_principal,
                     "name": resource_name
                 })
 
-        if not licenses_to_delete:
-            print("No inactive licenses found.")
+        if not licenses_to_revoke:
+            logger.info("No inactive assigned licenses found.")
             return jsonify({
                 "status": "success",
                 "message": "No inactive licenses found.",
-                "deleted_count": 0
+                "revoked_count": 0
             }), 200
 
-        print(f"Found {len(licenses_to_delete)} inactive licenses to delete.")
+        logger.info("Found %d inactive assigned licenses to revoke.", len(licenses_to_revoke))
 
         # 4. Perform Chunked Batch Update (batches of 100 per :batchUpdateUserLicenses API limit)
         batch_url = f"{v1_base}/{parent}:batchUpdateUserLicenses"
-        inactive_principals = [item["userPrincipal"] for item in licenses_to_delete if item.get("userPrincipal")]
+        inactive_principals = [item["userPrincipal"] for item in licenses_to_revoke if item.get("userPrincipal")]
         CHUNK_SIZE = 100
         operations = []
 
@@ -149,38 +190,53 @@ def prune_licenses():
                         "paths": ["userPrincipal", "licenseConfig"]
                     }
                 },
-                "deleteUnassignedUserLicenses": True
+                "deleteUnassignedUserLicenses": False
             }
 
-            print(f"Sending batch update chunk {idx // CHUNK_SIZE + 1} ({len(chunk)} users) to {batch_url}...")
+            chunk_num = idx // CHUNK_SIZE + 1
+            logger.info("Sending batch update chunk %d (%d users) to %s...", chunk_num, len(chunk), batch_url)
             resp = authed_session.post(batch_url, json=payload)
 
             if resp.status_code != 200:
-                print(f"❌ Batch update chunk failed: {resp.status_code} - {resp.text}")
+                logger.error("Batch update chunk %d failed: HTTP %d - %s", chunk_num, resp.status_code, resp.text)
                 return jsonify({
                     "status": "error",
-                    "message": f"Batch update failed on chunk {idx // CHUNK_SIZE + 1} with status {resp.status_code}",
+                    "message": f"Batch update failed on chunk {chunk_num} with status {resp.status_code}",
                     "processed_before_failure": idx,
-                    "details": resp.text
                 }), 500
 
-            op_name = resp.json().get("name")
+            op_payload = resp.json()
+            op_name = op_payload.get("name")
             if op_name:
                 operations.append(op_name)
-            print(f"✅ Batch update chunk {idx // CHUNK_SIZE + 1} successful. Response: {resp.text}")
+                if op_payload.get("done") is not True:
+                    op_payload = poll_operation(authed_session, v1_base, op_name)
+
+            if op_payload.get("error"):
+                logger.error("Batch update operation %s failed on chunk %d: %s", op_name, chunk_num, op_payload.get("error"))
+                return jsonify({
+                    "status": "error",
+                    "message": f"Batch update operation failed on chunk {chunk_num}",
+                    "operation": op_name,
+                    "processed_before_failure": idx,
+                }), 500
+
+            logger.info("Batch update chunk %d completed successfully (operation: %s).", chunk_num, op_name)
 
         return jsonify({
             "status": "success",
-            "message": f"Pruning initiated for {len(inactive_principals)} users across {len(operations) or 1} batch chunk(s).",
+            "message": f"Revoked licenses for {len(inactive_principals)} inactive users across {len(operations) or 1} batch chunk(s).",
             "count": len(inactive_principals),
             "operations": operations,
             "operation": operations[0] if operations else None
         }), 200
 
-    except Exception as e:
-        print(f"FATAL ERROR: {e}")
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e), "trace": traceback.format_exc()}), 500
+    except Exception:
+        logger.exception("FATAL ERROR during license pruning")
+        return jsonify({
+            "status": "error",
+            "message": "Internal server error while pruning licenses. Check Cloud Run logs for details."
+        }), 500
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
@@ -314,7 +370,8 @@ if gcloud scheduler jobs describe $JOB_NAME --location $REGION --project $PROJEC
         --schedule="0 3 * * *" \\
         --uri="$SERVICE_URL" \\
         --http-method=POST \\
-        --oidc-service-account-email=$SA_EMAIL
+        --oidc-service-account-email=$SA_EMAIL \\
+        --attempt-deadline=600s
 else
     gcloud scheduler jobs create http $JOB_NAME \\
         --location $REGION \\
@@ -322,7 +379,8 @@ else
         --schedule="0 3 * * *" \\
         --uri="$SERVICE_URL" \\
         --http-method=POST \\
-        --oidc-service-account-email=$SA_EMAIL
+        --oidc-service-account-email=$SA_EMAIL \\
+        --attempt-deadline=600s
 fi
 
 echo "✅ Deployment Complete!"
@@ -331,12 +389,12 @@ echo "gcloud scheduler jobs run $JOB_NAME --location $REGION --project $PROJECT_
 `;
 };
 
-export const requirementsTxt = `Flask==3.0.0
-gunicorn==22.0.0
+export const requirementsTxt = `Flask>=3.1.0
+gunicorn>=23.0.0
 google-auth>=2.22.0
 requests>=2.31.0`;
 
-export const dockerfile = `FROM python:3.11-slim
+export const dockerfile = `FROM python:3.12-slim
 ENV PYTHONUNBUFFERED True
 WORKDIR /app
 COPY requirements.txt .

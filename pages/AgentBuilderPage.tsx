@@ -50,6 +50,8 @@ import {
   generateMainPy,
   generateA2aEnvYaml,
   generateDockerfile,
+  generateAdkDockerfile,
+  generateAdkCloudRunMainPy,
   generateRequirementsTxt,
   generateGcloudCommand,
   generateAuthPy,
@@ -165,12 +167,12 @@ const AgentBuilderPage: React.FC<AgentBuilderPageProps> = ({
   const a2aGeneratedCode = useMemo(
     () => ({
       main: generateMainPy(b.a2aConfig),
-      dockerfile: generateDockerfile(b.adkConfig),
+      dockerfile: generateDockerfile(),
       requirements: generateRequirementsTxt(),
       gcloud: generateGcloudCommand(b.a2aConfig, b.deployProjectId),
       yaml: generateA2aEnvYaml(b.a2aConfig, b.deployProjectId),
     }),
-    [b.a2aConfig, b.deployProjectId, b.adkConfig]
+    [b.a2aConfig, b.deployProjectId]
   );
 
   // ADK Code Generation (memoized to eliminate ~13 regenerations per keystroke)
@@ -242,7 +244,7 @@ const AgentBuilderPage: React.FC<AgentBuilderPageProps> = ({
     tools: adkGeneratedCode.tools,
     init: adkGeneratedCode.init,
     makefile: safeGenerate('Makefile', () => generateMakefile(b.adkConfig)),
-    dockerfile: safeGenerate('Dockerfile', () => generateDockerfile(b.adkConfig)),
+    dockerfile: safeGenerate('Dockerfile', () => generateAdkDockerfile(b.adkConfig, 'app/requirements.txt')),
     cloudbuild: safeGenerate('cloudbuild.yaml', () =>
       generateCloudBuildYaml(b.adkConfig, b.deployProjectId || 'YOUR_PROJECT_ID')
     ),
@@ -281,7 +283,7 @@ const AgentBuilderPage: React.FC<AgentBuilderPageProps> = ({
     ...(hasAnyTools(b.adkConfig) ? [{ name: 'tools.py', content: adkGeneratedCode.tools }] : []),
     { name: 'deploy_re.py', content: adkGeneratedCode.deploy_re },
     ...(b.adkConfig.deploymentTarget === 'cloud_run'
-      ? [{ name: 'Dockerfile', content: generateDockerfile(b.adkConfig) }]
+      ? [{ name: 'Dockerfile', content: generateAdkDockerfile(b.adkConfig, 'requirements.txt') }]
       : []),
     ...(b.adkConfig.enableGraphvizRendering
       ? [
@@ -336,7 +338,10 @@ const AgentBuilderPage: React.FC<AgentBuilderPageProps> = ({
       ? [{ path: 'app/tools.py', content: adkGeneratedCode.tools }]
       : []),
     ...(b.adkConfig.deploymentTarget === 'cloud_run'
-      ? [{ path: 'Dockerfile', content: generateDockerfile(b.adkConfig) }]
+      ? [
+          { path: 'Dockerfile', content: generateAdkDockerfile(b.adkConfig, 'app/requirements.txt') },
+          { path: 'main.py', content: generateAdkCloudRunMainPy() },
+        ]
       : []),
     ...(b.adkConfig.enableCiCd && b.adkConfig.ciCdRunner === 'github_actions'
       ? [

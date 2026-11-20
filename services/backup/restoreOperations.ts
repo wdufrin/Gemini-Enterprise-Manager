@@ -228,9 +228,11 @@ export async function restoreAgentsIntoAssistant(
           await api.setAgentIamPolicy(newAgent.name, payloadPolicy, restoreConfig);
           addLog(`      - IAM policy successfully restored for agent: ${newAgentId}`);
         } catch (iamErr: unknown) {
+          const reason = toErrorMessage(iamErr);
           addLog(
-            `      - WARNING: Failed to apply IAM policy snapshot for agent ${newAgentId}: ${toErrorMessage(iamErr)}`
+            `      - ERROR: Failed to apply IAM policy snapshot for agent ${newAgentId}: ${reason}`
           );
+          recordFailure(outcome, 'Agent IAM Policy', agent.displayName || newAgentId, reason);
         }
       }
     } catch (err: unknown) {
@@ -317,9 +319,11 @@ export async function restoreAgentsIntoAssistant(
               await api.setAgentIamPolicy(newAgent.name, payloadPolicy, restoreConfig);
               addLog(`      - IAM policy successfully restored for agent: ${newAgentId}`);
             } catch (iamErr: unknown) {
+              const reason = toErrorMessage(iamErr);
               addLog(
-                `      - WARNING: Failed to apply IAM policy snapshot for agent ${newAgentId}: ${toErrorMessage(iamErr)}`
+                `      - ERROR: Failed to apply IAM policy snapshot for agent ${newAgentId}: ${reason}`
               );
+              recordFailure(outcome, 'Agent IAM Policy', agent.displayName || newAgentId, reason);
             }
           }
         } catch (recoveryErr: unknown) {
@@ -436,7 +440,7 @@ export async function executeRestoreDiscovery(
             engineOperation,
             engineRestoreConfig,
             `App/Engine '${engineId}'`,
-            'v1alpha',
+            'v1beta',
             60,
             addLog
           );

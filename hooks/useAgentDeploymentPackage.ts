@@ -332,13 +332,14 @@ export function useAgentDeploymentPackage({
         if (v.key === 'GOOGLE_CLOUD_LOCATION') {
           const modelVar = prev.find((item) => item.key === 'MODEL');
           const isGlobalModel =
+            modelVar?.value?.startsWith('gemini-4') ||
             modelVar?.value?.startsWith('gemini-3') ||
             modelVar?.value?.includes('3.5') ||
             modelVar?.value?.includes('latest');
           return { ...v, value: isGlobalModel ? 'global' : region };
         }
         if (v.key === 'MODEL')
-          return { ...v, value: v.value || 'gemini-2.5-flash' };
+          return { ...v, value: v.value || 'gemini-3.8-flash' };
         if (v.key === 'GOOGLE_GENAI_USE_VERTEXAI')
           return { ...v, value: v.value || 'TRUE' };
         if (v.key === 'GOOGLE_CLOUD_STORAGE_BUCKET')

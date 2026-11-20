@@ -57,7 +57,7 @@ export function useAgentBuilderState({
     serviceName: 'my-a2a-function',
     displayName: 'My A2A Function',
     providerOrganization: 'My Company',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     region: 'us-central1',
     memory: '1Gi',
     instruction:
@@ -114,7 +114,7 @@ export function useAgentBuilderState({
   } = useWifValidation(adkConfig, projectNumber);
 
   const [vertexLocation, setVertexLocation] = useState('us-central1');
-  const [adkActiveTab, setAdkActiveTab] = useState<AdkFileKey>('app');
+  const [adkActiveTab, setAdkActiveTab] = useState<AdkFileKey>('agent');
   const [adkCopySuccess, setAdkCopySuccess] = useState('');
 
   // Discovery Engine State
@@ -580,7 +580,7 @@ export function useAgentBuilderState({
         Original Instruction: "${currentInstruction}"`;
 
     try {
-      const text = await api.generateVertexContent(apiConfig, prompt, 'gemini-2.5-flash', 8192);
+      const text = await api.generateVertexContent(apiConfig, prompt, 'gemini-3.8-flash', 8192);
       const rewrittenText = text
         .trim()
         .replace(/^["']|["']$/g, '')
@@ -633,7 +633,6 @@ export function useAgentBuilderState({
         try {
           const specific = await api.getCloudBuild(pid, lastTriggeredBuildId);
           if (specific && specific.id) {
-            console.log('handleCheckBuildStatus: FOUND specific triggered build:', specific.id, specific.status);
             setBuildId(specific.id);
             setIsBuildVisible(true);
             if (onBuildTriggered) onBuildTriggered(specific.id, pid);
@@ -646,7 +645,6 @@ export function useAgentBuilderState({
 
       const running = await api.listCloudBuilds(pid, 'status="WORKING"');
       if (running.builds && running.builds.length > 0) {
-        console.log(`handleCheckBuildStatus: FOUND ${running.builds.length} WORKING builds`);
         running.builds.forEach((b: CloudBuildOperation) => {
           if (onBuildTriggered && b.id) onBuildTriggered(b.id, pid);
         });
@@ -657,7 +655,6 @@ export function useAgentBuilderState({
 
       const queued = await api.listCloudBuilds(pid, 'status="QUEUED"');
       if (queued.builds && queued.builds.length > 0) {
-        console.log(`handleCheckBuildStatus: FOUND ${queued.builds.length} QUEUED builds`);
         queued.builds.forEach((b: CloudBuildOperation) => {
           if (onBuildTriggered && b.id) onBuildTriggered(b.id, pid);
         });

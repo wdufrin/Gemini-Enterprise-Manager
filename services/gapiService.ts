@@ -77,7 +77,7 @@ const DISCOVERY_DOCS = [
  * Ensures the script is only added to the page once.
  */
 const loadGapiScript = (): Promise<void> => {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         if (isGapiLoaded) {
             return resolve();
         }
@@ -86,6 +86,15 @@ const loadGapiScript = (): Promise<void> => {
         script.onload = () => {
             isGapiLoaded = true;
             resolve();
+        };
+        script.onerror = () => {
+            isGapiLoaded = false;
+            script.remove();
+            reject(
+                new Error(
+                    'Failed to load Google API client script (https://apis.google.com/js/api.js). Check network connectivity, firewall rules, or ad-blockers.'
+                )
+            );
         };
         document.body.appendChild(script);
     });

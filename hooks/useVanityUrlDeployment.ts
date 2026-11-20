@@ -31,6 +31,31 @@ import {
   generatePublicModeScript,
 } from '../components/assistants/vanity/vanityBuildScript';
 
+const DISCOVERY_TO_COMPUTE_REGION_MAP: Record<string, string> = {
+  global: 'us-central1',
+  us: 'us-central1',
+  eu: 'europe-west4',
+  ca: 'northamerica-northeast1',
+  br: 'southamerica-east1',
+  'europe-west2': 'europe-west2',
+  'asia-northeast1': 'asia-northeast1',
+  sg: 'asia-southeast1',
+  in: 'asia-south1',
+  au: 'australia-southeast1',
+};
+
+/**
+ * Maps a Discovery Engine multi-region or DRZ location ID (e.g. `global`, `eu`, `au`)
+ * to a valid Compute Engine region for Load Balancer / Cloud Run vanity URL provisioning.
+ */
+export function resolveComputeRegionFromAppLocation(appLocation?: string): string {
+  const normalized = (appLocation || '').trim().toLowerCase();
+  if (!normalized) {
+    return 'us-central1';
+  }
+  return DISCOVERY_TO_COMPUTE_REGION_MAP[normalized] || normalized;
+}
+
 export function extractPortalCid(rawInput?: string | null): string {
   if (!rawInput || typeof rawInput !== 'string') return '';
   const trimmed = rawInput.trim();
@@ -388,7 +413,7 @@ export function useVanityUrlDeployment(
           setSelectedNetworkOption('custom');
         }
 
-        const activeRegion = config.appLocation === 'global' ? 'us-central1' : config.appLocation;
+        const activeRegion = resolveComputeRegionFromAppLocation(config.appLocation);
         const subRes = await api.listVpcSubnets(projectId, activeRegion).catch((err: any) => {
           appendDiscoveryWarning(
             `VPC Subnets discovery failed (${activeRegion}): ${err?.message || String(err)}`
@@ -712,7 +737,7 @@ export function useVanityUrlDeployment(
     try {
       const rawEngineId = engine.name.split('/').pop() || '';
       const cleanEngineId = rawEngineId.replace(/[^a-z0-9-]/g, '').toLowerCase();
-      const location = config.appLocation === 'global' ? 'us-central1' : config.appLocation;
+      const location = resolveComputeRegionFromAppLocation(config.appLocation);
 
       const pscCleanSuffix = cleanEngineId.substring(0, 12);
       const cleanNetworkName = vpcNetwork.toLowerCase().replace(/[^a-z0-9]/g, '');

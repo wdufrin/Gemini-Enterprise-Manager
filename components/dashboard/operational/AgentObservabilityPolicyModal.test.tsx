@@ -39,14 +39,23 @@ describe('AgentObservabilityPolicyModal', () => {
     expect(screen.getByText(/~35% Missing Blindspot/i)).toBeInTheDocument();
   });
 
-  it('switches to Option 1 tab and displays Terraform manifest and Cloud Function code', () => {
+  it('switches to Option 1 tab and displays upgraded Terraform manifest (google >= 6.0.0, python312, global trigger, run.invoker), main.py, and requirements.txt', () => {
     render(<AgentObservabilityPolicyModal {...defaultProps} />);
 
     fireEvent.click(screen.getByText(/Option 1: Eventarc Auto-Enabler/i));
 
     expect(screen.getByText(/eventarc_agent_observability\.tf/i)).toBeInTheDocument();
-    expect(screen.getByText(/main\.py \(Python 3\.11\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/function_src\/main\.py \(Python 3\.12\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/function_src\/requirements\.txt/i)).toBeInTheDocument();
     expect(screen.getByText(/Event-Driven Policy Flow/i)).toBeInTheDocument();
+
+    expect(screen.getByText(/version\s*=\s*">= 6\.0\.0"/i)).toBeInTheDocument();
+    expect(screen.getByText(/runtime\s*=\s*"python312"/i)).toBeInTheDocument();
+    expect(screen.getByText(/roles\/run\.invoker/i)).toBeInTheDocument();
+    expect(screen.getByText(/variable "eventarc_trigger_location"/i)).toBeInTheDocument();
+    expect(screen.getByText(/functions-framework==3\.\*/i)).toBeInTheDocument();
+    expect(screen.getByText(/google-auth==2\.\*/i)).toBeInTheDocument();
+    expect(screen.getByText(/requests==2\.\*/i)).toBeInTheDocument();
   });
 
   it('switches to Option 2 tab, renders GEMINI_ENTERPRISE_LOCATION_IDS, loads engines and agents, and performs bulk sweep with v1alpha fields', async () => {

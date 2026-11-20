@@ -1,55 +1,55 @@
 # Chapter 1 — Agent Management
 
-**Who this chapter is for** — Gemini Enterprise administrators who need to get an agent built,
-deployed, registered, and reachable by their users. It covers the four tabs in the **Agent
-Management** group of the left sidebar.
+**Who this chapter is for** — Gemini Enterprise administrators and AI developers who need to build, deploy, register, govern, and test agents, enterprise skills, and developer tooling policies. In the left navigation (`components/Sidebar.tsx:297-390`), Gemini Enterprise Manager is organized into **5 pillars and 17 active modules**; this chapter covers the agent-lifecycle modules spanning **Apps & Agents** (`GE Agent Manager`, `Agent Runtimes`, `Skills Registry`) and **Build & Evaluation** (`ADK Studio`, `AI Developer Tools`), including their expandable sidebar sub-tabs.
 
 **What you'll be able to do**
 
-- Register an existing agent with Gemini Enterprise so it appears in your users' assistant.
-- Understand exactly which agent backends this app supports (and which it does not).
-- Publish and manage enterprise Skills in the Google Cloud Agent Registry.
-- Generate a complete, runnable ADK agent project from a form — and know what to do with the ZIP.
-- Inspect, query, and delete the Vertex AI Agent Engines your agents actually run on.
+- Register an existing Vertex AI Agent Engine, Cloud Run A2A service, or Low-Code/Workflow agent with Gemini Enterprise, run bulk updates, and test it inline.
+- Configure governance controls across agent lifecycles (`Suspend Agent`, `Reject Agent`, `Access Proposals`, SPIFFE identities, and single-user ownership transfers).
+- Publish, scan, version, and promote enterprise Skills on `agentregistry.googleapis.com` (`v1` GA).
+- Generate complete Python ADK or Cloud Run A2A projects in **ADK Studio**, deploy via Cloud Build, and register straight into Gemini Enterprise.
+- Govern Antigravity developer agents, browser actuation allowlists, `/teamwork`/`/swarm`/`/boost` commands, MCP servers, authorized models, and audit telemetry in **AI Developer Tools**.
+- Inspect, query, paginate sessions for, and safely delete deployed Vertex AI Agent Engines and Cloud Run A2A services in **Agent Runtimes**.
 
 **Before you start**
 
 | Requirement | Detail |
 |---|---|
 | Signed in | The app runs entirely in your browser using **your** OAuth access token. Every API call is made as you. |
-| Project ID **and** Project Number | Both are set in the app header and are used by different tabs. Agent Runtimes shows the **Project Number** read-only. |
-| A Gemini Enterprise app (engine) | Required for **GE Agent Manager**. The app only ever looks inside the collection `default_collection` and the assistant `default_assistant`. |
-| `discoveryengine.googleapis.com` | Enabled. Backs GE Agent Manager. |
-| `aiplatform.googleapis.com` | Enabled. Backs Agent Runtimes and ADK deployment. |
-| `agentregistry.googleapis.com` | Enabled. Backs Skills Registry. |
-| `cloudbuild.googleapis.com`, `storage.googleapis.com` | Only needed if you use ADK Studio's in-app **Deploy** button. |
-| IAM for deployment | Agent Engine target: `roles/aiplatform.user`, `roles/storage.objectViewer`. Cloud Run target: `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/storage.objectViewer`. Verified in [AgentDeploymentModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-catalog/AgentDeploymentModal.tsx#L357-L361). |
-| IAM for managed MCP tools | Generated agents that call Google-managed MCP endpoints need `roles/mcp.toolUser` plus the data role for each service (e.g. `roles/bigquery.dataViewer`, `roles/bigquery.jobUser`). |
+| Project ID **and** Project Number | Both are set in the header and shared across tabs via `WorkspaceScopeContext` (`context/WorkspaceScopeContext.tsx:19-67`, persisted in `sessionStorage` key `gem-workspace-scope-v1`). **Agent Runtimes** displays the **Project Number** read-only alongside Project ID resolution. |
+| A Gemini Enterprise app (engine) | Required for **GE Agent Manager**. The app reads collections using `default_collection` (`pages/AgentsPage.tsx:108-113`), and queries **all assistants** inside the selected engine (not only `default_assistant`). |
+| `discoveryengine.googleapis.com` | Enabled. Backs **GE Agent Manager** and **AI Developer Tools**. |
+| `aiplatform.googleapis.com` | Enabled. Backs **Agent Runtimes**, ADK deployment, and AI rewrite helpers. |
+| `agentregistry.googleapis.com` | Enabled. Backs **Skills Registry** (`v1` GA). |
+| `cloudbuild.googleapis.com`, `storage.googleapis.com` | Needed when using the in-app **Deploy...** workflow in **ADK Studio** (plus `run.googleapis.com` and `artifactregistry.googleapis.com` for Cloud Run targets). |
+| IAM for in-app deployment | Pre-flight checks in `components/agent-catalog/AgentDeploymentModal.tsx:357-368` and `DeploymentPermissionsCard.tsx:50-101` verify roles on **both** the Cloud Build SA (`{projectNumber}@cloudbuild.gserviceaccount.com`) and Compute SA (`{projectNumber}-compute@developer.gserviceaccount.com`). **Agent Engine target:** `roles/aiplatform.user` and `roles/storage.admin`. **Cloud Run target:** `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/storage.admin`, and `roles/artifactregistry.writer`. Missing roles can be granted from the modal's **Grant Missing Permissions** button. |
+| IAM for managed MCP tools | Generated agents calling Google-managed MCP endpoints need `roles/mcp.toolUser` plus the underlying data role for each service (for example `roles/bigquery.dataViewer` and `roles/bigquery.jobUser`). |
+| IAM & allowlisting for AI Developer Tools | Requires `discoveryengine.devToolsConfigs.*` IAM permissions and `GOOGLE_INTERNAL` or `TRUSTED_TESTER` project enrollment on `discoveryengine.googleapis.com/v1alpha`. |
 
 ---
 
 ## At a glance
 
-These four tabs are a pipeline, not four unrelated screens.
+These five modules cover the full agent lifecycle — from authoring code and enterprise skill packs to policy governance, runtime operations, and end-user registration:
 
 ```mermaid
 flowchart LR
-  A["ADK Studio — generate agent code"] --> B["Agent Runtimes — the deployed Agent Engine"]
-  B --> C["GE Agent Manager — register it with Gemini Enterprise"]
-  C --> D["Your users see the agent in the assistant"]
-  E["Skills Registry — reusable instruction packs"] -.->|Deploy to GE App| C
+  A["ADK Studio — generate ADK / A2A code"] --> B["Agent Runtimes — deployed Agent Engines & Cloud Run A2A"]
+  B --> C["GE Agent Manager — register, share, test & govern"]
+  C --> D["Users invoke agents in the Gemini Enterprise assistant"]
+  E["Skills Registry — v1 GA SKILL.md & gs:// bundles"] -.->|Publish to GE Gallery| C
+  F["AI Developer Tools — DevToolsConfig policy singleton"] -.->|Governs IDE, MCP, browser & models| A
 ```
 
-| Tab | Route | What it talks to |
+| Module | Route & Sidebar Sub-Tabs | What it talks to |
 |---|---|---|
-| **GE Agent Manager** | `/agents` | Discovery Engine (`discoveryengine.googleapis.com`) |
-| **Skills Registry** | `/skills` | Agent Registry (`agentregistry.googleapis.com`) |
-| **ADK Studio** | `/builder` | Nothing, until you click Deploy or Register. Code generation is 100% local to your browser. |
-| **AI Developer Tools** | `/dev-tools` | Discovery Engine `v1alpha` (`devToolsConfig` singleton per project & location) |
-| **Agent Runtimes** | `/runtimes` | Vertex AI (`{region}-aiplatform.googleapis.com`) and Cloud Run |
+| **GE Agent Manager** | `/agents` (`?tab=list` **Registered Agents**, `?tab=bulk-datasources` **Bulk Update**) | Discovery Engine `v1alpha` (`discoveryengine.googleapis.com`) & optional BigQuery adoption table |
+| **Skills Registry** | `/skills` | Agent Registry `v1` GA (`agentregistry.googleapis.com`) & Discovery Engine for GE promotion |
+| **ADK Studio** | `/builder` (`?tab=adk` **ADK Agent (Engine)**, `?tab=a2a` **A2A Function (Cloud Run)**) | Local browser codegen by default; GCS, Cloud Build, Vertex AI / Cloud Run, and Discovery Engine on **Deploy...** or **Register in GE...** |
+| **AI Developer Tools** | `/dev-tools` (`?tab=all` **All Policy Domains**, `core` **Agents & IDE**, `governance` **Browser & Plugins**, `mcp` **MCP Governance**, `models` **Models & Residency**, `logging` **Telemetry & cURL**) | Discovery Engine `v1alpha` (`projects/{project}/locations/{location}/devToolsConfig`) |
+| **Agent Runtimes** | `/runtimes` | Vertex AI Reasoning Engines (`{region}-aiplatform.googleapis.com`) & Cloud Run services |
 
-Routes are defined in [routeUtils.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/utils/routeUtils.ts#L19-L40) and the group is
-assembled in [Sidebar.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/Sidebar.tsx#L108-L151).
+Routes are defined in `utils/routeUtils.ts` and `components/layout/AppRoutes.tsx`, and the 5-pillar sidebar navigation is assembled in `components/Sidebar.tsx:297-390`.
 
 ---
 
@@ -57,208 +57,125 @@ assembled in [Sidebar.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/
 
 ### What it's for
 
-This is the registry your end users actually see. An agent that runs somewhere in Google Cloud —
-a Vertex AI Agent Engine, or an HTTP service that speaks the A2A protocol — is invisible to Gemini
-Enterprise until you *register* it here. Registering creates an **agent** record under your Gemini
-Enterprise app that says "here is the display name, the description, and the address to call."
+This is the agent catalog your end users actually see inside Gemini Enterprise. Whether an agent runs on Vertex AI Agent Engine, on a Cloud Run A2A HTTP endpoint, as a No-Code/Workflow assistant inside Discovery Engine, or as an attached Skill, it becomes discoverable to users only after it is registered, enabled, and shared inside a Gemini Enterprise engine (`app`).
 
-Think of it as adding an app to a company app store. The app already exists; this is the listing.
+**GE Agent Manager** (`pages/AgentsPage.tsx`) gives administrators one place to register, inspect, bulk-edit, evaluate, share, suspend/reject, test inline, and audit agents across regions.
 
 ### The screen, explained
 
-**Configuration panel (top).** Four controls:
+1. **Unified Header & Scope Bar** (`PageHeader` + embedded `ScopeBar` in `pages/AgentsPage.tsx`):
+   - **Location selector** (`utils/locations.ts:36-125`): Supports all **10 canonical Gemini Enterprise locations** — 3 multi-regions (`global`, `us`, `eu`) and 7 allowlisted Data Residency (DRZ) regions (`ca`, `br`, `europe-west2`, `asia-northeast1`, `sg`, `in`, `au`).
+   - **App (Engine) selector**: Lists Discovery Engine apps in the selected location **plus** **`All Regions & Engines (Fleet View)`** (`__ALL_ENGINES__`), which scans `global`, `us`, and `eu` engines concurrently and tags rows with a `[location / engineId]` origin pill (`pages/AgentsPage.tsx:244-253`).
+   - **Sub-tabs (`?tab=`)** (`pages/AgentsPage.tsx:982-1039`):
+     - **Registered Agents** (`?tab=list`): Main inventory table, KPI strip, filters, evaluation gate, and registration/inspection workflows.
+     - **Bulk Update** (`?tab=bulk-datasources`, panel heading **Bulk Update (IAM, Settings & Datasources)**): Multi-agent panel (`components/agents/BulkAgentDatasourcesPanel.tsx`) for updating IAM/sharing/publishing, model/settings, or swapping/adding/removing connectors and data stores across many agents at once.
+2. **First-run empty state**: If no Discovery Engine app exists in the selected region, **GE Agent Manager** shows a setup callout guiding you to create or select an engine.
+3. **Hydration warning banner**: After loading the basic agent list across **all assistants** in the selected engine(s) (`pages/AgentsPage.tsx:435-464`), the page hydrates `:getAgentView` and `:getIamPolicy` in bounded background batches with 429 rate-limit circuit breaking (`pages/AgentsPage.tsx:506-601`). If any metadata or IAM fetch fails or pauses, a dismissible amber banner (`data-testid="agents-hydration-warning"`) warns you rather than silently dropping errors.
+4. **Restore Deep Research banner**: When Google's built-in `deep_research` agent is absent from the selected engine, a quick banner lets you restore it (`components/agents/AgentList.tsx:839-861`).
+5. **KPI Summary Strip (4 cards)** (`components/agents/AgentList.tsx:557-588`):
+   - **Total Registered**: Total agents in scope plus the count of distinct runtime/origin entries.
+   - **Enabled & Serving**: Count of `ENABLED` agents alongside how many are disabled.
+   - **Published Org-Wide**: Count and percentage of agents whose sharing scope is `ALL_USERS`.
+   - **Private / Draft**: Count of owner-scoped private/draft agents.
+6. **Toolbar & Fleet Operations** (`components/agents/AgentList.tsx:599-836`):
+   - **Search, Type Filter & State Filter**: Filter by display name/resource name, Type, or State.
+   - **Multi-row Selection Actions**: Selecting checkboxes reveals **Bulk Update Selected (N)** (jumps to `?tab=bulk-datasources` pre-filtered to those agents) and **Delete Selected**.
+   - **Shadow Eval Gate** (`ShadowEvalGateModal.tsx`): Upload or paste a Golden Q&A dataset (`.jsonl`, `.json`, or `.csv`) and run a non-destructive `:streamAssist` evaluation in ephemeral sessions against any non-`SKILL` agent, scoring pass rate plus TTFT, average, and P95 latency.
+   - **Load 30d Adoption (BQ)** (`components/agents/AgentList.tsx:41-70, 259-370, 641-730`): Queries `{project}.{dataset}.gem_accel_user_activity` (default dataset `gemini_enterprise_logs`) via BigQuery and overlays `{N} queries · {M} users (30d)` badges — or an amber **`Zombie · 0 queries (30d)`** pill on agents with zero 30-day usage.
+   - **Bulk Edit / Share / Publish** (`BulkEditSharePublishModal.tsx`): 3-step guided wizard (**1. Select Agents** → **2. Choose What to Edit** across `owner`, `sharing`, `publish`, `metadata`, `model`, `observability`, and `datasources` with CSV upload & per-agent tables → **3. Make Edits & Apply**).
+   - **Columns (`N/10`)**: Toggle visibility for `Display Name`, `Status`, `Agent Owner`, `Sharing Scope`, `Agent Type`, `Origin`, `Description`, `Agent ID`, `Created On`, and `Last Modified`, with quick `All` and `Default` presets.
+   - **Export / BQ Script** (`ExportAgentRegistryModal.tsx`): Export agent metadata to local CSV/JSON or generate Python/BigQuery inventory scripts.
+   - **Register New Agent**: Opens the agent creation form.
+7. **Agent Table Row Controls** (`components/agents/AgentList.tsx:1120-1306`):
+   - **Inline Rename**: Click the pencil icon beside a custom agent's display name to rename it inline (updates both `displayName` and `lowCodeAgentDefinition.draftDisplayName`).
+   - **Type Badges** (`inferLocalAgentType` in `pages/AgentsPage.tsx:466-482`):
+     - `isGoogleManagedAgent` (`services/api/discovery/agents.ts:2465-2554`: `managedAgentDefinition`, `GOOGLE`/`SYSTEM` origin, `MANAGED`/`MANAGED_AGENT`/`RESEARCH_ASSISTANT_AGENT` type, or known built-in IDs like `deep_research`, `idea_generation`, `data_insights_agent`, `notebook_lm`, `core_assistant`) → **`MANAGED`** (`Google Built-in` pill).
+     - `adkAgentDefinition` → **`ADK`**
+     - `a2aAgentDefinition` → **`A2A`**
+     - `skillAgentDefinition` → **`SKILL`**
+     - `lowCodeAgentDefinition`, `workflowAgentDefinition`, `agentDesignerAgentDefinition`, `noCodeAgentDefinition`, or missing/non-`ENABLED`/`DISABLED` state → **`LOW_CODE`**
+   - **Row Buttons**:
+     - **Test**: Available for **any non-`SKILL` agent** (`agent.agentType !== 'SKILL'`, even if disabled). Opens an in-page **`ChatWindow` modal** (`pages/AgentsPage.tsx:1081-1103`) targeting that agent directly — you do not leave **GE Agent Manager**.
+     - **View** / **View / Edit**: Opens `AgentDetails`.
+     - **Protected** vs **Delete**: Google built-in (`Google Built-in`) agents have their selection checkbox disabled and display a **`Protected`** badge instead of **Delete**.
 
-- **Location** — a dropdown with exactly three values: `global`, `us`, `eu`
-  ([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L476-L480)).
-- **App (engine)** — the Gemini Enterprise app to look inside. If your project has exactly one
-  engine in that location, it is selected for you automatically
-  ([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L154-L160)).
-- **Cloud Console** button — opens
-  `https://console.cloud.google.com/gemini-enterprise/locations/{location}/engines/{appId}/agentic/agents?project={projectNumber}`.
-- **Refresh** — re-lists everything.
-
-> [!IMPORTANT]
-> The collection is hard-coded to `default_collection` and the assistant to `default_assistant`.
-> A migration function actively overwrites any other value back to those defaults
-> ([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L47-L63)).
-> Agents living in a non-default collection are invisible in this app. This is not configurable
-> from the UI.
-
-**The agent table.** Sortable columns with search and status/type/scope filter pills showing display
-name, sharing scope, type, state, and actions. Type is read from the agent definition, with a
-fallback inference chain when the API doesn't say
-([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L219-L229)):
-
-| Signal in the API response | Type shown |
-|---|---|
-| `adkAgentDefinition` present | `ADK` |
-| `a2aAgentDefinition` present | `A2A` |
-| `workflowAgentDefinition` present | `WORKFLOW` |
-| `lowCodeAgentDefinition` or `managedAgentDefinition` present | `LOW_CODE` |
-
-**State & Sharing badges** reflect both the agent's lifecycle state (`Enabled`, `Disabled`, or
-`Private (Unshared)`) and, for No-Code agents, whether the definition is currently in **`Draft`**
-(`Draft (Unpublished)` / `Has Draft Edits`) or **`Published`**.
-
-**Row actions:**
-- **`View / Edit`** — opens the unified Agent Details & Configuration view for any custom agent
-  (`ADK`, `A2A`, `LOW_CODE`, `WORKFLOW`). For Google-managed built-in agents (such as **Deep Research**),
-  the button displays **`View`**
-  ([AgentList.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/AgentList.tsx#L533-L542)).
-- **`Test`** — jumps directly to the interactive chat Playground with that agent pre-selected (enabled when `state === 'ENABLED'`).
-- **`Delete`** — opens a confirmation modal before deleting the agent (hidden for protected Google built-in agents).
-
-````carousel
 ![GE Agent Manager — First-run setup and empty state when no Discovery Engine app exists in the selected region.](../assets/07-agent-manager-firstrun.png)
-<!-- slide -->
-![GE Agent Manager — Active agent list showing registered agents, their Type (ADK, A2A, Low-Code), State badges, and row action controls.](../assets/08-agent-manager-list.png)
-<!-- slide -->
+
+![GE Agent Manager — Active agent list showing registered agents, their Type, State, Owner/Sharing columns, and row actions.](../assets/08-agent-manager-list.png)
+
 ![Register New Agent — The registration form supporting both Vertex AI Agent Engine and HTTP Service (A2A) backends.](../assets/09-agent-register-form.png)
-````
 
 ### How to: register a new agent
 
-1. Set **Location** and pick your **App (engine)** at the top of the page.
-2. Click **Register New Agent**. The registration form opens.
-3. Choose the backend type: **Agent Engine** or **HTTP Service (A2A)**
-   ([AgentBackendConfig.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/form/AgentBackendConfig.tsx#L86-L107)).
-4. Fill in **Display Name** and **Description** — both are required.
-5. Fill in the backend fields (see the field reference below).
-6. Attach one or more **Authorization IDs** (`authorizationConfig.toolAuthorizations`) if the agent needs OAuth credentials to act on behalf of the signed-in user.
-7. Click **Save Agent**.
+1. Confirm **Location** and **App** in the top **ScopeBar** (do not leave Fleet View selected when creating a single agent, or pick the target app first).
+2. Click **Register New Agent**.
+3. Choose the backend type in **Backend Configuration** (`components/agents/form/AgentBackendConfig.tsx`):
+   - **Agent Engine (ADK / Reasoning Engine)**: Select an engine from the discovered list or paste the full Vertex AI resource name (`projects/{projectNumber}/locations/{region}/reasoningEngines/{id}`).
+   - **HTTP Service / A2A (Cloud Run)**: Enter or pick a discovered Cloud Run service URI (supporting A2A Agent Card auto-fetch, optional `Invocation Authorization` for 3LO delegation, and **Enable A2UI Rich UI Extension** for `https://a2ui.org/specification/v0_9`).
+4. Fill in **Display Name**, **Tool Description** (`description` shown to the Gemini Enterprise router), optional **Starter Prompts**, and **Icon** (`publicUri` or Google Fonts Material symbol).
+5. Under **Tool Authorizations** (`authorizationConfig.toolAuthorizations`), attach any required OAuth authorization IDs (`projects/{projectNumber}/locations/{loc}/authorizations/{authId}`).
+6. Click **Save Agent**.
 
-Expected result: the form closes, the list refreshes, and your agent appears with its type badge.
+### How to: view, edit, and govern an existing agent (`View / Edit`)
 
-<details>
-<summary>Under the hood — the API call this makes</summary>
+Clicking **View** or **View / Edit** opens `AgentDetails` (`components/agents/AgentDetails.tsx`), which now organizes every inspection and mutation control into **4 sub-tabs** (`AgentDetails.tsx:1410-1420`) plus header governance actions:
 
-```
-POST https://discoveryengine.googleapis.com/v1alpha/projects/{project}/locations/{location}
-     /collections/default_collection/engines/{appId}/assistants/default_assistant/agents
-     ?agentId={yourAgentId}
-```
-
-For a non-`global` location the host becomes `https://{location}-discoveryengine.googleapis.com`
-([core.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/core.ts#L20-L28)).
-
-The body contains `displayName`, `description`, optional `starterPrompts` and `authorizationConfig`,
-and one of `adkAgentDefinition` or `a2aAgentDefinition`. Implementation: `createAgent` in
-[agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L50-L76).
-
-Edits use `PATCH` with an explicit `updateMask` assembled from the keys in the payload
-([agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L179-L263)).
-</details>
-
-### How to: view and edit an existing agent (`View / Edit`)
-
-Click **`View / Edit`** on any custom agent row to open the unified **Agent Details** workspace
-([AgentDetails.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/AgentDetails.tsx)):
-
-- **For No-Code / Low-Code / Workflow Agents:**
-  - **Agent Identity & Starter Prompts** — edit **Display Name**, **Description**, **Icon URI**, and **Starter Prompts** inline and click **Save Agent Details**. This updates both top-level agent metadata and `lowCodeAgentDefinition` draft fields (`draftDisplayName`, `draftDescription`, `draftIcon`) in a single `PATCH`.
-  - **Model** — select from the Gemini models enabled for your engine (`resolveAvailableAppModels`) and click **Save Model**.
-  - **System Instructions / Prompt** — edit the root `LlmAgentNode` instruction and click **Save Instructions**. If a newly created draft has an empty `nodes` array, saving instructions automatically initializes a valid `root_agent` node.
-  - **Low-Code Draft Validation Warnings** — if the Discovery Engine API reports `validationErrors` on the draft definition, an amber diagnostic banner lists each field path and message so you can fix it before publishing.
-  - **Connectors & Data Stores tab** (`AgentDatasourceEditor`) — inspect, attach, detach, or migrate bound Data Connectors (`connectorToolNodes`) and Vertex AI Search Data Stores (`vertexAiSearchToolNodes`), with a live `PATCH` cURL preview. You can also bulk-migrate data sources across multiple agents from the list view via **Bulk Update Selected**.
-- **For ADK (Agent Engine) & A2A Agents:**
-  - The **Overview & Configuration** tab embeds the full **Edit Agent & Backend Configuration** form (`AgentForm` in `embedded` mode), allowing you to update the display name, description (with AI rewrite), icon URI, starter prompts, `authorizationConfig.toolAuthorizations`, and Reasoning Engine / A2A endpoint settings alongside a live `PATCH` cURL preview.
-
-### How to: publish, share, unshare (make private), or delete an agent
-
-- **Publish Agent / Republish Agent (No-Code Drafts)** — compiles and publishes a No-Code agent out of `Draft` state **without sharing it**, keeping the agent `Private (Unshared)` (`publishNoCodeAgentOnly` in [agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L597-L664)). Before calling `:deployLowCode` / `:publish`, the app automatically runs `normalizeLowCodeAgentDefinitionForDeploy` to repair missing `rootAgentId`, `draftDisplayName`, `draftDescription`, or default `LlmAgentNode` fields and re-syncs the draft via `PATCH` if needed.
-- **Share Agent** — calls `:shareAgent` (with fallback to `:share`) to make the agent discoverable across the app ([agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L537-L590)).
-- **Publish & Share for User (Admin Action)** — under **Advanced Actions**, admins can publish a No-Code agent on behalf of its creator (`adminPublishAndShareForUser` in [agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L671-L772)) and choose between **Publish Only — Keep Private (Unshared)**, **Restricted (Specific IAM Users / Groups)**, or **All Users in App**.
-- **Make Private (Unshare)** — clicking **Private** in the status bar revokes organization-wide sharing and returns the agent to private visibility (`unshareAgent` in [agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L459-L530)). For No-Code agents, this invokes `:withdrawAgent` in-place so the agent's resource ID and ownership are preserved.
-- **Migrate Legacy `agent.authorizations`** — if a `PATCH` fails with `The 'agent.authorizations' field is deprecated. Please use 'agent.authorization_config' instead`, an amber banner appears in `AgentDetails` with a one-click **Migrate to `authorization_config`** button (`migrateLegacyAgentAuthorizations` in [agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L387-L453)) that copies `authorizations` into `authorizationConfig.toolAuthorizations` and clears the deprecated field.
-- **Enable / Disable** — toggles a shared agent between `ENABLED` and `DISABLED` via `:enableAgent` / `:disableAgent` ([agents.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/discovery/agents.ts#L337-L380)).
-- **Delete** — both bulk deletion from the list and the **Delete** button under **Advanced Actions** in `AgentDetails` open a confirmation modal before calling `DELETE` ([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L533-L553), [AgentDetails.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/AgentDetails.tsx#L1012-L1026)).
-
-### How to: check who can use an agent (IAM & Ownership)
-
-In the **Agent Details** view:
-
-1. Click **Fetch Policy**. This calls `:getIamPolicy` on the agent resource.
-2. Review the role bindings (`roles/discoveryengine.agentOwner`, `roles/discoveryengine.agentUser`, etc.).
-3. Click **Edit Policy** — it stays disabled until step 1 succeeds, with the tooltip
-   "Fetch the policy first to get the required ETag".
-4. Save. On success you see "IAM Policy updated successfully.", which clears after 5 seconds.
-5. For shared custom No-Code agents, you can also click **Transfer Ownership** (`:transferAgentOwner`) to claim ownership for yourself or assign it to another principal (`user:`, `group:`, `serviceAccount:`, or WIF `principal://`).
-
-<details>
-<summary>Under the hood — the API call this makes</summary>
-
-`getAgentIamPolicy` → `POST {agentResource}:getIamPolicy`
-([iam.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L163-L167)).
-
-`setAgentIamPolicy` → `POST {agentResource}:setIamPolicy`. If the etag is missing it silently
-re-fetches the current policy first; that internal warning is swallowed
-([iam.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L169-L191)).
-
-`transferAgentOwner` → `POST {agentResource}:transferAgentOwner`
-([iam.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L198-L246)).
-</details>
+- **Header Lifecycle & Governance Buttons** (`AgentDetails.tsx:1213-1281, 2311-2385`):
+  - **Suspend Agent** (shown on custom `ENABLED` agents): Prompts for a mandatory `suspensionReason` and calls `POST ...:suspendAgent`. Suspended agents display an amber reason banner.
+  - **Reject Agent** (shown on custom `DISABLED` agents): Prompts for a mandatory `rejectionReason` and calls `POST ...:rejectAgent`. Rejected agents display a rose reason banner.
+  - **Migrate to `authorization_config`**: Shown whenever an older agent still uses the deprecated `authorizations` array instead of `authorizationConfig.toolAuthorizations`.
+- **Tab 1 — `Overview & Configuration`**:
+  - Core metadata grid: `Full Resource Name`, `Agent ID`, `Status` (`Enabled`, `Disabled`, `Suspended`, `Rejected`, `Private`), `Agent Owner`, `Sharing Scope`, `Created On`, `Last Modified`, `Agent Engine`, `Tool Description`, `Authorizations` (showing both `Tool Auth` and `Invocation Auth` when `agentAuthorization` is configured), plus `Suspension Reason` / `Rejection Reason` when applicable.
+  - **Agent SPIFFE Identity** card (`AgentDetails.tsx:1479-1513`): Displays `agentIdentityInfo.spiffeId`, `spiffeIdType`, and a **Copy SPIFFE ID** button when Discovery Engine has provisioned a SPIFFE workload identity.
+  - For **ADK / A2A agents**: Renders an embedded `AgentForm` to edit backend settings, `agentAuthorization`, A2UI extension (`https://a2ui.org/specification/v0_9`), starter prompts, or icon, plus an A2A Agent Card copy action.
+  - For **No-Code / Workflow agents**: Renders inline **Agent Identity & Starter Prompts**, **Low-Code Agent Configuration** (Model selector with a `400 MODEL_NOT_ENABLED` warning banner if the model isn't enabled on the app), and **System Instructions / Prompt** editor.
+- **Tab 2 — `Connectors & Data Stores`**:
+  - For **No-Code / Workflow agents**: Renders `AgentDatasourceEditor` (`components/agents/AgentDatasourceEditor.tsx`) to add, remove, or swap connector entity stores and Vertex AI data stores, toggle **Auto-deploy/publish**, **`remapEntityStoresOnSwap`**, and **Auto-claim ownership if blocked (403)**. *(Note: `AgentDatasourceEditor` executes changes directly via Discovery Engine API calls and has no cURL preview.)*
+  - For **ADK / A2A agents**: Displays read-only **Accessible Data Stores** (`View Data Stores`) discovered from the agent config.
+- **Tab 3 — `Sharing & IAM`**:
+  - **Publishing, Sharing & Ownership Controls**:
+    - **Publish Agent (Keep Private)** / **Republish Agent (Keep Scope)**
+    - **Share Agent (Creator)** and **Publish & Share for User (Admin)** (`services/api/discovery/agents.ts`)
+    - **3-way Sharing Scope toggle**: **All Users in App** (`ALL_USERS`), **Restricted IAM** (`RESTRICTED`), or **Private (Unshare)** (invokes `withdrawAgent` / `POST ...:withdrawAgent` for No-Code/Workflow/Skill agents, or patches `sharingConfig.scope = 'PRIVATE'`).
+    - **Transfer Ownership** (`transferAgentOwner` in `services/api/discovery/agents.ts:2373-2457`): Transfers `agentOrigin` ownership to a new owner. **Important:** Gemini Enterprise restricts ownership transfer strictly to a single user principal (`user:<email>`) or WIF subject (`principal://.../subject/...`); Google Groups, domains, and service accounts are rejected.
+  - **Agent IAM Policy**: Click **Get IAM Policy** (calls `GET /v1alpha/{name}:getIamPolicy` via `services/api/iam.ts:417-430`), then click **Edit Policy** to add or remove principals and roles and save (`POST ...:setIamPolicy`).
+  - **Access Proposals (`AgentIamProposal`)**: Click **Load Access Proposals** to review pending end-user access requests (`listAgentIamProposals`, `services/api/discovery/agents.ts:1129-1226`), then click **Approve** or **Reject** (rejection requires a reason).
+- **Tab 4 — `Raw View & JSON`**:
+  - Click **Get View** (`POST ...:getAgentView`) to inspect the flattened runtime view, or view and **Copy JSON** for the full raw `Agent` resource payload.
 
 ### Field reference — registration & embedded edit form
 
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Agent ID** | Lowercase letters, numbers, hyphens. Max 63 chars. | No (generated if blank) | Pattern `[a-z0-9-]{1,63}`. **Create-only** — cannot be changed later. |
-| **Display Name** | What users will see. | **Yes** | Editable anytime via `View / Edit`. |
-| **Description** | What the agent does. Shown to users. | **Yes** | An **AI rewrite** helper is available; it uses `gemini-2.5-flash`. |
-| **Backend type** | **Agent Engine** or **HTTP Service (A2A)** | **Yes** | Locked after creation. |
-| **Agent Engine ID** | The reasoning engine's short ID or full resource name. | **Yes** (Agent Engine mode) | — |
-| **Agent Engine Location** | — | — | **Read-only.** Derived from the app location: `us`/`global` → `us-central1`, `eu` → `europe-west1`, anything else → `us-central1` ([types.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/form/types.ts#L43-L53)). Default `us-central1`. |
-| **Invoke URL** | Full HTTPS URL of your A2A endpoint. | **Yes** (A2A mode) | The Cloud Run picker sets this to `{serviceUri}/invoke`. |
-| **Source Project ID** | The project owning the backend. | **Yes** when cross-project | — |
-| **Created By** | Free text — a team or owner name. | No | Stored inside a synthesized metadata block in `toolDescription`. |
-| **Additional Info** | Free text notes. | No | Same synthesized block. |
-| **Authorization IDs** | Pick from your project's authorizations, or type IDs manually. | No | Default input mode is `manual`. Bare IDs expand to `projects/{project}/locations/global/authorizations/{id}` ([useAgentForm.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentForm.ts#L588-L591)). Stored in `authorizationConfig.toolAuthorizations`. |
-| **Organization** (A2A) | Provider organization name for the agent card. | No | Default `My Organization`. |
-| **Streaming** (A2A) | Whether the endpoint streams. | No | Default **on**. |
-| **DCR extension URI** | Marketplace setup URL. | No | Default `https://cloud.google.com/marketplace/docs/partners/ai-agents/setup-dcr`. |
-
-> [!NOTE]
-> **Created By** and **Additional Info** are not first-class API fields. For Agent Engine registrations,
-> the form packs them into the agent's `toolDescription` as a text block, and parses them back out with
-> regular expressions when you re-open the agent
-> ([useAgentForm.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentForm.ts#L128-L140)):
->
-> ```
-> [Agent Metadata]
-> Created By: <value or N/A>
-> Agent Engine: <path>
-> Additional Info: <value or None>
-> ```
->
-> If you edit that description by any other means, these fields will read back wrong.
+| Field | Payload / Behavior | Notes |
+|---|---|---|
+| **Display Name** | `displayName` | Required. Also supports inline rename on custom rows in the list table. |
+| **Tool Description** | `description` | Used by Gemini Enterprise routing to decide when to delegate prompts to this agent. Supports **AI Rewrite**. |
+| **Agent Type / Backend** | `adkAgentDefinition` or `a2aAgentDefinition` | Pick **Agent Engine** or **HTTP Service / A2A**. Low-Code/Workflow and Skill agents can be edited/published/withdrawn here, while Skills are published via **Skills Registry**. |
+| **Reasoning Engine Resource** | `adkAgentDefinition.provisionedReasoningEngine.reasoningEngine` | `projects/{number}/locations/{region}/reasoningEngines/{id}`. |
+| **Agent Card / Invocation URL** | `a2aAgentDefinition.jsonAgentCard` | For A2A agents, fetched or constructed from Cloud Run URI (`hooks/useAgentForm.ts`). |
+| **3LO Invocation Auth** | `authorizationConfig.agentAuthorization` | Dedicated per-user invocation OAuth authorization ID (separate from downstream `toolAuthorizations`). |
+| **3LO Callback URL Helper** | Copies `https://vertexaisearch.cloud.google.com/validateUserId` | Shown in A2A backend config (`AgentBackendConfig.tsx:383-462`) for configuring GA OAuth 2.0 redirect URIs. |
+| **Enable A2UI Rich UI Extension** | Adds `{ uri: 'https://a2ui.org/specification/v0_9' }` to `capabilities.extensions` | Enables A2UI structured card rendering for A2A agents. |
+| **Tool Authorizations** | `authorizationConfig.toolAuthorizations` | Array of Authorization resource names. Replaces legacy `authorizations`. |
 
 ### Known limitations & gotchas
 
-- **Only two backend types in the registration form.** The **Register New Agent** form offers `reasoning_engine` (ADK) and `a2a`. Custom No-Code / Low-Code agents are authored in the Gemini Enterprise end-user UI (or cloned via **Publish & Share for User**) and then managed via **`View / Edit`** in GE Agent Manager.
-- **Google-managed built-in agents are read-only.** Built-in agents like **Deep Research** (`managedAgentDefinition`) cannot have their prompts or definitions modified, though you can inspect their configuration, toggle their status, or restore Deep Research if deleted.
-- **The A2A agent card is synthesized on save.** When you register or update an A2A agent through the form, the app constructs `jsonAgentCard` with `protocolVersion: '0.3.0'`, `version: '1.0.0'`, input/output modes `['text/plain']`, and a default `chat` skill
-  ([useAgentForm.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentForm.ts#L559-L576)).
-- **Permission errors on `getAgentView` are gracefully ignored.** Listing calls `getAgentView` per agent and catches 403s, returning `null`
-  ([AgentsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentsPage.tsx#L204-L211)).
-  The table still renders, but an agent you lack permission on may show fewer runtime details.
-- **The Cloud Run service scan logs errors to the console.** In A2A mode, clicking to scan Cloud Run services catches errors and logs them to the browser console
-  ([useAgentForm.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentForm.ts#L455-L465)).
-  The picker covers 9 regions: `us-central1`, `us-east1`, `us-east4`, `us-west1`,
-  `europe-west1`, `europe-west2`, `europe-west4`, `asia-east1`, `asia-southeast1`.
-- **Listing can take several seconds on large tenants.** The page walks every assistant × every agent, then issues `getAgentView` calls to enrich agent metadata.
+- **Collection still pinned to `default_collection`:** While **GE Agent Manager** now queries **all assistants** inside each selected engine (`pages/AgentsPage.tsx:435-464`), `collectionId` remains fixed to `default_collection` (`AgentsPage.tsx:108-113`).
+- **Fleet View scans multi-regions only (`global`, `us`, `eu`):** When **All Regions & Engines (Fleet View)** is chosen, it aggregates engines across `global`, `us`, and `eu` (`pages/AgentsPage.tsx:244-253`); if you have engines in DRZ regions like `ca` or `europe-west2`, switch **Location** directly to that region.
+- **No Dialogflow option in the registration form:** Dialogflow agents cannot be registered through `AgentForm`.
+- **Single-user ownership transfer only:** `transferAgentOwner` validates that the target owner starts with `user:` or `principal://` (`agents.ts:2373-2385`). Passing `group:`, `domain:`, or `serviceAccount:` fails client-side validation.
+- **`setAgentIamPolicy` throws on non-404 ETag errors:** When saving an IAM policy without a pre-fetched `etag`, `services/api/iam.ts:432-456` fetches the current policy first and re-throws any non-404 error (such as 403) instead of overwriting blindly.
+- **Inline edits on No-Code agents modify draft state until published:** Use **Publish Agent** / **Republish Agent** inside **Sharing & IAM** (or **Auto-deploy/publish** in **Connectors & Data Stores**) for draft instruction or datasource changes to go live.
 
 ### Troubleshooting
 
-| Symptom / error text | Cause | Fix |
+| Symptom / message | Cause | Fix |
 |---|---|---|
-| Agent list is empty but agents exist in Console | Agents are in a non-default collection | Not fixable in-app. Use the Cloud Console link. |
-| A row shows no type, no state, no detail | `getAgentView` returned 403 and was swallowed | Grant yourself the Discovery Engine viewer/editor role on that agent. |
-| `The 'agent.authorizations' field is deprecated. Please use 'agent.authorization_config' instead.` | Agent was created with the legacy `authorizations` array | Click the **Migrate to `authorization_config`** button in the amber remediation banner inside `View / Edit`. |
-| Publishing a No-Code draft fails with `INVALID_ARGUMENT` | Incomplete `lowCodeAgentDefinition` (e.g., missing `rootAgentId` or `instruction`) | Open **`View / Edit`**, check the **Low-Code Draft Validation Warnings** banner, save System Instructions, and click **Publish Agent** (which runs auto-repair before `:deployLowCode`). |
-| Cloud Run picker is empty in A2A mode | Scan failed silently, or no services in the 9 supported regions | Open the browser console to see the real error; or paste the Invoke URL manually. |
-| `AI rewrite failed: {message}` | The `gemini-2.5-flash` call failed | Check `aiplatform.googleapis.com` is enabled and you have `roles/aiplatform.user`. |
-| `Please enter some text to rewrite.` | You clicked AI rewrite with an empty description | Type something first. |
-| **Edit Policy** stays disabled | No policy fetched yet | Click **Fetch Policy** first — the app needs the ETag. |
+| Amber `Partial metadata hydration...` or `Paused remaining per-agent IAM ownership...` banner (`agents-hydration-warning`) | `:getAgentView` or `:getIamPolicy` hit 403/404 or 429 quota limits during background enrichment | Check IAM on individual agents or click **Refresh** after rate limits clear. |
+| **Edit Policy** is disabled on **Sharing & IAM** | No IAM policy `etag` loaded yet | Click **Get IAM Policy** first. |
+| `Transfer Ownership` rejects `group:` or `serviceAccount:` | Discovery Engine owner transfer accepts only individual users or WIF principals | Enter `user:name@domain.com` or `principal://.../subject/...`. |
+| `400 MODEL_NOT_ENABLED` banner in Low-Code config | Selected Gemini model is disabled in your app's allowlist or region | Choose an enabled model or check **AI Developer Tools** / **Engines & Assistants**. |
+| `Zombie · 0 queries (30d)` badge or BigQuery adoption query fails | `gem_accel_user_activity` has 0 rows for the agent, or dataset/IAM is missing | Verify the dataset name (default `gemini_enterprise_logs`) and `roles/bigquery.jobUser` + `dataViewer`. |
+| **Test** button unavailable on a `SKILL` row | Skill agents (`agentType === 'SKILL'`) do not support direct `ChatWindow` testing from **GE Agent Manager** | Test skills inside **Engines & Assistants** / the GE end-user assistant. |
 
 ---
 
@@ -266,159 +183,107 @@ re-fetches the current policy first; that internal warning is swallowed
 
 ### What it's for
 
-A **Skill** here is a packaged instruction document — a `SKILL.md` file plus metadata — stored
-centrally in the Google Cloud **Agent Registry** (`agentregistry.googleapis.com`) or attached to a
-Gemini Enterprise assistant (`workflowAgentDefinition`) so agents and assistants can reuse it. Think
-"reusable playbook": a brand-voice guide, a sales-proposal structure, an incident postmortem
-template, or an enterprise query-routing skill. Skills can be published to the central Agent Registry
-and deployed into any Gemini Enterprise app, or managed directly per engine under **Engines & Assistants → Skills**.
-
-> [!NOTE]
-> This tab is **100% live API** against `https://agentregistry.googleapis.com` (`v1alpha`). There is
-> no mock data and no GitHub dependency (`services/githubApiCache.ts`, used only by ADK Studio's
-> GitHub deploy modal, is unrelated to this screen).
+**Skills Registry** (`pages/SkillsRegistryPage.tsx`) manages enterprise Agent Skills stored in the **Google Cloud Agent Registry (`agentregistry.googleapis.com/v1`, GA)** — reusable `SKILL.md` instruction bundles and Cloud Storage `.zip` skill packages that Gemini Enterprise assistants activate semantically or via `/slash` command.
 
 ### The screen, explained
 
-- **Region selector** — three options, labelled `🌍 Global`, `🇪🇺 EU (Europe)`,
-  `🇺🇸 US (United States)`. Default `global`.
-- **Stat cards** — Total Central Skills · 🟢 Active in Catalog · 🟡 Draft / Staging · 🏷️ Publishers.
-- **Filters & Actions** — a publisher dropdown (`All Publishers`), a status dropdown
-  (`All Statuses` / `🟢 Active` / `🟡 Draft / Disabled`), a free-text search box, an **Export (`n`)**
-  button (`ExportSkillsModal.tsx`), and a **+ Publish New Skill** button (`PublishSkillModal.tsx`).
-- **Table** — columns `Skill Name & URN`, `Publisher`, `Status`, `Semantic Trigger & Description`,
-  `Actions`. Each row provides per-skill **`SKILL.md`** and **`.zip`** archive download buttons plus
-  the eye icon titled "Inspect Skill & Revisions".
+1. **Unified Header & Scope Bar** (`pages/SkillsRegistryPage.tsx:221-576`):
+   - **API badge**: Displays `agentregistry.googleapis.com (v1 GA)`.
+   - **Location selector**: Uses `<ScopeBar>` synced with `WorkspaceScopeContext` across all **10 `GEMINI_ENTERPRISE_LOCATIONS`** (`global`, `us`, `eu`, `ca`, `br`, `europe-west2`, `asia-northeast1`, `sg`, `in`, `au`).
+   - **Header Buttons**: **🛡️ Org Scan Policy**, REST cURL toggle, **Export Skills**, **Refresh**, Cloud Console shortcut, and **+ Publish Enterprise Skill**.
+2. **Org Scan Policy panel** (`pages/SkillsRegistryPage.tsx:185-217, 359-417`):
+   - Clicking **🛡️ Org Scan Policy** expands a copyable Custom Organization Policy YAML generator for `custom.skillsScanningEnforcement`, letting admins switch between **Require Blocking** (`ENABLED_BLOCKING`) and **Deny Disabled Only**, complete with the `gcloud org-policies set-custom-constraint constraint.yaml` command.
+3. **KPI Summary Strip (5 cards)**:
+   - **Total Central Skills**
+   - **🟢 Active in Catalog**
+   - **🟡 Draft / Staging**
+   - **🛡️ Blocking Scan**
+   - **🏷️ Publishers**
+4. **Filter Bar**:
+   - Text search, **All Publishers**, **All Statuses**, and **All Scan Policies** (`🛡️ Blocking Scan`, `👁️ Non-Blocking Audit`, `⚪ Scan Disabled`, `✨ Google 1P Verified`).
+5. **Skills Table**:
+   - Displays `Skill Name & URN` (tagging MCP-synced skills with a `Data Connector MCP` badge), `Publisher`, `Status`, `Auto-Scan Policy`, `Semantic Trigger & Description`, and a single **Inspect** button in `Actions`.
+6. **Export Skills Modal** (`components/assistants/ExportSkillsModal.tsx:27-92`, `utils/skillExportUtils.ts:305-390`):
+   - Supports **4 export formats**:
+     1. **CSV Spreadsheet** (`.csv`)
+     2. **JSON Array** (`.json`)
+     3. **JSON Lines (`.jsonl`)** (ready for BigQuery / SIEM ingestion)
+     4. **SKILL.md Bundle** (`.md`, named `{skill_id}-SKILL.md` for single-skill export)
+   - *(Note: `.zip` archive export is not implemented; exports produce `.csv`, `.json`, `.jsonl`, or `.md`.)*
 
-**Empty state:** "No Enterprise Skills Found" with a **Publish First Skill** button. If filters are
-active you instead get "No skills matched your search filter. Try clearing filters."
+![Skills Registry — Central catalog on Agent Registry v1 GA showing scan policy controls, filters, KPI cards, and Inspect workflow.](../assets/11-skills-registry.png)
 
-**Error state:** a red bar reading
-`Failed to fetch enterprise skills from Google Cloud Agent Registry.` with an inline **Retry**.
+### Skill display name normalization, visibility states, and attachment rules
 
-![Skills Registry — Central catalog of enterprise skills (`SKILL.md` archives) showing publisher namespaces, draft/active states, and deployment actions.](../assets/11-skills-registry.png)
+When promoting or deploying skills into Gemini Enterprise (`utils/skillExportUtils.ts:392-494`), the app enforces strict validation and sanitization:
 
-### Skill display name normalization, visibility states, and `SKILL.md` ZIP import/export
+- **Display name normalization (`sanitizeSkillDisplayName`)**:
+  - `&` is replaced with ` and `.
+  - `/`, `_`, `.`, `:`, `+`, and any remaining disallowed punctuation are converted to **spaces** (not hyphens), consecutive whitespace/hyphens are collapsed, and the result is truncated to **64 characters** (`MAX_SKILL_DISPLAY_NAME_LENGTH = 64`).
+- **Description length limit (`validateSkillDescription` / `sanitizeSkillDescription`)**:
+  - `MAX_SKILL_DESCRIPTION_LENGTH = 1024` Unicode characters.
+- **Native Gemini Enterprise attachment**:
+  - Skills published or promoted to Gemini Enterprise attach via **`skillAgentDefinition`** (linking either an Agent Registry URN via `skillAgentDefinition.agentRegistrySkill` or inline instructions via `skillAgentDefinition.instruction`), **not** `workflowAgentDefinition`.
 
-Both **Skills Registry** (`/skills`) and the per-engine **Engines & Assistants → Skills** tab (`SkillsViewer.tsx`, `AddSkillModal.tsx`, `ExportSkillsModal.tsx`, `utils/skillExportUtils.ts`) share unified skill validation, visibility, and archive portability rules:
+### How to: publish a new enterprise skill
 
-1. **Display name normalization and validation rules (`validateSkillDisplayName`, `sanitizeSkillDisplayName`)**:
-   - **Maximum 64 characters** (`<= 64` characters).
-   - **Allowed characters**: letters, numbers, spaces, and hyphens only (`^[A-Za-z0-9][A-Za-z0-9 -]*$`), starting with an alphanumeric character.
-   - **Automatic `&` → `and` sanitization**: special characters such as `&` are automatically normalized to `and` (for example, `R&D & Security` → `R and D and Security`), underscores/slashes are converted to hyphens, and any remaining unsupported characters are stripped and truncated to **64 characters**.
-2. **Organizational vs. private skill visibility states**:
-   - **Organizational Skill (`ENABLED` + `ALL_USERS`)**: Deployed or created with `state: 'ENABLED'` and `sharingConfig: { scope: 'ALL_USERS' }`. Visible across the entire organization under **"From my organization"** in the Gemini Enterprise web app so every user and query-routing turn can invoke it.
-   - **Private / Draft Skill (`PRIVATE` or `DISABLED`)**: Created without organization-wide sharing (`state: 'PRIVATE'` or `state: 'DISABLED'`). Visible only to the creator/administrators for staging and testing until promoted to **Organizational (`ENABLED`)**.
-3. **`SKILL.md` ZIP import/export & multi-format backup (`ExportSkillsModal.tsx`, `PublishSkillModal.tsx`, `AddSkillModal.tsx`)**:
-   - **Export in 4 formats**: Click **Export (`n`)** to select individual skills (filtered by search or status) and download as:
-     - **CSV Spreadsheet (`.csv`)** — tabular metadata and instructions for spreadsheet auditing.
-     - **Markdown Document (`.md`)** — human-readable documentation bundle of all selected skills.
-     - **`SKILL.md` ZIP Archive (`.zip`)** — standards-compliant Agent Skills archive packaging each skill into `<skill-slug>/SKILL.md` with YAML frontmatter (`name`, `description`, `displayName`) and markdown body (`buildSingleSkillZipBlob`, `buildMultiSkillZipBlob`).
-     - **JSON Backup (`.json`)** — lossless `gemini-enterprise-skills-v1` backup payload for round-trip restore or cross-project migration.
-   - **Single & batch import (`SKILL.md`, `.zip`, `.json`)**: In **Publish New Skill** (`PublishSkillModal.tsx`) or **Create / Edit Skill** (`AddSkillModal.tsx`), upload a `.md` (`SKILL.md`), `.zip` (single or multi-skill archive), or `.json` backup. Multi-skill `.zip` and `.json` files render interactive selector pills to inspect individual skills or click **Batch Publish All (`N` Skills)** to publish the entire archive sequentially.
+1. Click **+ Publish Enterprise Skill** (`components/registry/PublishSkillModal.tsx`).
+2. Optionally pick one of the **3 starter templates** (`🛡️ Brand Voice` / `corporate-brand-voice`, `💼 Sales Proposals` / `enterprise-sales-proposal`, `🚨 IT Incident SRE` / `it-incident-postmortem`), or enter:
+   - **Display Name**
+   - **Skill ID / Slash Command** (auto-sanitized; the GA resource preview automatically prefixes `private-` so `sales-advisor` creates `private-sales-advisor` unless already prefixed)
+   - **Semantic Activation Trigger & Description**
+3. Under **Skill Revision Bundle Source**, choose either:
+   - **📝 Inline `SKILL.md`**: Write or paste markdown directly (subject to the **1 MB** `MAX_SCAN_SINGLE_FILE_BYTES` single-file scan cap in `services/api/registry.ts:44, 488-491`), **or**
+   - **☁️ Cloud Storage ZIP (`gs://`)**: Provide an archive URI (`initialRevision.gcsSource.uri`, must start with `gs://` and end with `.zip`; max **10 MB** uncompressed when auto-scanning is enabled). *(There is no local `.zip` file uploader or Publisher Namespace text box.)*
+4. Select **🛡️ Automated Security Scanning Policy** (`scanningConfig.policy`):
+   - `ENABLED_BLOCKING` (default — blocks promotion if security findings are detected)
+   - `ENABLED_NONBLOCKING` (logs findings without blocking)
+   - `DISABLED`
+5. Choose **Catalog Availability Status**: `TARGET_STATE_ACTIVE` or `TARGET_STATE_DRAFT`.
+6. Click publish. `createRegistrySkill` polls the `v1` GA Long-Running Operation (`resolveRegistryOperationIfNeeded`, every 1500 ms up to 20 polls), then checks the initial revision's `scanResult` immediately and surfaces any blocking findings or scan failures in the modal.
 
-### How to: publish a new skill
+### How to: inspect, edit `SKILL.md`, rollback revisions, or promote to Gemini Enterprise
 
-1. Click **Publish First Skill** (empty state) or **+ Publish New Skill** in the header.
-2. Optionally pick one of the three **templates** to prefill the form, or click **Upload `SKILL.md` / `.zip` / `.json`** to import from file:
-   - **🛡️ Brand Voice** — "Tone, style & guidelines" → ID `corporate-brand-voice`
-   - **💼 Sales Proposals** — "B2B pitch & ROI decks" → ID `enterprise-sales-proposal`
-   - **🚨 IT Incident SRE** — "Blameless postmortems" → ID `it-incident-postmortem`
-3. Set the **Skill ID** (default `company-brand-voice`, pattern `[a-z0-9-]`, max 63 chars) and **Display Name**
-   (default `Company Brand Voice`, max **64 characters**, letters/numbers/spaces/hyphens only).
-4. Choose a **Publisher Namespace**:
-   `🏢 Organization Internal (Default)` (`default`),
-   `Gemini Enterprise (discoveryengine)` (`discoveryengine.googleapis.com`), or
-   `Google Cloud (cloud.google.com)`.
-5. Write or paste the `SKILL.md` content (with YAML frontmatter `name` and `description`).
-6. Choose the target state (default **Active**).
-7. Click publish (or **Batch Publish All (`N` Skills)** when importing a multi-skill `.zip` or `.json` bundle).
+Click **Inspect** on any row to open `RegistrySkillDetailModal` (`components/registry/RegistrySkillDetailModal.tsx`), which has **4 tabs** plus header/footer actions:
 
-Expected result: the modal closes and the skill appears in the table.
+1. **Overview & Specification**:
+   - View skill metadata, semantic description, and rendered/source `SKILL.md`.
+   - Change the per-skill **🛡️ Automated Security Scanning Policy** (`ENABLED_BLOCKING`, `ENABLED_NONBLOCKING`, `DISABLED`) and click **Apply Policy**.
+   - Click **✏️ Edit `SKILL.md`** to update **Display Name**, **Trigger Description**, and **`SKILL.md` Content** in place (including **📂 Import `.md` File**). Saving publishes a new immutable revision via `createRegistrySkillRevision` and updates `defaultRevision` unless blocked or still scanning.
+2. **Revisions (`n`)**:
+   - Lists paginated revisions (up to 20 pages) with scan state pills (`🛡️ Scan Clean`, `🚨 N Findings`, `⏳ Scanning...`) and an `Active Default` badge.
+   - Click **Restore Revision** on any older revision (`restoreRegistrySkillRevision` in `services/api/registry.ts:321-394`) to roll back `defaultRevision` (or republish its inline/`gs://` payload).
+3. **🛡️ Security Findings**:
+   - Lists paginated findings (severity, `findingClass`, affected `file:lineNumber`) from `listRegistryFindings`. Viewing findings requires `roles/agentregistry.admin`.
+4. **Raw JSON Spec**:
+   - Inspects the raw `v1` GA JSON skill payload (and header **Export** opens `ExportSkillsModal` pre-scoped to that skill).
 
-> [!CAUTION]
-> **Creation stages as `TARGET_STATE_DRAFT` before activating.** The initial create call sends
-> `targetState: 'TARGET_STATE_DRAFT'`
-> ([PublishSkillModal.tsx:163](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/registry/PublishSkillModal.tsx#L163)).
-> If you asked for Active, the app then polls up to 10 times at 2.5-second intervals (~25 seconds)
-> waiting for the first revision to be ingested, and then issues a `PATCH` to activate it.
-> Always re-check the Status column after publishing, and use **🟢 Activate in Company Catalog** in the detail modal
-> if it is still yellow.
+**Footer Promotion & Lifecycle Actions** (`RegistrySkillDetailModal.tsx`):
 
-<details>
-<summary>Under the hood — the API call this makes</summary>
-
-The `SKILL.md` is zipped in the browser with JSZip, base64-encoded, and sent as
-`initialRevision.archiveUploadSource.archiveContent`, with `type: 'SIMPLE'`.
-
-```
-POST https://agentregistry.googleapis.com/v1alpha/projects/{p}/locations/{loc}/skills?skillId={id}
-PATCH https://agentregistry.googleapis.com/v1alpha/{skillName}?updateMask=...
-```
-
-Implementation: `createRegistrySkill`
-([registry.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/registry.ts#L49-L58)),
-`updateRegistrySkill`
-([L60-L73](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/registry.ts#L60-L73)).
-A namespace equal to your own project ID is silently dropped from the request
-([PublishSkillModal.tsx:172](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/registry/PublishSkillModal.tsx#L172)).
-</details>
-
-### How to: inspect, activate, deploy, or delete a skill
-
-Click the eye icon on a row. The detail modal has three tabs:
-**Overview & Specification**, **Revisions (n)**, and **Raw JSON Spec** (with a **Copy JSON** button
-that flips to **✓ Copied**).
-
-The footer holds the actions:
-
-| Control | What it does |
-|---|---|
-| **Delete Skill** (red, far left) | Opens a type-to-confirm dialog — see below. |
-| **App:** dropdown | Picks the Gemini Enterprise engine to deploy into. |
-| **🚀 Deploy to GE App** | Registers the skill as an Organizational Skill (`state: 'ENABLED'`, `sharingConfig: { scope: 'ALL_USERS' }`) in that app. Shows **✓ Deployed to GE App!** for 3.5s. |
-| **🟢 Activate in Company Catalog** / **🟡 Disable in Company Catalog** | Flips the registry state. |
-| **Close** | Dismisses. |
-
-> [!CAUTION]
-> **🚀 Deploy to GE App publishes as an Organizational Skill (`ALL_USERS`).** The call sets
-> `state: 'ENABLED'` and `sharingConfig: { scope: 'ALL_USERS' }`
-> ([RegistrySkillDetailModal.tsx:119-129](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/registry/RegistrySkillDetailModal.tsx#L119-L129))
-> and automatically sanitizes the skill's display name (`<= 64` characters, `&` → `and`).
-> One click makes the skill live for your entire organisation. Always set the **App** dropdown explicitly before clicking Deploy.
-
-Delete is guarded by a destructive-confirm dialog titled
-`Delete Skill from Registry` that requires you to type the skill's display name, lists three
-consequences, and has the button **Delete Skill**
-([RegistrySkillDetailModal.tsx:523-539](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/registry/RegistrySkillDetailModal.tsx#L523-L539)).
-
-### Field reference — Publish Skill
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Skill ID** | Lowercase, hyphenated identifier (`[a-z0-9-]`, max 63 chars). | **Yes** | Default `company-brand-voice`. Error if blank: `Skill ID is required (e.g. sales-pipeline-advisor).` |
-| **Display Name** | Human-readable name (max **64 characters**, letters/numbers/spaces/hyphens only; `&` normalized to `and`). | **Yes** | Default `Company Brand Voice`. Validated by `validateSkillDisplayName`. |
-| **Publisher Namespace** | Who owns this skill. | No | Default `default`. A value equal to your project ID is dropped. |
-| **Target State** | Active or Draft. | No | UI default **Active** — creation stages DRAFT first and then activates via PATCH. |
-| **SKILL.md content** | The instruction document (or imported `.md` / `.zip` / `.json`). | **Yes in practice** | Zipped and uploaded as the initial revision. |
+- Choose target **App** from discovered Gemini Enterprise engines.
+- Pick attachment mode:
+  - **🔗 Link Registry Skill**: Sets `skillAgentDefinition.agentRegistrySkill` to the Agent Registry skill URN.
+  - **📄 Copy Inline `SKILL.md`**: Embeds instructions directly via `skillAgentDefinition.instruction`.
+- Optionally check **⚡ Pre-install for all** (`defaultAgentUserData: { installed: true, disabled: false }` via `setSkillDefaultInstallForAllUsers`).
+- Click **🚀 Publish to GE Gallery** (automatically handles 409 conflicts by updating the existing agent via `updateAgent`, and calls `promoteSkillToOrg`).
+- Toggle **🟢 Activate in Company Catalog** / **🟡 Disable in Company Catalog** (`targetState`), or click **Delete Skill** (requires typing `Delete Skill from Registry`).
 
 ### Known limitations & gotchas
 
-- **Registry skills are versioned via revisions; engine-level skills are editable in-place.** In the central Agent Registry (`/skills`), updating a skill's `SKILL.md` requires re-publishing or importing a new archive, whereas skills deployed to a Gemini Enterprise engine under **Engines & Assistants → Skills** can be edited in-place (`PATCH` on `workflowAgentDefinition`) or toggled between **Organizational (`ENABLED` + `ALL_USERS`)** and **Private (`PRIVATE` / `DISABLED`)**.
-- **Deploy conflicts are updated in-place.** If the skill agent already exists in the target engine (HTTP 409), **🚀 Deploy to GE App** automatically switches to `updateAgent` (`PATCH`) and updates the existing skill definition
-  ([L147-L156](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/registry/RegistrySkillDetailModal.tsx#L147-L156)).
+- **20-page client pagination cap:** `listRegistrySkills`, `listRegistrySkillRevisions`, and `listRegistryFindings` paginate via `nextPageToken` for up to **20 pages** (`services/api/registry.ts:145-159, 260-275, 410-425`), removing the legacy single-page cap while still bounding runaway loops at 20 pages.
+- **No local `.zip` upload or `.zip` export:** Publish accepts inline `SKILL.md` (1 MB) or a `gs://...zip` URI (10 MB scanned); exports produce `.csv`, `.json`, `.jsonl`, or `.md` files only.
+- **Blocking scans stage `ACTIVE` skills in `DRAFT` temporarily:** When `ENABLED_BLOCKING` is combined with `TARGET_STATE_ACTIVE`, Agent Registry keeps the skill in `STATE_DRAFT` while the LLM scanner runs and promotes it only on 0 findings.
+- **Collision suffix helper is random:** If a Skill ID already exists, clicking `Use New ID ({skillId}-v2)` appends a random two-digit `-v{10..99}` suffix (`PublishSkillModal.tsx:346-352`) rather than literally `-v2`.
 
 ### Troubleshooting
 
-| Symptom / error text | Cause | Fix |
+| Symptom / message | Cause | Fix |
 |---|---|---|
-| `Failed to fetch enterprise skills from Google Cloud Agent Registry.` | API disabled, wrong region, or no permission | Enable `agentregistry.googleapis.com`; try a different region; check IAM. Use the inline **Retry**. |
-| `Display name must be 64 characters or fewer` or `Display name can only contain letters, numbers, spaces, and hyphens` | Display Name exceeds **64 characters** or contains special punctuation | Shorten the display name to `<= 64` characters and use only letters, numbers, spaces, and hyphens (`&` is automatically converted to `and`). |
-| Skill stays 🟡 Draft after publishing as Active | The activation poll timed out | Open the skill and click **🟢 Activate in Company Catalog**. |
-| `Failed to update state: {message}` | The activate/disable PATCH failed | Usually permissions or a skill with no revisions yet. Wait and retry. |
-| `Failed to deploy skill: {message}` | The Discovery Engine agent create/update failed | Check the App dropdown points at a real engine and you can write agents there. |
-| `No engines found in project {projectId} ({appLocation}). Please ensure an engine exists in this region.` | No Gemini Enterprise app in that region | Create one, or switch region. |
-| `Failed to delete skill: {message}` | Delete rejected | Check permissions; a deployed skill may need to be disabled first. |
+| `SKILL.md size (...) exceeds the 1 MB (1048576 bytes) single-file scanning limit` | Inline markdown > 1 MB with scanning enabled | Trim the `SKILL.md` under 1 MB, zip into GCS (`gs://`, up to 10 MB uncompressed), or adjust scanning policy. |
+| Skill remains `🟡 Draft` after publishing with `TARGET_STATE_ACTIVE` | Security scan is still running (`⏳ Scanning...`) or found findings under `ENABLED_BLOCKING` | Open **Inspect → 🛡️ Security Findings** (requires `roles/agentregistry.admin`), fix flagged lines with **✏️ Edit `SKILL.md`**, or inspect scan status in **Revisions**. |
+| 403 when viewing **🛡️ Security Findings** | Missing `roles/agentregistry.admin` | Grant `roles/agentregistry.admin` on the project. |
+| `Failed to fetch enterprise skills from Google Cloud Agent Registry.` | `agentregistry.googleapis.com` disabled, wrong region, or missing IAM | Enable `agentregistry.googleapis.com`, verify the region in `ScopeBar`, and click **Retry**. |
+| `Use New ID ({id}-v2)` creates `-v47` instead of `-v2` | Collision helper appends random 2-digit suffix | Type your desired version suffix manually. |
 
 ---
 
@@ -426,379 +291,100 @@ consequences, and has the button **Delete Skill**
 
 ### What it's for
 
-ADK Studio generates a complete Python agent project for you from a form. You describe the agent —
-name, model, instructions, which Google Cloud tools it may use — and the app writes the code live,
-in your browser, as you type. You then download it as a ZIP, or let the app build and deploy it for
-you.
+**ADK Studio** (`pages/AgentBuilderPage.tsx`, page title **`ADK Studio`**) is an interactive, zero-backend code generator and deployment launchpad. Everything you configure in the left pane compiles locally in your browser into runnable Python projects for either:
 
-**It is not a wizard.** There are no Next/Back buttons. It is a two-column workbench: settings on
-the left, generated code on the right. The page's own heading is **"ADK Prototyper & Code Studio"**
-with the subtitle *"Interactive ADK agent code generation, tool composition, and enterprise OAuth
-delegation blueprints."*
+- **ADK Agent (Engine)** (`?tab=adk`): A Python Agent Development Kit project (`1.35.1` default, or `2.2` Antigravity preview) ready for Vertex AI Agent Engine or Cloud Run container deployment.
+- **A2A Function (Cloud Run)** (`?tab=a2a`): A lightweight FastAPI/A2A HTTP wrapper (`main.py`, `Dockerfile`, `requirements.txt`, `env.yaml`) ready for Cloud Run.
 
 ### If you don't write code — read this first
 
-Here is the honest version of what you get and what you must do.
-
-**What you get:** a ZIP file containing a Python project. It is real, working source code — not a
-document and not a configuration file.
-
-**What you must have to use it yourself:**
-
-- Python 3.11 installed.
-- The `gcloud` CLI installed, and `gcloud auth application-default login` already run.
-- A Google Cloud Storage bucket to use as a staging bucket.
-- A terminal, and the willingness to run three or four commands.
-
-**The three commands:**
-
-```bash
-unzip my_agent.zip && cd my_agent
-make install     # installs the Python dependencies
-make deploy      # deploys to Vertex AI Agent Engine
-```
-
-**If that sounds like too much:** don't download the ZIP. Use the **🚀 Deploy...** button in the
-toolbar instead. That builds and deploys everything using Google Cloud Build — you never touch a
-terminal. You only need a GCS bucket to stage the source in.
-
-> [!IMPORTANT]
-> Do **not** run `scripts/deploy.sh` from the ZIP. It is broken. The script `cd`s into its own
-> `scripts/` directory and then looks for `deploy_re.py` or `app/deploy_re.py` relative to *there* —
-> but the ZIP puts the file at `app/deploy_re.py` relative to the project **root**, i.e.
-> `../app/deploy_re.py`. Both branches miss, so it always prints `Error: deploy_re.py not found.`
-> and exits. Use `make deploy` (or `python -m app.deploy_re` from the project root) instead.
-> See [adkDeployScriptTemplate.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/adkDeployScriptTemplate.ts#L4-L19)
-> vs [agentZipGenerator.ts:121](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/utils/agentZipGenerator.ts#L121).
+1. Start from a **Quick Start Template** (`services/adkTemplates/starterTemplates.ts`: `GCP Logs Reader`, `GCP Health Monitoring Agent`, `GCP Health Monitoring Agent (API Version)`, `GCP BigQuery Expert Agent`, or `GCP Architecture Diagram Agent`) before customizing fields — picking a template resets form fields to that template's baseline.
+2. Switching **ADK Agent (Engine)** / **A2A Function (Cloud Run)** or editing fields saves automatically as an in-browser draft. Clicking **Clear Draft** asks for confirmation via `window.confirm` (`hooks/useAgentBuilderState.ts:96-104`) before resetting.
+3. For Vertex AI Agent Engine, pick **Deploy...** directly inside the Studio to build and deploy in Cloud Build without installing Python locally — or **Download `.zip`** to customize and run with `adk web` on your workstation.
 
 ### The screen, explained
 
-**Mode toggle (top).** Two modes:
+1. **Unified Header & Controls** (`pages/AgentBuilderPage.tsx:360-403`):
+   - **Segmented Mode Switch** synced with `?tab=adk|a2a`: **ADK Agent (Engine)** vs **A2A Function (Cloud Run)**.
+   - **Clear Draft**: Resets all draft settings after `window.confirm` confirmation.
+   - **Check Build Status**: Re-opens active Cloud Build monitoring if the modal was closed.
+   - **Partial Discovery Warning (`PartialResultsBanner`)**: Appears at the top if background discovery of Vertex data stores, Cloud Run services, GCS staging buckets, or OAuth authorizations partially fails.
+2. **Left Pane — Configuration**:
+   - Shared region selection (`AdkBasicSettings.tsx` / `A2aConfigForm.tsx`) stays synchronized with `useWorkspaceScope().gcpRegion` across **10 GCP deployment regions (`BUILDER_GCP_REGIONS`)**: `us-central1`, `us-east1`, `us-east4`, `us-west1`, `europe-west1`, `europe-west2`, `europe-west4`, `asia-northeast1`, `asia-southeast1`, `asia-east1`.
+   - **ADK mode** covers Basic Settings, Tool Composition, Security / Model Armor, and Deployment Settings.
+   - **A2A mode** covers `Target Cloud Run Project` badge, `Service Name`, `Display Name`, `Provider Organization`, `Model`, `Region`, `System Instruction` (with **AI Rewrite**), `Enable Google Search Tool`, Vertex AI Search Data Store + A2A service sub-tools, `CloudRunAccessSelector`, and `Enable CORS`.
+3. **Right Pane — Live Code Preview (`CodePreviewPane.tsx:186-244`)**:
+   - Previews `ADK_TABS` (`agent.py`, `deploy_re.py`, `.env`, `requirements.txt`, `README.md`, optional `auth.py` and `tools.py`) or `A2A_TABS` (`main.py`, `Dockerfile`, `requirements.txt`, `env.yaml`).
+   - Toolbar state rules:
+     - **📋 Copy File** is **always enabled**.
+     - **🔗 Register in GE...** is **always enabled**.
+     - **📥 Download `.zip`** and **🚀 Deploy...** require a valid Python identifier (`^[A-Za-z_][A-Za-z0-9_]*$`) when in ADK mode.
 
-- **ADK Agent (Engine)** — a full Google ADK agent for Vertex AI Agent Engine.
-- **A2A Function (Cloud Run)** — a small Flask service that speaks the A2A JSON-RPC protocol.
+![ADK Studio — Two-column interactive workbench with agent configuration and tool composition on the left, and live-generated Python ADK project code on the right.](../assets/12-adk-studio.png)
 
-**Utility buttons.** **Clear Draft** (titled "Reset form to default state" — no confirmation) and
-**Check Build Status**.
+### Configuration reference — Basic settings & Thinking
 
-**Left column — "1. Configure Agent"** (`AdkBasicSettings` + `AdkToolsConfig` +
-`AdkDeploymentConfig`, or the A2A form).
-
-**Right column — "2. Component & Code Explorer"**, with a toolbar:
-
-| Button | Enabled when |
+| Setting | Notes & `HEAD` behavior |
 |---|---|
-| **📋 Copy File** | agent name is a valid Python identifier |
-| **📥 Download .zip** | same |
-| **🚀 Deploy...** | same |
-| **🔗 Register in GE...** | always |
+| **ADK Version** | Defaults to **`1.35.1`** (`components/agent-builder/defaultAdkConfig.ts:20`), generating `google-adk[eval]>=2.3.0,<3.0.0` + `google-cloud-aiplatform[adk,agent_engines]>=1.75.0`. Selecting **`2.2`** generates `google-antigravity==0.1.3`. |
+| **Agent Name** | Must be a valid Python identifier (`^[A-Za-z_][A-Za-z0-9_]*$`) to enable **Download `.zip`** and **Deploy...** in ADK mode. |
+| **Model & Location** | Selecting Gemini 3.x / `3.5` / `latest` models sets `GOOGLE_CLOUD_LOCATION="global"` in `.env` while keeping `DEPLOYMENT_LOCATION` regional (`us-central1` fallback if `global`) so Agent Engine deployment still succeeds (`services/adkTemplates/deployTemplate.ts:88-98`). |
+| **Thinking Config** (`AdkToolsConfig.tsx:271-308`) | When **Enable Thinking** is on: **Gemini 3.x** (`gemini-3*`, `3.5`, `3.8`, `3.1`) displays a **Reasoning Depth** dropdown (`thinkingLevel`: `HIGH`, `MEDIUM`, `LOW`, `MINIMAL`); **Gemini 2.x** displays **Token Budget** (`thinkingBudget`, `-1` for unlimited). |
+| **Deployment Region** | One of the **10 `BUILDER_GCP_REGIONS`** (`AdkBasicSettings.tsx:29-40`), synced with `WorkspaceScopeContext.gcpRegion`. |
 
-Code regenerates on every keystroke. If a generator throws, you get an inline comment block
-starting `# {label} cannot be generated with the current settings.` instead of a crash
-([AgentBuilderPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentBuilderPage.tsx#L150-L163)).
+### Tool configuration & Live Model Armor guardrail
 
-![ADK Studio — Two-column interactive workbench with agent configuration and tool composition on the left, and live-generated Python ADK 2.x project code on the right.](../assets/12-adk-studio.png)
-
-### Configuration reference — Basic settings
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Quick Start Template** | One of five presets. | No | Placeholder "Select a template to auto-fill...". **Selecting one wipes your whole config** — see below. |
-| **Agent Name** | A Python identifier. | **Yes** | Pattern `^[A-Za-z_][A-Za-z0-9_]*$`. Invalid input turns the border red. Three toolbar buttons stay disabled until it is valid. |
-| **Description** | One line. | No | Default `An agent that can do awesome things.` |
-| **Instruction** | The system prompt. | No, but effectively yes | Default `You are an awesome and helpful agent.` |
-| **Agent Location** | Deployment region. | No | Only three choices: `us-central1`, `europe-west1`, `asia-east1`. |
-| **ADK Framework** | — | — | **Read-only display text**: `Google ADK 2.x`, badge `google-adk ≥ 2.3.0`. |
-| **Model** | Gemini model. | No | Default `gemini-2.5-flash`. See the model list below. |
-
-**Model dropdown**, grouped exactly as shown in the UI:
-
-- *Gemini 3.x — Cutting-Edge Reasoning (Global)*: `gemini-3.5-flash` (labelled
-  "Recommended - Reasoning Depth"), `gemini-3.5-flash-lite`, `gemini-3.8-flash`,
-  `gemini-3.1-pro-preview`, `gemini-3-flash-preview`
-- *Gemini 2.x — Production & Auto-Updating*: `gemini-flash-latest`, `gemini-2.5-flash`,
-  `gemini-2.5-flash-lite`, `gemini-2.5-pro`
-
-> [!CAUTION]
-> **Choosing a Quick Start Template destroys everything you have configured.** The handler builds a
-> fresh default config and spreads the template over it — it does not merge with your current state
-> ([AdkBasicSettings.tsx:75-147](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-builder/AdkBasicSettings.tsx#L75-L147)).
-> There is no warning and no undo. Pick your template **first**, then configure.
-
-**The five templates** ([starterTemplates.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/starterTemplates.ts#L234-L240)):
-
-| Template | Generated agent name | Turns on |
-|---|---|---|
-| `GCP Logs Reader` | `GCP_Logs_Reader` | Google Search, Cloud Logging MCP, OAuth |
-| `GCP Health Monitoring Agent` | `GCP_Health_Monitor` | SCC, Recommender, Service Health, Network Mgmt, Cloud Assist, Logging/Monitoring/Resource Manager MCP, Cloud Run API, Admin Activity, Database Fleet, OAuth, Email, Code Execution |
-| `GCP Health Monitoring Agent (API Version)` | `GCP_Health_Monitor_API` | Same domain, direct APIs instead of MCP |
-| `GCP BigQuery Expert Agent` | `GCP_BigQuery_Orchestrator` | BigQuery MCP, OAuth, Code Execution |
-| `GCP Architecture Diagram Agent` | `GCP_Architecture_Designer` | Google Search, Graphviz, Thinking, Network Mgmt, Compute/Resource Manager/GKE/Cloud SQL MCP, Cloud Run API, Email, OAuth |
-
-> [!WARNING]
-> The **GCP BigQuery Expert Agent** template's instruction text tells the model it has an
-> `architecture_diagram_agent` sub-agent, but the same template sets `enableGraphvizRendering: false`
-> so that tool is never generated. The agent will be prompted to call something that does not exist.
-
-### Tool configuration
-
-The **Agent Tools & Capabilities** card has six collapsible sections (they auto-open if any child is
-checked), plus **Expand All** / **Collapse All**:
-
-1. **🧠 Core Capabilities & Reasoning** — thinking toggle with a **Token Budget** input
-   (placeholder `Limit (-1)`, helper text "(-1 for unlimited)"), **Code Execution Sub-Agent**,
-   **Graphviz Local Renderer**.
-2. **🔌 Managed MCP Tool Servers** — badge `{n}/12 active`. Twelve Google-managed MCP endpoints:
-   `BigQuery MCP (SQL & Datasets)`, `Cloud Logging MCP`, `Bigtable Admin MCP`,
-   `Cloud SQL Admin MCP`, `Cloud Monitoring MCP`, `Compute Engine MCP`, `Firestore MCP`,
-   `GKE Kubernetes MCP`, `Resource Manager MCP`, `Cloud Spanner MCP`, `Developer Knowledge MCP`,
-   `Maps Grounding Lite MCP`.
-3. **⚡ Advanced Enterprise GCP APIs** — badge `{n}/12 active`: `Security Command Center`,
-   `GCP Recommender`, `Service Health`, `Network Management`, `Cloud Logging API`,
-   `Cloud Monitoring API`, `Cloud Run Discovery`, `Resource Manager`, `Admin Activity Auditing`,
-   `Database Fleet Health`, `Gemini Cloud Assist`, `Email Dispatcher`.
-4. **🌐 Custom MCP Endpoints** — badge `{n} configured`, with a **Verify Connection** check.
-5. **🔐 Authentication & User Impersonation** — badge `OAuth Active` or `ADC / Service Account`.
-   Contains **Enable End-User OAuth Delegation** and the ADC-fallback toggle, whose tooltip reads
-   "If disabled, tools will fail with an error if no user token is present, instead of defaulting to
-   the service account."
-6. **📊 Observability & Telemetry** — telemetry (**on by default**) and message logging.
-
-> [!WARNING]
-> Four tool features cannot be reached from this panel:
-> - **`enableDiscoveryApi`** (the "query Gemini Enterprise" tool) and **`enableBqAnalytics`** have
->   **no checkbox anywhere** in the tools card. They are only settable via a Quick Start Template or
->   the GitHub deploy modal.
-> - **`enableStreaming`** and **`enableEvaluation`** exist in the config type and defaults but **no
->   generator reads them** — toggling them changes nothing in the output.
-
-> [!CAUTION]
-> Two shipped tools are not what their labels imply.
-> **Network Management → `run_connectivity_test`** is a stub: it builds a request with a hardcoded
-> `test_id="adk-temp-test"`, never sends it, and returns the literal string
-> `"Not fully implemented in template."`
-> ([cloudApiToolGenerators.ts:182-183](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/tools/cloudApiToolGenerators.ts#L182-L183)).
-> Two starter templates enable it and instruct the model to use it.
-> **Model Armor** is cosmetic — the generated `model_armor_before_model_callback` reads the template
-> name and then `return None`. No Model Armor API is ever called
-> ([agentTemplate.ts:498-504](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/agentTemplate.ts#L498-L504)).
-> Also note **Database Fleet Health** is labelled "Cloud SQL, Spanner & AlloyDB" but the generated
-> code only queries Cloud SQL Admin, Spanner, and Firestore — never AlloyDB.
-
-### Deployment settings
-
-The section is literally headed **"Lifecycle Management (WIP)"**
-([AdkDeploymentConfig.tsx:71](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-builder/AdkDeploymentConfig.tsx#L71)).
-
-| Field | Options | Default |
-|---|---|---|
-| **Deployment Target** | `agent_engine`, `cloud_run` | `agent_engine` |
-| **CI/CD Runner** | `none`, `github_actions`, `google_cloud_build` | `none` |
-| **Cloud Run Access** | `authenticated`, `public`, `iap` | `authenticated` |
-
-Cloud Run Access controls the flags in the generated Makefile:
-`--no-allow-unauthenticated` (authenticated), `--allow-unauthenticated` (public), or
-`--no-allow-unauthenticated --iap` (IAP). An unknown value fails **closed** (private).
-
-> [!NOTE]
-> This used to hardcode `--allow-unauthenticated`, meaning every agent built here was reachable by
-> the entire internet without the user ever being asked. It now defaults to IAM-only. The service
-> name is also validated by `assertValidGcpResourceName` before being interpolated into shell
-> commands, because `cloudbuild.yaml` runs the Makefile from a `bash -c` step
-> ([cicdTemplates.ts:80-101](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/cicdTemplates.ts#L80-L101)).
-
-There is also a **Workload Identity Federation** help link that toggles between
-"How to set up WIF" and "Hide setup instructions" and prints four
-`gcloud iam workload-identity-pools ...` commands, and a button
-**Automated CI/CD Workflow Setup** (disabled with the tooltip
-"Enter a valid agent name before setting up CI/CD.").
-
-The **ADK STANDARDS VALIDATION** panel lists four checks:
-"Standard Folder Structure (app/, tests/)", "Evaluation Configured", "CI/CD Pipeline Configured",
-"Design Spec Generated". The first and last are both gated purely on
-`isValidAdkAgentName(name) && Boolean(instruction?.trim())` — they are not real inspections.
-
-For GitHub Actions you must supply, in your repository: the secret `GCP_WIF_PROVIDER` and a real
-service account email (the generated caller workflow ships the placeholder
-`my-service-account@my-project.iam.gserviceaccount.com`). The service account needs
-`roles/aiplatform.user`, `roles/run.developer`, and `roles/iam.workloadIdentityUser`.
+- **Built-in & Discovery Tools**: Google Search grounding, Discovery Engine Search (`VertexAiSearchTool`), sub-agent A2A calls (`A2AClientTool`), BigQuery Analytics, Python Code Execution (`enableCodeExecution`), Graphviz architecture rendering (`enableGraphvizRendering`), and Email formatting.
+- **Google-Managed MCP & Custom MCP Endpoints**: Attach any of the Google-managed MCP endpoints (BigQuery, Cloud Logging, Bigtable Admin, Cloud SQL, Cloud Monitoring, Compute Engine, Firestore, GKE, Resource Manager, Spanner, Developer Knowledge, Maps Grounding) or custom HTTP MCP servers.
+- **Cloud API Tools**: Toggle GCP service tools (`cloudApiToolGenerators.ts`) and configure **End-User OAuth Delegation** (`enableOAuth`, `authId`, `allowAdcFallback`).
+- **Model Armor `before_model_callback` IS live** (`services/adkTemplates/agentTemplate.ts:496-589`): When a Model Armor template is configured, `agent.py` generates `model_armor_before_model_callback`, resolves the regional (`modelarmor.{loc}.rep.googleapis.com`) or global (`modelarmor.googleapis.com`) endpoint, calls `POST /v1/{template}:sanitizeUserPrompt` using `google.auth.transport.requests.AuthorizedSession`, blocks prompts matching `filterMatchState == "MATCH_FOUND"`, and **fails closed** on API errors unless `MODEL_ARMOR_FAIL_OPEN=true`.
 
 ### How to: download and run the agent yourself
 
-1. Enter a valid **Agent Name**.
-2. Configure the model, instruction, and tools.
-3. Click **📥 Download .zip**. The file is named `{agentName}.zip` (or `adk_agent.zip`).
-4. Unzip it, then in a terminal:
-
-```bash
-cd <agent_name>
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r app/requirements.txt
-# edit .env — set GOOGLE_CLOUD_PROJECT, STAGING_BUCKET, DEPLOYMENT_LOCATION
-make deploy
-```
-
-Expected result: the script either creates a new Agent Engine or updates an existing one with the
-same display name, and prints the resource name.
-
-**What is actually in the ZIP**
-([agentZipGenerator.ts:101-200](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/utils/agentZipGenerator.ts#L101-L200)):
-
-```
-<agent_name>.zip
-├── app/
-│   ├── app.py            always
-│   ├── agent.py          always  — the agent itself
-│   ├── __init__.py       always
-│   ├── requirements.txt  always
-│   ├── deploy_re.py      always  — the real deployer
-│   ├── auth.py           only if End-User OAuth is on
-│   └── tools.py          only if at least one tool is on
-├── tests/eval/test_config.json
-├── tests/eval/evalsets/basic.evalset.json
-├── scripts/launch_local.sh
-├── scripts/deploy.sh                    <-- BROKEN, see warning above
-├── deployment/terraform/main.tf         <-- contains only "# Terraform config placeholder"
-├── installation_scripts/install_graphviz.sh   only if Graphviz is on
-├── agent.py              3-line shim re-exporting root_agent from app.agent
-├── .env, .gitignore, .gcloudignore
-├── README.md, DESIGN_SPEC.md, Makefile
-├── Dockerfile                    only if target is cloud_run
-├── cloudbuild.yaml               only if runner is google_cloud_build
-└── .github/workflows/deploy.yaml only if runner is github_actions
-```
-
-The **A2A ZIP** is much simpler — five flat files: `main.py`, `Dockerfile`, `requirements.txt`,
-`deploy.sh`, `env.yaml`, named `{serviceName}-source.zip`.
-
-**Generated Makefile targets**
-([cicdTemplates.ts:75-142](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/cicdTemplates.ts#L75-L142)):
-
-| Target | What it runs |
-|---|---|
-| `make install` | `pip install -r app/requirements.txt` |
-| `make test` | `pytest tests/unit` (if present), then `adk eval ./app tests/eval/evalsets/basic.evalset.json --config_file_path=tests/eval/test_config.json` |
-| `make deploy` | Alias for `deploy-agent-engine` (`python -m app.deploy_re`) or `deploy-cloud-run` (`gcloud run deploy`) |
+1. Click **📥 Download `.zip`** (`utils/agentZipGenerator.ts:101-200`).
+2. Extract the archive. In the ADK ZIP, application files live under `app/` (`app/agent.py`, `app/app.py`, `app/deploy_re.py`, `app/requirements.txt`, optional `app/auth.py` and `app/tools.py`) alongside root `.env`, `agent.py`, `Makefile`, `README.md`, `DESIGN_SPEC.md`, `tests/eval/`, `scripts/launch_local.sh`, `scripts/deploy.sh`, and CI configs when enabled.
+3. Run locally with `adk web` (or `./scripts/launch_local.sh`, which fetches `gcloud auth print-access-token` and exports it to `$AUTH_ID`), or deploy via `make deploy` / `./scripts/deploy.sh` (`scripts/deploy.sh` checks both `deploy_re.py` and `app/deploy_re.py` and runs `python3 -m app.deploy_re`).
 
 ### How to: deploy without a terminal
 
-1. Click **🚀 Deploy...**.
-2. Pick a **GCS bucket** for staging.
-3. Confirm the target (Agent Engine or Cloud Run) and environment variables.
-4. Click deploy. You'll see `Build triggered! ID: {id}`.
-5. Use **Check Build Status** in the page header to follow it.
-
-<details>
-<summary>Under the hood — the API call this makes</summary>
-
-The browser builds the ZIP, writes `.env` from your environment variables plus
-`STAGING_BUCKET=gs://<bucket>`, uploads to
-`gs://{bucket}/source/{agentName}-{timestamp}.zip`, then submits a Cloud Build with
-`timeout: '1200s'`
-([AgentDeploymentModal.tsx:225-341](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-catalog/AgentDeploymentModal.tsx#L225-L341)).
-
-**Agent Engine** — one step on `python:3.11`:
-```
-pip install --upgrade pip && \
-pip install --root-user-action=ignore -r requirements.txt && \
-pip install --root-user-action=ignore "google-cloud-aiplatform[adk,agent_engines]>=1.75.0" && \
-python deploy_re.py
-```
-`DEPLOYMENT_LOCATION=us-central1` is injected if absent.
-
-**Cloud Run** — three steps: `docker build -t {region}-docker.pkg.dev/{project}/cloud-run-source-deploy/{name} .`,
-`docker push`, then a `gcr.io/google.com/cloudsdktool/cloud-sdk` bash step.
-</details>
-
-> [!WARNING]
-> The Cloud Build upload uses a **different, flatter file layout** than the ZIP: no `app/` directory,
-> no `__init__.py`, no README, no Makefile, no tests
-> ([AgentBuilderPage.tsx:206-228](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentBuilderPage.tsx#L206-L228)).
-> The GitHub push uses a **third** layout
-> ([L238-L280](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentBuilderPage.tsx#L238-L280)),
-> including a different pair of eval files. Three delivery paths, three project shapes. Debugging
-> one does not tell you about the others.
+1. Click **🚀 Deploy...** in the code pane toolbar (`AgentDeploymentModal.tsx`).
+2. Verify the **Deployment IAM Readiness** card:
+   - **Agent Engine target**: checks `roles/aiplatform.user` and `roles/storage.admin` on **both** `{projectNumber}@cloudbuild.gserviceaccount.com` and `{projectNumber}-compute@developer.gserviceaccount.com`.
+   - **Cloud Run target**: checks `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/storage.admin`, and `roles/artifactregistry.writer` on both service accounts.
+   - Click **Grant Missing Permissions** if any check reports missing bindings.
+3. Pick or create a GCS staging bucket.
+4. For **Cloud Run** deployments triggered via **Deploy...**, the modal automatically synthesizes a **`main.py`** FastAPI/Uvicorn entrypoint wrapping your agent with `to_a2a(agent_obj, cors_origins=["*"])`, appends `uvicorn`, `fastapi`, and `a2a-sdk>=0.0.19` to `requirements.txt`, and generates a fallback **`Dockerfile`** (`CMD ["python", "main.py"]`) if none is provided (`AgentDeploymentModal.tsx:199-219`, `components/agent-catalog/deploymentScripts.ts:82-153`).
+5. Click **Start Deployment** to upload the tarball to GCS and launch Cloud Build.
 
 ### How to: register straight from the Studio
 
-Click **🔗 Register in GE...**. The modal defaults to `location: 'global'`,
-`collectionId: 'default_collection'`, `assistantId: 'default_assistant'`. For A2A it appends
-`/invoke` to the URL if you left it off.
-
-Success message: `Successfully registered agent "{name}" (ID: {id}) in Gemini Enterprise!`
-
-> [!NOTE]
-> Engine and authorization lists in this modal fail silently (`console.warn` only). If the dropdowns
-> look empty, the load failed. This path also never sets an icon or starter prompts — use
-> **GE Agent Manager** afterwards if you want those.
+1. Click **🔗 Register in GE...** (`components/agent-builder/AgentRegisterModal.tsx`).
+2. If fetching target Discovery Engine apps or existing OAuth authorizations encounters partial failures, the modal displays an amber **`⚠️ Partial Discovery Warning`** banner (`data-testid="register-modal-fetch-warning"`, `AgentRegisterModal.tsx:280-298`) instead of failing silently.
+3. Select the Location, Target App, Agent Engine or A2A URL, Display Name, and Authorizations, and click **Register**.
 
 ### Known limitations & gotchas
 
-- **Six generated files have no preview tab.** `ADK_TABS` contains only seven entries: `agent.py`,
-  `deploy_re.py`, `.env`, `requirements.txt`, `README.md`, `auth.py` (if OAuth), `tools.py` (if
-  tools) ([types.ts:278-286](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/types.ts#L278-L286)).
-  `app.py`, `__init__.py`, `Makefile`, `Dockerfile`, `cloudbuild.yaml`, and
-  `.github/workflows/deploy.yml` ship in the ZIP but you cannot read them before downloading.
-- **ADK version `2.2` does not deploy anything.** Its `deploy_re.py` loads the agent, runs a single
-  local chat turn, prints the reply, and logs "Antigravity Agent Execution Completed Successfully."
-  It never calls `agent_engines.create`. The test suite pins this as known-broken. Use the default
-  version.
-- **The `cloud_run` deployment target does not produce a working project.** It adds a Dockerfile
-  whose `CMD` is `gunicorn ... main:app` — but the ADK ZIP contains no `main.py` and no
-  FastAPI/uvicorn server. `deploy_re.py` only ever targets Agent Engine.
-- **`deployment/terraform/main.tf` is an empty stub** — the single line
-  `# Terraform config placeholder`.
-- **README contradicts the ZIP layout.** It lists `agent.py`, `.env`, `requirements.txt` etc. as if
-  they were at the root and tells you to run `python deploy_re.py`; in the ZIP they are inside
-  `app/`.
-- **Two different eval configurations.** The ZIP ships rubric-based scoring (threshold `0.7`);
-  the GitHub push ships `tool_trajectory_avg_score: 1.0` and `response_match_score: 0.8` against an
-  evalset expecting the literal reply `"Hello! How can I help you today?"` — which will fail for
-  almost any real agent.
-- **Custom MCP endpoints get no authentication.** Unlike the 12 managed endpoints, custom ones are
-  built with no `header_provider`
-  ([agentTemplate.ts:236](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/agentTemplate.ts#L236)),
-  so any endpoint needing a bearer token will return 401.
-- **"Disable ADC fallback" is not fully enforced.** It gates `auth.py` only. The MCP header provider
-  and the Discovery tool both call `google.auth.default()` unconditionally
-  ([mcpToolGenerators.ts:28-40](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/tools/mcpToolGenerators.ts#L28-L40)).
-  Do not rely on this toggle for zero-trust guarantees.
-- **Tools without OAuth silently fail at runtime.** `tools.py` imports `get_user_credentials` from
-  `auth.py`, but `auth.py` is only included when OAuth is enabled. The fallback stub returns `None`,
-  so every API tool answers `"Error: Authentication required."`
-- **Three different Python versions in one project.** GitHub Actions pins `3.10`, `cloudbuild.yaml`
-  uses `python:3.11`, the Dockerfile uses `python:3.11-slim`.
-- **Hard-coded regions.** `CLOUD_RUN_DEPLOY_REGION = "us-central1"` in the Makefile generator, with
-  no UI control; `deploy_re.py` forces `us-central1` whenever the location is empty or `global`.
-- **Generated `agent.py` monkey-patches private ADK/MCP internals** (the MCP
-  `StreamableHTTPTransport._handle_post_request` and ADK's `_dereference_schema`). Both are wrapped
-  in `try/except ImportError: pass`, so an upstream refactor will silently disable them
-  ([agentTemplate.ts:387-466](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/adkTemplates/agentTemplate.ts#L387-L466)).
-- **`DESIGN_SPEC.md` contains a fabricated example exchange** ("User: Hello / Agent: Hello! How can
-  I help you today?") regardless of what your agent actually does.
-- **The generated A2A service sets `Access-Control-Allow-Origin: '*'`** when CORS is enabled, and
-  publishes your full system instruction as the public agent-card `description`.
-- **`cloudbuild.yaml` never interpolates your project ID** — you must create the Cloud Build trigger
-  yourself and grant the Cloud Build service account deploy permissions.
-- **The tests only prove the code compiles.** `tests/codegen/codegenMatrix.test.ts` runs
-  `py_compile` across ~50 configurations and asserts string shapes (no shell injection, correct
-  Cloud Run access flags, correct thinking config). It does not prove anything runs, that
-  dependencies are sufficient, or that deployment succeeds.
+- **ADK `2.2` `deploy_re.py` still does not deploy to Agent Engine:** Selecting `2.2` generates an Antigravity runner that executes one local `root_agent.chat(test_prompt)` turn and exits without calling `agent_engines.create` (`services/adkTemplates/adkDeployScriptTemplate.ts:21-85`). Use the default `1.35.1` version for real Agent Engine deployments.
+- **Downloaded ADK `.zip` vs in-app Cloud Run `Deploy...`:** When `deploymentTarget === "cloud_run"`, clicking **📥 Download `.zip`** writes a `Dockerfile` whose `CMD` runs `gunicorn ... main:app` (`a2aTemplate.ts:347`) **without** generating `main.py` inside the ADK ZIP (`utils/agentZipGenerator.ts:136-138`), whereas clicking **🚀 Deploy...** inside the app synthesizes `main.py` (`to_a2a`) automatically. For local Docker builds from the ADK ZIP, either switch to **A2A Function (Cloud Run)** mode or write `main.py` yourself.
+- **`run_connectivity_test` is still a stub:** The Network Management API tool in `cloudApiToolGenerators.ts:182-183` returns `"Not fully implemented in template."` at runtime.
+- **BigQuery starter template mismatch:** `GCP BigQuery Expert Agent` (`gcp_bigquery_agent` in `starterTemplates.ts:164-192`) mentions `architecture_diagram_agent` in its system prompt while `enableGraphvizRendering` is `false` (use `GCP Architecture Diagram Agent` when Graphviz rendering is needed).
+- **Custom MCP endpoints lack auth headers:** Unlike the 12 Google-managed MCP endpoints, `customMcpEndpoints` have no `header_provider` generated (`services/adkTemplates/agentTemplate.ts`).
+- **"Disable ADC fallback" gates `auth.py` only:** MCP header providers and Discovery Engine search helpers still invoke `google.auth.default()` directly.
+- **Tools without OAuth fail at runtime unless ADC works:** If `enableOAuth` is off, `tools.py` falls back to returning `"Error: Authentication required."` when user credentials are absent.
+- **`deployment/terraform/main.tf` is a placeholder & Makefile hard-codes `us-central1`:** Terraform scaffolding in the ZIP is a single comment line, and `CLOUD_RUN_DEPLOY_REGION` in the generated `Makefile` defaults to `us-central1`.
+- **Unit tests compile-check templates (`py_compile`), not runtime execution:** `tests/codegen/codegenMatrix.test.ts` proves generated Python compiles across variants; runtime execution still depends on GCP APIs and IAM.
 
 ### Troubleshooting
 
 | Symptom / error text | Cause | Fix |
 |---|---|---|
-| **Download .zip**, **Copy File**, **Deploy** all greyed out | Agent Name is not a valid Python identifier | Use letters, digits, underscores; don't start with a digit. |
-| Code pane shows `# {label} cannot be generated with the current settings.` | A generator threw for your config | Change the offending setting (usually a tool needing a missing sub-field, e.g. BQ analytics without a dataset ID). |
-| `Error: deploy_re.py not found.` | You ran `scripts/deploy.sh` | Run `make deploy` or `python -m app.deploy_re` from the project root. |
-| `No GCS bucket selected. Please select a bucket for staging.` | Bucket not chosen in the deploy modal | Pick one. |
-| `Deployment failed` / `Validation failed: {message}` | Cloud Build rejected the request | Check `cloudbuild.googleapis.com` is enabled and you hold the deploy roles. |
-| Deployment succeeds but nothing appears in Agent Runtimes | You selected ADK version `2.2` | The 2.2 deploy script only runs one local chat turn. Use the default version. |
-| All tools return `Error: Authentication required.` | Tools enabled, OAuth disabled | Enable **End-User OAuth Delegation**, or deploy with ADC available. |
-| Managed MCP tool returns 403 | Missing `roles/mcp.toolUser` or the data role | Grant both. |
-| Custom MCP endpoint returns 401 | Custom endpoints get no auth headers | Use a managed endpoint, or add auth to the generated code by hand. |
-| Everything I configured vanished | You picked a Quick Start Template | Reconfigure. Pick templates first next time. |
+| **Download `.zip`** / **Deploy...** greyed out (note: **Copy File** stays enabled) | Agent Name is not a valid Python identifier | Start with a letter or underscore; use only letters, digits, and underscores. |
+| `# {label} cannot be generated with the current settings.` | A template generator threw for an incomplete option | Fill in required sub-fields (e.g., BQ dataset ID or data store ID). |
+| Deployment succeeds under ADK `2.2` but no runtime appears | ADK `2.2` `deploy_re.py` runs one local chat turn instead of deploying | Switch back to default ADK version `1.35.1`. |
+| Local `docker build` from ADK ZIP (`cloud_run` target) fails on `main:app` | Downloaded ADK ZIP adds `Dockerfile` without `main.py` | Deploy via **🚀 Deploy...** (auto-generates `main.py`), or switch Studio mode to **A2A Function (Cloud Run)**. |
+| `⚠️ Partial Discovery Warning` in **🔗 Register in GE...** | Discovery Engine engine/auth lookup failed in one or more locations | Check IAM permissions on `discoveryengine.googleapis.com` or enter resource names manually. |
+| Model Armor blocks every prompt with error | `MODEL_ARMOR_TEMPLATE` unreachable or lacks IAM | Grant Model Armor User role to the runtime SA, verify regional/global template name, or set `MODEL_ARMOR_FAIL_OPEN=true` only if intentional. |
+| `Not fully implemented in template.` at runtime | `run_connectivity_test` is a template stub | Remove the tool or implement the Connectivity Tests API call yourself. |
 
 ---
 
@@ -806,34 +392,59 @@ Success message: `Successfully registered agent "{name}" (ID: {id}) in Gemini En
 
 ### What it's for
 
-The **AI Developer Tools** tab (`/dev-tools`) manages the singleton `DevToolsConfig` governance resource (`projects/{project}/locations/{location}/devToolsConfig`) that controls **Google Antigravity**, Antigravity IDE extensions, and agentic developer workspaces across your Gemini Enterprise project and location.
+As bundled **Gemini Code Assist** entitlements sunset (ending for new subscriptions October 9, 2026 and existing subscriptions March 31, 2027), enterprise developer workflows transition to **Google Antigravity** and **AI Developer Tools** governed through the Discovery Engine `v1alpha` `DevToolsConfig` singleton (`pages/DevToolsPage.tsx`, `services/api/devTools.ts`).
 
-Bundled **Gemini Code Assist** entitlements ended for new Gemini Enterprise subscriptions on **October 9, 2026** and sunset for existing subscriptions on **March 31, 2027**, replaced by **Google Antigravity** and **AI Developer Tools**. Administrators use this screen to enforce sandbox boundaries, browser actuation rules, multi-agent slash commands, MCP server allowlists, model residency controls, and compliance logging.
+**AI Developer Tools** (`/dev-tools`) provides a region-scoped policy editor and live `GET` / `PATCH` cURL generator for organization-wide developer IDE sandboxing, browser actuation allowlists, `/boost` and `/teamwork`/`/swarm` slash commands, plugins/marketplace controls, MCP server allowlists, authorized 1P/3P models, global data-residency fallbacks, and Cloud Logging audit telemetry.
 
-> [!IMPORTANT]
-> `DevToolsConfig` is served on the Discovery Engine `v1alpha` API surface and requires `discoveryengine.devToolsConfigs.*` permissions along with `GOOGLE_INTERNAL` or `TRUSTED_TESTER` project allowlisting. An inline readiness banner probes your active project enrollment via `useProjectEnrollment` and surfaces exact HTTP errors without falling back to synthetic data.
+### The screen, explained
+
+1. **Unified Header, ScopeBar & Master Toggle** (`pages/DevToolsPage.tsx:616-671`):
+   - **Location selector**: Embedded `ScopeBar` across all **10 `GEMINI_ENTERPRISE_LOCATIONS`**. Switching locations while edits are pending triggers a `window.confirm` discard guard (`DevToolsPage.tsx:354-372`).
+   - **`devToolsEnabled` toggle**: Placed inline inside `ScopeBar` (`Enabled` / `Disabled`).
+   - **Header actions**: **Hide cURL / Show cURL**, **Refresh**, **Cloud Console**, and **Save Policy**.
+2. **Transition & API Readiness Banners** (`DevToolsPage.tsx:673-784`):
+   - **Gemini Code Assist transition banner** (`data-testid="code-assist-sunset-banner"`).
+   - **Discovery Engine `v1alpha` API Readiness** (`data-testid="devtools-enrollment-notice"`): Shows `GOOGLE_INTERNAL` or `TRUSTED_TESTER` enrollment status from `useProjectEnrollment` with a **`Re-check Enrollment`** button (`Probing...` while running).
+   - **Uninitialized 404 banner** (`data-testid="devtools-uninitialized-banner"`): When `GET /v1alpha/.../devToolsConfig` returns `404`, the page loads clean defaults rather than failing, inviting you to configure policies and click **Save Policy** to initialize the singleton (`DevToolsPage.tsx:398-403`).
+3. **Six URL-Synced Policy Domain Tabs (`?tab=`)** (`DevToolsPage.tsx:37-44, 786-792`):
+   - **`All Policy Domains`** (`?tab=all`)
+   - **`Agents & IDE`** (`?tab=core`)
+   - **`Browser & Plugins`** (`?tab=governance`)
+   - **`MCP Governance`** (`?tab=mcp`)
+   - **`Models & Residency`** (`?tab=models`)
+   - **`Telemetry & cURL`** (`?tab=logging`)
+4. **Sticky Bottom Unsaved Policy Changes Bar** (`data-testid="devtools-unsaved-bar"`, `DevToolsPage.tsx:1452-1485`):
+   - Whenever any toggle, dropdown, allowlist, or model chip is modified, a sticky bar appears at the bottom with **Discard** and **Save Policy**.
+
+![AI Developer Tools — DevToolsConfig policy editor showing policy domain tabs, IDE/browser/MCP/model controls, and live v1alpha cURL preview.](../assets/27-dev-tools.png)
 
 ### Policy controls, explained
 
-- **Master Switch (`devToolsEnabled`)** — Enables or disables AI Developer Tools and Google Antigravity across the selected Gemini Enterprise location (`global`, `us`, `eu`, or allowlisted in-country DRZ locations: `ca`, `br`, `europe-west2`, `asia-northeast1`, `sg`, `in`, `au`).
-- **Antigravity Agent Security (`agentConfig`)** — Controls OS-level subprocess sandboxing (`sandboxModeEnabled`), outside-workspace filesystem access (`FILE_ACCESS_POLICY_DENY`, `FILE_ACCESS_POLICY_ALWAYS_ASK`, `FILE_ACCESS_POLICY_NOT_ENFORCED`), and terminal command auto-execution (`TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_REQUIRE_REVIEW`, `TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_PROCEED_IN_SANDBOX`, `TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_NOT_ENFORCED`).
-- **Browser Actuation Policy (`browserConfig`)** — Governs managed Chromium actuation (`browserEnabled`), DOM JavaScript execution (`JAVASCRIPT_EXECUTION_POLICY_DISABLED`, `JAVASCRIPT_EXECUTION_POLICY_REQUEST_REVIEW`, `JAVASCRIPT_EXECUTION_POLICY_NOT_ENFORCED`), and `actuationAllowedUrls` (strictly validated so every entry must be a well-formed `https://` URL before saving).
-- **Slash Commands & Plugins (`featureConfig` & `pluginConfig`)** — Toggles `remoteControlEnabled`, `/boost` (`!boostCommandDisabled`), `/teamwork` and `/swarm` multi-agent orchestration (`!teamworkPreviewCommandDisabled`, which jointly controls both `/teamwork` and `/swarm` per the November 16, 2026 release notes), `pluginsDisabled`, and `marketplaceDisabled`.
-- **MCP Governance (`mcpConfig`)** — Enables MCP tool servers (`mcpEnabled`) and validates that `mcpAllowlist` is a strict JSON object (arrays, primitives, and malformed JSON block saving).
-- **Authorized Models & Residency (`modelConfig` & `residencyConfig`)** — Restricts first-party Gemini models (`allowedModels` — empty means all 1P models are permitted; supports chips for `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-2.5-pro`), opt-in third-party partner models (`claude-opus-5-5`, `claude-sonnet-5-5`), and—when viewing `global`—`residencyConfig.fallbackEnabledLocationIds` (`ca`, `br`, `in`, `sg`, `au`, `europe-west2`, `asia-northeast1`).
-- **Compliance Logging (`loggingConfig`)** — Independently toggles `metadataLoggingEnabled` and `promptAndResponseLoggingEnabled` for Cloud Logging audit trails.
+| Domain Card | API Field (`DevToolsConfig`) | Controls & Validation Rules |
+|---|---|---|
+| **Antigravity Agent Security** (`agentConfig`) | `sandboxModeEnabled`, `outsideWorkspaceFileAccessPolicy`, `terminalCommandAutoExecutionPolicy` | Enables restricted OS sandboxes (`sandboxModeEnabled`), outside-workspace access (`DENY`, `ALWAYS_ASK`, `NOT_ENFORCED`), and terminal auto-execution (`REQUIRE_REVIEW`, `PROCEED_IN_SANDBOX`, `NOT_ENFORCED`). |
+| **Browser Actuation Policy** (`browserConfig`) | `browserEnabled`, `javascriptExecutionPolicy`, `actuationAllowedUrls` | Enables Chromium browser actuation, governs page JS injection (`DISABLED`, `REQUEST_REVIEW`, `NOT_ENFORCED`), and validates newline/comma-separated URLs via `parseAndValidateActuationUrls` (`DevToolsPage.tsx:88-152`): supports exact `https://` URLs **and** wildcard subdomains like `https://*.corp.example.com`; blocks `http://`, embedded credentials, whitespace, and malformed domains. |
+| **Slash Commands & Plugins** (`featureConfig` & `pluginConfig`) | `remoteControlEnabled`, `multiagentConfig.boostCommandDisabled`, `multiagentConfig.teamworkPreviewCommandDisabled`, `pluginsDisabled`, `marketplaceDisabled` | `remoteControlEnabled` allows remote workspace attachment. Inverted toggles expose **Enable `/boost` Command** (`!boostCommandDisabled`) and **Enable `/teamwork` & `/swarm` Multi-Agent Commands** (`!teamworkPreviewCommandDisabled` — note `teamworkPreviewCommandDisabled` jointly governs both `/teamwork` and parallel `/swarm` orchestration). `pluginConfig` disables custom plugins (`pluginsDisabled`) and Marketplace installs (`marketplaceDisabled`). |
+| **MCP Governance** (`mcpConfig`) | `mcpEnabled`, `mcpAllowlist` | Toggles MCP server connectivity (`mcpEnabled`) and edits `mcpAllowlist` with strict JSON-object validation (`validateMcpAllowlistJson`) plus a **Format JSON** button (`DevToolsPage.tsx:533-537, 1125-1132`) disabled whenever JSON syntax is invalid. |
+| **Authorized Models & Residency** (`modelConfig` & `residencyConfig`) | `allowedModels`, `allowedThirdPartyModels`, `residencyConfig.fallbackEnabledLocationIds` | 1P model chips (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-2.5-pro`; empty = all 1P models allowed) and 3P opt-in chips (`claude-opus-5-5`, `claude-sonnet-5-5`). Chips unsupported in the active region show an amber **`(regional limit)`** indicator (`isModelSupportedInRegion`, `DevToolsPage.tsx:1234-1256`). When viewing `global`, configure `residencyConfig.fallbackEnabledLocationIds` (`ca`, `br`, `in`, `sg`, `au`, `europe-west2`, `asia-northeast1`); `updateMask` includes `residencyConfig` only on `global` (`DevToolsPage.tsx:440-442`). |
+| **Compliance Logging** (`loggingConfig`) | `metadataLoggingEnabled`, `promptAndResponseLoggingEnabled` | Controls Cloud Logging metadata audit logs and full prompt/response payload capture. |
+| **Live REST / cURL Preview (`v1alpha`)** | `GET` and `PATCH` `devToolsConfig` | Displays ready-to-run `GET` and `PATCH ...?updateMask=...` commands reflecting current unsaved edits, with **`Copy GET`** and **`Copy PATCH`** buttons (`DevToolsPage.tsx:1400-1449`). |
 
-<details>
-<summary>Under the hood — the API call this makes</summary>
+### Known limitations & gotchas
 
-```
-GET   https://{location}-discoveryengine.googleapis.com/v1alpha/projects/{project}/locations/{location}/devToolsConfig
-PATCH https://{location}-discoveryengine.googleapis.com/v1alpha/projects/{project}/locations/{location}/devToolsConfig
-      ?updateMask=devToolsEnabled,agentConfig,browserConfig,featureConfig,pluginConfig,mcpConfig,modelConfig,loggingConfig
-```
+- **Requires `v1alpha` enrollment & IAM:** Unlike GA Discovery Engine surfaces, `devToolsConfig` lives under `/v1alpha/projects/{project}/locations/{location}/devToolsConfig` and requires `GOOGLE_INTERNAL` or `TRUSTED_TESTER` allowlisting alongside `discoveryengine.devToolsConfigs.*` permissions.
+- **`residencyConfig` is `global`-only:** You can only edit `residencyConfig.fallbackEnabledLocationIds` and send `residencyConfig` in `updateMask` when **Location** is set to `global`.
+- **Inverted boolean wire fields:** In `featureConfig.multiagentConfig`, the API stores `boostCommandDisabled` and `teamworkPreviewCommandDisabled` (true = blocked), while the UI shows positive **Enable** toggles (`DevToolsPage.tsx:461-464`). Check the **Live REST / cURL Preview** when auditing exact JSON payloads.
 
-For `global`, the host is `https://discoveryengine.googleapis.com` and `residencyConfig` is appended to `updateMask`. Implementation: `getDevToolsConfig` and `updateDevToolsConfig` in [devTools.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/devTools.ts) and UI in [DevToolsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DevToolsPage.tsx).
-</details>
+### Troubleshooting
+
+| Symptom / message | Cause | Fix |
+|---|---|---|
+| Amber `No DevToolsConfig singleton exists yet in {location} (404)...` banner | Policy singleton has never been initialized in this project/location | Expected on first visit: configure desired controls and click **Save Policy** to create it via `PATCH`. |
+| `Invalid actuation URL(s): ... Every entry must be a valid https:// URL.` | Entry uses `http://`, whitespace, username/password, or invalid domain | Use valid `https://` URLs or `https://*.domain.tld` wildcard subdomains (`DevToolsPage.tsx:88-152`). |
+| **Format JSON** and **Save Policy** disabled; `mcp-allowlist-error` visible | `mcpAllowlist` is not a valid JSON object (e.g., syntax error or JSON array) | Enter a valid JSON object `{ ... }`, then click **Format JSON** and **Save Policy**. |
+| 403 / `PERMISSION_DENIED` on load or save | Missing `discoveryengine.devToolsConfigs.*` IAM or project lacks `GOOGLE_INTERNAL` / `TRUSTED_TESTER` enrollment | Check enrollment with **Re-check Enrollment**, verify Discovery Engine API is enabled, and grant required IAM roles. |
+| `(regional limit)` label beside a 1P model chip | Selected region does not natively serve that model | Pick a supported model, switch location to `global`, or opt the region into `residencyConfig.fallbackEnabledLocationIds` under `global`. |
 
 ---
 
@@ -841,365 +452,172 @@ For `global`, the host is `https://discoveryengine.googleapis.com` and `residenc
 
 ### What it's for
 
-This tab shows the *machines* — the Vertex AI Agent Engines (and A2A Cloud Run services) that
-actually execute your agents. GE Agent Manager shows the listing; this shows the running thing
-behind the listing. Use it to confirm a deployment landed, see how many conversations are open,
-inspect the deployment spec, and clean up engines you no longer need.
+**Agent Runtimes** (`pages/AgentEnginesPage.tsx`) shows the actual deployed runtimes running in your GCP project: **Vertex AI Reasoning Engines (Agent Engines)** and **Cloud Run A2A Services**. Use it to verify deployments, inspect runtime specs and metrics, count and prune sessions, query engines directly without going through Discovery Engine, check dependency mappings back to **GE Agent Manager**, and safely delete unused runtimes.
 
 ### The screen, explained
 
-**Configuration card.**
+1. **Unified Header & Region ScopeBar** (`pages/AgentEnginesPage.tsx:173-211`):
+   - Embedded `<ScopeBar locationLabel="GCP Region">` synced with `WorkspaceScopeContext.gcpRegion` across **14 GCP regions**: `us-central1`, `us-east1`, `us-east4`, `us-south1`, `us-west1`, `northamerica-northeast1`, `europe-west1`, `europe-west2`, `europe-west3`, `europe-west4`, `asia-east1`, `asia-northeast1`, `asia-southeast1`, `australia-southeast1`.
+   - Shows Project ID + read-only **Project Number**.
+   - Header actions include **`Load Session Counts`**, **Refresh**, and **Cloud Console**.
+2. **Table Controls (`Available Runtimes`)** (`components/agent-engines/AgentEnginesTable.tsx:188-255`):
+   - Heading reads **`Available Runtimes`** with a `{filtered}/{total}` count badge.
+   - Search box (`Filter runtimes by name or ID...`) plus segmented runtime type filter: **`All | Agent Engine | Cloud Run`**.
+3. **Pagination, On-Demand Sessions & Surfaced Warnings** (`hooks/useAgentEngines.ts`, `services/api/vertexReasoning.ts:53-66`):
+   - **Paginated Reasoning Engines**: `listAllReasoningEngines` (`pageSize=100`, up to 50 pages) fetches all engines across pages rather than stopping at a single page.
+   - **On-Demand Paginated Session Counts**: Session counts are no longer fetched automatically on page mount (preventing N+1 quota bursts). Click **`Load Session Counts`** in the header to query `listAllReasoningEngineSessions` (paginated up to 50 pages with bounded concurrency and 429 circuit-breaking).
+   - **Surfaced `permissionWarnings` banner** (`useAgentEngines.ts:380-443, 493-498`, `AgentEnginesTable.tsx:274-297`): Failures while scanning Discovery Engine apps/agents (used to determine which runtimes are actively bound) or 429/auth errors while loading session counts now populate the yellow warning banner (`permissionWarnings`) rather than being silently hidden.
+4. **Row Actions**:
+   - **Engine / Service Name**, **Type / State**, **Active GE Usage**, **Session Count** pill (once loaded), **Direct Query**, **Details / View**, and **Delete** (or batch **Delete Selected**).
 
-- **Project ID / Number** — **read-only**. It mirrors the header. Shows italic `Not set` if empty.
-- **GCP Location** — a dropdown with nine regions:
-  `us-central1` (default), `us-east1`, `us-east4`, `us-west1`, `europe-west1`, `europe-west2`,
-  `europe-west4`, `asia-east1`, `asia-southeast1`.
-- **Cloud Console** button →
-  `https://console.cloud.google.com/vertex-ai/agents/agent-engines?project={projectNumber}`.
-- **Refresh Resources** button (shows `Loading...` while busy).
-
-> [!IMPORTANT]
-> **One region at a time.** There is no "all regions" option. Changing the dropdown immediately
-> refetches — there is no Apply button. If an engine is missing, check the other eight regions
-> before concluding it doesn't exist.
-
-**The table.** Its header actually reads **Available Agents** (not "Agent Runtimes").
-
-| Column | Sortable | Content |
-|---|---|---|
-| *(checkbox)* | no | Row select; header checkbox selects all |
-| **Display Name** | yes | The engine's display name |
-| **Type** | yes | `Agent Engine` (purple pill) or `Cloud Run (A2A)` (teal pill) |
-| **Resource ID** | yes | Last path segment, monospace |
-| **Used By Agents** | yes (by count) | Clickable agent names, or italic `Not in use` |
-| **Actions** | no | See below |
-
-Sort indicators are `↑` and `↓`. Default is unsorted (API order). Clicking an agent name in
-**Used By Agents** jumps you to GE Agent Manager with that agent open for editing.
-
-**Row actions.** Agent Engine rows get: a session-count pill (green and clickable when > 0, grey and
-disabled at 0, titled `{n} active session(s)`), **Direct Query**, **Agent Card**, **Details**,
-**Delete**. Cloud Run rows get only **Direct Query**, **Details**, **Delete**.
-
-When rows are selected, the header shows `{n} selected` and a red **Delete Selected** button.
-
-Empty state: `No available agent resources found in this location.`
-
-![Agent Runtimes — Unified table of deployed Vertex AI Agent Engines (ReasoningEngines) and Cloud Run (A2A) services with session-count pills, Direct Query testing, and force-delete controls.](../assets/13-agent-runtimes.png)
+![Agent Runtimes — Unified table of Vertex AI Agent Engines and Cloud Run A2A services with runtime filter, on-demand session counts, Direct Query testing, and dependency-aware delete controls.](../assets/13-agent-runtimes.png)
 
 ### How to: confirm a deployment landed
 
-1. Set **GCP Location** to the region you deployed into (ADK Studio defaults to `us-central1`).
-2. Click **Refresh Resources**.
-3. Find your engine by **Display Name** — this is the agent name you typed in ADK Studio.
+1. Open **Agent Runtimes**.
+2. Set **GCP Region** to the exact deployment region (for example `us-central1`, since ADK Studio deploys `global` drafts to `us-central1`).
+3. Click **Refresh** and filter using **All | Agent Engine | Cloud Run** or the search input.
 
-Expected result: a row with type `Agent Engine` and a **Resource ID**. Copy that ID; you need it
-when registering in GE Agent Manager.
+### How to: inspect an engine, metrics, Agent Card, and sessions
 
-### How to: inspect an engine
+Click a runtime row (or **Details**) to open `EngineDetails` (`components/agent-engines/EngineDetails.tsx:139-288, 445-569`):
 
-Click **Details**. You get two tabs.
-
-**Details tab** shows: `Full Resource Name`, `Location`, `Created On`, `Last Modified`, then a
-**Deployment Specification** section with `Agent Framework`, `Python Version`, `Pickle GCS URI`,
-`Requirements GCS URI`, and **Environment Variables**. Empty values render as `Not set`.
-
-It also shows `Agents Using This Engine ({n})`, an **Active Sessions** section with a
-**View Active Sessions** button, and a **Content Security** card offering **Enable via CLI** for
-Model Armor. That button opens a modal with a copyable command:
-
-```
-gcloud services content-security add \
-  "https://{location}-aiplatform.googleapis.com/v1beta1/{engineName}:query" \
-  modelarmor.googleapis.com \
-  --project="{projectId}"
-```
-
-**Metrics tab** embeds the Agent Engine metrics viewer, filtered by `tool_id`.
+- **Header `Agent Card` button**: Fetches the engine's A2A Agent Card (`POST ...:query` / `/a2a/v1/card` via `services/api/vertexReasoning.ts:142`) and opens `AgentCardModal`.
+- **Two `<Tabs>` panels**:
+  - **`Details`**: Displays resource metadata, Python/package/runtime spec, and **Active Sessions** (auto-loaded on modal open, with a **View Active Sessions** refresh button and **per-session `Delete`** opening `Confirm Session Deletion` — `EngineDetails.tsx:233-255, 506-513`).
+  - **`Metrics`**: Displays runtime metrics / telemetry summaries for the Reasoning Engine.
 
 ### How to: test an engine without leaving the app
 
-Click **Direct Query**. A 450×600 chat panel opens in the bottom-right, headed
-`Direct Query: {displayName}`. Type in the box (placeholder `Type a direct query...`) and press
-Enter or click **Send**. The info icon (`Show cURL commands`) shows the request for every turn.
+- **Vertex AI Agent Engine (`DirectQueryChatWindow.tsx`)**: Click **Direct Query** on any Agent Engine row. Streams `:streamQuery` directly against Vertex AI (`effectiveUserId` uses `oid:{userProfile.oid}` when signed in or falls back to `sessionId`, `DirectQueryChatWindow.tsx:71`), displays grounding citations, and opens `CurlCommandsModal` via the info icon (`(i)`).
+- **Cloud Run service (`CloudRunQueryModal.tsx`)**: Click **Direct Query** on any Cloud Run row. For A2A-tagged services, sends JSON-RPC `method: "message/send"`, and the built-in cURL generator targets **`"${baseUri}/invoke"`** (`CloudRunQueryModal.tsx:68-86`).
 
-<details>
-<summary>Under the hood — the API call this makes</summary>
+### How to: terminate sessions or delete a runtime safely
 
-```
-POST https://{location}-aiplatform.googleapis.com/v1beta1/{engineName}:streamQuery
-Authorization: Bearer <your token>
-Content-Type: application/json
-X-Goog-User-Project: {projectId}
-
-{ "input": { "message": "<your text>", "user_id": "<effectiveUserId>" } }
-```
-
-`effectiveUserId` is `oid:{your OID}` when available, otherwise the random session UUID
-([DirectQueryChatWindow.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-engines/DirectQueryChatWindow.tsx#L71)).
-Note the cURL modal always prints the session UUID as `user_id`, even when the live request used
-`oid:` — so the copied command is not byte-identical to what was sent.
-</details>
-
-Cloud Run (A2A) rows open a similar panel that POSTs JSON-RPC to `{serviceUri}/invoke`.
-
-> [!WARNING]
-> Two documented endpoints in this area disagree with the code:
-> - The **Agent Card** modal's help text tells you the card lives at `/.well-known/agent-card.json`,
->   but the app fetches `/a2a/v1/card`
->   ([AgentCardModal.tsx:177](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agent-engines/AgentCardModal.tsx#L177)
->   vs [vertexReasoning.ts:142](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/vertexReasoning.ts#L142)).
-> - The Cloud Run query panel's generated cURL targets `{uri}/message`, while the app calls
->   `{uri}/invoke`.
->
-> Trust the code paths above, not the copied snippets.
-
-### How to: terminate sessions
-
-1. Click the green session-count pill on an Agent Engine row.
-2. The modal **Terminate Sessions** appears: "Are you sure you want to terminate active sessions for
-   **{displayName}**?"
-3. Click **Terminate All**.
-
-Expected result: the pill drops to `0`.
-
-> [!CAUTION]
-> The pill showing `0` afterwards is **not proof that it worked.** Session deletes run under
-> `Promise.allSettled` and the results are never inspected; the count is optimistically set to zero
-> regardless of failures
-> ([useAgentEngines.ts:437-448](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentEngines.ts#L437-L448)).
-> Click **Refresh Resources** to see the true count.
-
-### How to: delete a runtime
-
-1. Select rows (or click **Delete** on a single row).
-2. The modal `Confirm Deletion of {n} Resource(s)` lists each resource and warns:
-   "This action cannot be undone. Active sessions (direct queries) will be automatically terminated
-   before deletion."
-3. Click **Delete**.
-
-<details>
-<summary>Under the hood — the API call this makes</summary>
-
-For each Agent Engine: list sessions → delete each session → then
-
-```
-DELETE https://{location}-aiplatform.googleapis.com/v1beta1/{engineName}?force=true
-```
-
-The returned long-running operation is polled every 5 seconds, up to 60 times (300 seconds)
-([useAgentEngines.ts:342-364](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentEngines.ts#L342-L364)).
-
-For Cloud Run: `DELETE https://{region}-run.googleapis.com/v2/{name}` — **the LRO is not polled**,
-so the list may still show the service immediately afterwards.
-</details>
-
-> [!CAUTION]
-> Two things the modal does not tell you:
-> 1. `?force=true` **cascades**, deleting child resources server-side. The modal only mentions
->    sessions.
-> 2. Clicking **Delete** on a single row **silently discards** any checkboxes you had already
->    ticked, replacing the selection with just that row
->    ([useAgentEngines.ts:337-340](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentEngines.ts#L337-L340)).
->    The modal's list does reflect the new selection — read it before confirming.
+- **Clear or prune sessions**: Open **Details → Active Sessions** to delete an individual session with confirmation, or use the table's clear-sessions action (which deletes paginated sessions in batches).
+- **Dependency-aware Delete (`AgentEnginesModals.tsx:63-170`)**:
+  - Clicking **Delete** (single row or multi-row selection) cross-checks the runtime against discovered Gemini Enterprise agents (`agentsByResource`).
+  - If one or more GE agents still reference that runtime, the confirmation modal renders a red **`Active Agent Dependency Warning`** box (`data-testid="active-agent-dependency-warning"`) listing every affected agent (`[{loc} / {engine}] → {runtimeDisplayName}`), and renames the confirm button to **`Force Delete & Break N Agent(s)`** so you never orphan a production assistant agent by accident.
 
 ### Known limitations & gotchas
 
-- **"Used By Agents" can under-report — and you might delete a live engine because of it.** The
-  mapping is built by walking collections → engines → assistants → agents across the three
-  hard-coded Discovery locations `['global', 'us', 'eu']`. Every failure is a `console.warn` only:
-  `[AgentEngines] Failed to enumerate agents under collection "{name}" in "{loc}". Agent list may be
-  incomplete.` and `[AgentEngines] Failed to list collections in location "{loc}". Agent list may be
-  incomplete.` A row can read `Not in use` while an agent is bound to it.
-- **Cloud Run listing failures are entirely invisible.** `console.warn("Cloud Run fetch failed", e)`
-  and nothing else
-  ([useAgentEngines.ts:245-247](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentEngines.ts#L245-L247)).
-  Agent Engine failures *do* surface as `Agent Engines: {message}`.
-- **Non-A2A Cloud Run services are hidden.** A service is listed only if it has an `AGENT_URL` or
-  `PROVIDER_ORGANIZATION` env var, or its name contains `a2a`
-  ([useAgentEngines.ts:51-55](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAgentEngines.ts#L51-L55)).
-  The types `Cloud Run (Agent)` and `Cloud Run Service` exist in the code but are never produced.
-- **Session counts cap at 100 and are silently wrong above that.** Only the first page is counted;
-  `nextPageToken` is ignored. A count failure yields `undefined`, which simply hides the pill —
-  indistinguishable from "no sessions".
-- **Engine listing is one page of 200.** No pagination.
-- **The permission-warnings panel is dead UI.** `permissionWarnings` is only ever set to `[]`, so it
-  can never render.
-- **Three names for one screen**: route/label `Agent Runtimes`, table header `Available Agents`,
-  component folder `agent-engines`.
-- **Session counts do not update after a Direct Query.** Only a full **Refresh Resources** updates
-  them.
+- **Cloud Run list error still only logs to console:** While Discovery Engine usage warnings and session-count errors are now surfaced in `permissionWarnings`, Cloud Run listing failures still warn via `console.warn` (`hooks/useAgentEngines.ts:347`), and Cloud Run A2A detection still filters services matching `AGENT_URL`, `PROVIDER_ORGANIZATION`, or `a2a` in the name (`hooks/useAgentEngines.ts:57-61`).
+- **A2A Agent Card modal URL note vs query endpoint:** `AgentCardModal.tsx:177` still displays `/.well-known/agent-card.json` in help text while `services/api/vertexReasoning.ts:142` calls `/a2a/v1/card` via `:query`.
+- **`DirectQueryChatWindow` vs cURL modal `user_id`:** Live browser streaming uses `oid:{oid}` (`DirectQueryChatWindow.tsx:71`) when profile OID is available, whereas `CurlCommandsModal.tsx:76` prints `"user_id": "{sessionId}"`.
 
 ### Troubleshooting
 
 | Symptom / error text | Cause | Fix |
 |---|---|---|
-| `Project ID/Number and Location are required to list resources.` | Project Number not set in the header | Set it in the app header. |
-| `Agent Engines: {message}` | The Vertex list call failed | Usually `aiplatform.googleapis.com` disabled or missing `roles/aiplatform.user`. |
-| `No available agent resources found in this location.` | Wrong region, or nothing deployed there | Try the other eight regions. |
-| `Failed to fetch resources.` | Generic outer failure | Check network and token; click **Refresh Resources**. |
-| A2A Cloud Run services missing | Fetch failed silently, or they lack the A2A markers | Check the browser console; add `AGENT_URL` to the service. |
-| `Operation timed out after 300s waiting for completion. It may still be running in Google Cloud: {operation}` | The delete LRO exceeded 60 polls | It is probably still progressing. Refresh in a few minutes. |
-| `Operation failed: {message}` | The delete LRO failed server-side | Read the message; often a child resource still references the engine. |
-| `Failed to delete some resources:` followed by `- {id}: {reason}` | Partial batch failure | Retry the listed ones individually. |
-| `Failed to clear sessions: {message}` | Session listing failed | Refresh and retry. |
-| Session pill missing on a row | Session count call failed, or the engine has no sessions API | Not distinguishable in the UI. Use **Details → View Active Sessions**. |
-| `Failed to fetch full engine details.` | `getReasoningEngine` failed | Check IAM on that specific engine. |
-| `Failed to retrieve agent card for this engine.` | Engine was not deployed with A2A enabled | Redeploy with `enable_a2a=True`. Ignore the modal's `/.well-known/` advice. |
-| Deleted a Cloud Run service but it still shows | The Cloud Run delete LRO is not polled | Click **Refresh Resources** again after a few seconds. |
+| Yellow `permissionWarnings` banner above `Available Runtimes` | GE app/agent enumeration failed or session polling hit 429/403 | Check Discovery Engine IAM (`roles/discoveryengine.viewer`), or wait for quota recovery and re-click **Load Session Counts**. |
+| **`Active Agent Dependency Warning`** box & **`Force Delete & Break N Agent(s)`** button | One or more registered Gemini Enterprise agents still point to this runtime | Delete or repoint the listed GE agents in **GE Agent Manager** first, or force-delete intentionally. |
+| Missing Cloud Run A2A service in table | Service lacks `AGENT_URL`/`PROVIDER_ORGANIZATION` env vars and `"a2a"` in its name, or Cloud Run list failed in DevTools console | Rename/env-tag the service or paste its URL manually when registering in **GE Agent Manager**. |
+| `Reasoning Engine Stream API Error: {status} - {text}` | Direct Query returned 403/404 | Verify `roles/aiplatform.user` and matching GCP region. |
+| `Operation timed out after 300s waiting for completion...` | Delete LRO exceeded 60 polls | Wait briefly and click **Refresh**. |
 
 ---
 
 ## Pages in this group that are not in the sidebar
 
-Three page components exist and have working routes but are not in the navigation. Verified by
-grepping every reference to `Page.CLOUD_RUN_AGENTS`, `Page.DIALOGFLOW_AGENTS`, and
-`Page.A2A_TESTER` across the repository.
+Several legacy standalone pages from earlier versions have been consolidated into unified modules (`components/layout/AppRoutes.tsx:83-94`, `App.tsx:94-107`, `utils/routeUtils.ts:56-72`):
 
-| Page | Route | Reachable? |
-|---|---|---|
-| **A2A Tester** | `/a2a-tester` | **Yes, but not from the sidebar.** The sidebar entry is commented out at [Sidebar.tsx:129](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/Sidebar.tsx#L129). The only in-app navigation is the **Test A2A Endpoint** button on a Cloud Run node in the **Architecture** tab ([DetailsPanel.tsx:156](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/DetailsPanel.tsx#L156)). |
-| **Cloud Run Agents** | `/cloud-run` | **No.** Zero navigation sources anywhere in the app. It renders only if you type the URL. |
-| **Dialogflow Agents** | `/dialogflow` | **No.** Same — URL only. |
-
-> [!NOTE]
-> This explains the missing Dialogflow option in the GE Agent Manager registration form. A
-> Dialogflow CX page exists (titled `Dialogflow CX Agents`, listing agents and offering a test chat
-> that hard-codes `languageCode: "en"`), but it is not part of the supported navigation and
-> Dialogflow agents cannot be registered with Gemini Enterprise from this app.
-
-The router also redirects several legacy paths
-([routeUtils.ts:57-68](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/utils/routeUtils.ts#L57-L68)):
-`/v_*` → Observability, `/catalog` → GE Agent Manager, `/connectors` → Connectors & Data Stores,
-and `/domains` · `/custom-domains` · `/vanity-urls` → Assistant.
+| Legacy URL / Hash | Current behavior |
+|---|---|
+| `#/a2a-tester`, `#/cloud-run`, `#/dialogflow`, `#/mcp-servers` | All four now redirect (`<Navigate to="/runtimes" replace />`) to **Agent Runtimes** (`/runtimes`). *(Note: clicking **Test A2A Endpoint** on a Cloud Run node inside **Architecture** (`components/architecture/DetailsPanel.tsx:182`) still navigates via `Page.A2A_TESTER`, which lands on **Agent Runtimes**.)* |
+| `#/vanity-urls`, `/domains`, `/custom-domains` | Redirect to **Engines & Assistants** customize tab (`/assistant?tab=customize`). |
+| `/catalog`, `/connectors`, `/v_*` | Redirect to **GE Agent Manager** (`/agents`), **Connectors & Data Stores** (`/datastores?tab=connectors`), and **Observability** (`/observability?view=*`) respectively. |
+| **`#/chat`** (`Page.CHAT`) | **Only** non-sidebar route that renders a page component directly — renders `AssistantPage` (`components/layout/AppRoutes.tsx:92-93`). |
 
 ---
 
 ## End-to-end: build, deploy, register, grant, test
 
-This is the path the code actually supports.
+This is the complete verified path from zero code to an agent serving users inside Gemini Enterprise:
 
 ```mermaid
 flowchart TD
-  subgraph S1["ADK Studio"]
-    A1["Enter Agent Name (valid Python identifier)"] --> A2["Pick model and write instruction"]
-    A2 --> A3["Enable tools — MCP servers / GCP APIs / OAuth"]
-    A3 --> A4{"How do you want to deploy?"}
-    A4 -->|No terminal| A5["Click Deploy... and pick a GCS bucket"]
-    A4 -->|Own terminal| A6["Click Download .zip"]
+  subgraph S1["1. ADK Studio (/builder)"]
+    A1["Pick template or enter Agent Name (Python identifier)"] --> A2["Choose Model, Thinking / Reasoning Depth & System Instruction"]
+    A2 --> A3["Attach MCP / Search / API tools, OAuth & Model Armor"]
+    A3 --> A4{"Deploy method?"}
+    A4 -->|In-app Cloud Build| A5["Click Deploy... → Grant Missing Permissions → pick GCS bucket"]
+    A4 -->|Local workstation| A6["Click Download .zip → unzip → make install → make deploy"]
   end
 
-  A5 --> B1["Cloud Build: pip install then python deploy_re.py"]
-  A6 --> A7["unzip, then make install, edit .env, make deploy"]
-  A7 --> B1
+  A5 --> B1["Cloud Build deploys Vertex AI Agent Engine (or auto-wraps Cloud Run main.py)"]
+  A6 --> B1
 
-  subgraph S2["Agent Runtimes"]
-    B1 --> B2["Set GCP Location to the deploy region"]
-    B2 --> B3["Click Refresh Resources"]
-    B3 --> B4["Find the row, copy the Resource ID"]
+  subgraph S2["2. Agent Runtimes (/runtimes)"]
+    B1 --> B2["Select deploy GCP Region → Refresh → confirm runtime row"]
+    B2 --> B3["Click Direct Query to verify runtime works standalone"]
   end
 
-  subgraph S3["GE Agent Manager"]
-    B4 --> C1["Set Location and App (engine)"]
-    C1 --> C2["Click Register New Agent"]
-    C2 --> C3["Choose backend Agent Engine"]
-    C3 --> C4["Paste the Resource ID, add Display Name and Description"]
-    C4 --> C5["Attach Authorization IDs (authorizationConfig.toolAuthorizations)"]
-    C5 --> C6["Click Save Agent"]
-  end
-
-  subgraph S4["Grant access"]
-    C6 --> D1["Click View / Edit on the agent, then Fetch Policy"]
-    D1 --> D2["Click Edit Policy, add principals, Save"]
-  end
-
-  subgraph S5["Test"]
-    D2 --> E1["Agent Runtimes — Direct Query tests the engine directly"]
-    D2 --> E2["Engines and Assistants tab (or Test button) tests the full GE path"]
+  subgraph S3["3. GE Agent Manager (/agents)"]
+    B3 --> C1["Select Location & App (or use ADK Studio Register in GE...)"]
+    C1 --> C2["Click Register New Agent → bind Runtime + Auth IDs → Save Agent"]
+    C2 --> C3["View / Edit → Sharing & IAM → Get IAM Policy → Edit Policy (add users/groups)"]
+    C3 --> C4["Optionally run Shadow Eval Gate, then click Test (ChatWindow) inline"]
   end
 ```
 
 > [!TIP]
-> You can update an agent's `authorizationConfig.toolAuthorizations`, starter prompts, icon, or backend settings at any time by clicking **`View / Edit`** on its row in GE Agent Manager.
-
-Shortcut: ADK Studio's **🔗 Register in GE...** button collapses S2 and S3 into one dialog. It is
-faster, but it never sets an icon or starter prompts, and its dropdowns fail silently — so for a
-production agent, do the full path above.
+> After verifying an agent end-to-end, use **Load 30d Adoption (BQ)** in **GE Agent Manager** to spot unused (`Zombie`) agents and **AI Developer Tools** (`/dev-tools`) to standardize org-wide IDE sandboxing, MCP allowlists, and authorized models across engineering teams.
 
 ---
 
 ## Chapter troubleshooting index
 
-Every error string this chapter's code can surface.
-
 ### GE Agent Manager
 
 | Error / symptom | Cause | Fix |
 |---|---|---|
-| `AI rewrite failed: {message}` | Vertex `gemini-2.5-flash` call failed | Enable `aiplatform.googleapis.com`; grant `roles/aiplatform.user`. |
-| `Please enter some text to rewrite.` | AI rewrite clicked with an empty field | Enter text first. |
-| Empty agent list | Non-default collection, or wrong location/engine | Only `default_collection` is visible. Check Location and App. |
-| Row with missing type/state | 403 on `getAgentView`, swallowed | Fix IAM on that agent. |
-| `The 'agent.authorizations' field is deprecated. Please use 'agent.authorization_config' instead.` | Legacy `authorizations` array present on the agent | Click **Migrate to `authorization_config`** in the amber banner inside `View / Edit`. |
-| Publishing a No-Code draft fails with `INVALID_ARGUMENT` | Incomplete `lowCodeAgentDefinition` | Open `View / Edit`, check the **Low-Code Draft Validation Warnings** banner, save System Instructions, and click **Publish Agent**. |
-| Empty Cloud Run picker | Scan failed silently, or no services in the 9 regions | Check the console; paste the URL manually. |
-| **Edit Policy** disabled | No ETag yet | Click **Fetch Policy**. |
-| `IAM Policy updated successfully.` disappears | Intentional — clears after 5s | None. |
+| Amber `agents-hydration-warning` banner | `:getAgentView` or `:getIamPolicy` hit 403/404 or 429 circuit breaker | Check IAM permissions on individual agents and click **Refresh**. |
+| Empty agent list | Selected engine/location has no assistants in `default_collection`, or wrong region | Switch **Location** (e.g., `us`, `eu`, DRZ region) or choose **Fleet View** (multi-regions). |
+| `The 'agent.authorizations' field is deprecated...` | Legacy `authorizations` array on agent | Click **Migrate to `authorization_config`** in `View / Edit`. |
+| **Edit Policy** button disabled | No IAM `etag` fetched yet | Click **Get IAM Policy** (uses `GET`). |
+| `setAgentIamPolicy` fails after editing policy | `setAgentIamPolicy` re-throws non-404 ETag errors (such as 403) | Ensure `roles/discoveryengine.admin` / IAM policy admin permissions on the agent. |
+| `Transfer Ownership` rejects group or service account | Owner transfer accepts single `user:` or WIF `principal://.../subject/...` only | Enter a single user email (`user:name@domain.com`). |
+| `400 MODEL_NOT_ENABLED` in Low-Code config | Configured Gemini model disabled in app/region | Pick an enabled model. |
+| `Zombie · 0 queries (30d)` badge or BQ adoption error | Zero queries in `gem_accel_user_activity` over 30d or missing dataset/IAM | Verify dataset (`gemini_enterprise_logs`) and BigQuery Viewer/Job User IAM. |
 
 ### Skills Registry
 
 | Error / symptom | Cause | Fix |
 |---|---|---|
-| `Failed to fetch enterprise skills from Google Cloud Agent Registry.` | API disabled / wrong region / IAM | Enable `agentregistry.googleapis.com`; use **Retry**. |
-| `Skill ID is required (e.g. sales-pipeline-advisor).` | Blank Skill ID | Enter one. |
-| `Display Name is required.` | Blank display name | Enter one. |
-| `Failed to update state: {message}` | Activate/disable PATCH failed | Check permissions; skill may have no revision yet. |
-| `Failed to deploy skill: {message}` | Discovery Engine agent create/update failed | Verify the App dropdown and write permissions. |
-| `Failed to delete skill: {message}` | Delete rejected | Disable it first; check IAM. |
-| `No engines found in project {projectId} ({appLocation}). Please ensure an engine exists in this region.` | No GE app in that region | Create one or change region. |
-| Skill stuck 🟡 Draft after choosing Active | Activation poll timed out / guessed wrong name | Open it and click **🟢 Activate in Company Catalog**. |
-| Skill deployed to everyone unexpectedly | **🚀 Deploy to GE App** hardcodes `ALL_USERS` with no confirmation | Disable it, then manage sharing in the Console. |
-| `Use New ID ({id}-v2)` produced a different ID | Label is wrong; code appends a random 2-digit number | Set the ID manually. |
-| Some skills never appear | No pagination | Use the API directly. |
+| `SKILL.md size (...) exceeds the 1 MB (1048576 bytes) single-file scanning limit` | Inline markdown > 1 MB with scanning active | Keep inline `SKILL.md` under 1 MB or upload a `gs://...zip` bundle (up to 10 MB uncompressed). |
+| Skill stays `🟡 Draft` after choosing `TARGET_STATE_ACTIVE` | Blocking scan still pending or flagged security findings | Open **Inspect → 🛡️ Security Findings** and resolve findings via **✏️ Edit `SKILL.md`**. |
+| 403 on **🛡️ Security Findings** tab | Missing `roles/agentregistry.admin` | Grant `roles/agentregistry.admin`. |
+| `Use New ID ({id}-v2)` picks `-v{NN}` | Random 2-digit suffix helper | Enter a deterministic Skill ID manually. |
+| Promotion fails on missing engine | No GE engine in selected region | Create/select an app in the matching region. |
 
 ### ADK Studio
 
 | Error / symptom | Cause | Fix |
 |---|---|---|
-| Toolbar buttons disabled | Invalid Agent Name | Must match `^[A-Za-z_][A-Za-z0-9_]*$`. |
-| `# {label} cannot be generated with the current settings.` | Generator threw | Fix the incomplete tool config. |
-| `Error: deploy_re.py not found.` | `scripts/deploy.sh` is broken | Use `make deploy`. |
-| `Error: Failed to get access token. Please run 'gcloud auth login' first.` | `launch_local.sh` has no gcloud token | Run `gcloud auth login`. |
-| `No GCS bucket selected. Please select a bucket for staging.` | No bucket chosen | Pick one in the deploy modal. |
-| `Deployment failed` | Cloud Build submit failed | Enable `cloudbuild.googleapis.com`; check roles. |
-| `Validation failed: {message}` | Pre-flight validation rejected the config | Read the message; usually the agent name. |
-| `{name} is not a valid Google Cloud resource name` | Agent name unsafe for shell interpolation | Rename using lowercase letters, digits, hyphens. |
-| `Error: Authentication required.` (at runtime) | Tools on, OAuth off | Enable End-User OAuth Delegation. |
-| `Not fully implemented in template.` (at runtime) | `run_connectivity_test` is a stub | Don't rely on it; remove the tool. |
-| Deploy "succeeds" but no engine exists | ADK version `2.2` never deploys | Use the default version. |
-| Cloud Run target won't start | No `main.py` for the gunicorn `CMD` | Use the Agent Engine target. |
-| `Project ID is required.` / `Target Engine ID is required.` / `Agent Display Name or Name is required.` | Register-in-GE modal validation | Fill the field. |
+| **Download `.zip`** / **Deploy...** disabled (**Copy File** stays active) | Invalid Python identifier in Agent Name | Match `^[A-Za-z_][A-Za-z0-9_]*$`. |
+| `# {label} cannot be generated with the current settings.` | Missing required tool sub-field | Complete required fields (e.g., BQ dataset ID, data store ID). |
+| Deploy "succeeds" but no engine exists | Selected ADK `2.2` | Use default `1.35.1`. |
+| Downloaded ZIP `cloud_run` Dockerfile fails on `main:app` | Downloaded ADK ZIP excludes `main.py` | Use **🚀 Deploy...** (auto-generates `main.py`), or switch Studio mode to **A2A Function (Cloud Run)**. |
+| `⚠️ Partial Discovery Warning` in **Register in GE...** | Discovery Engine app/auth fetch failed in a location | Check Discovery Engine IAM or enter IDs manually. |
+| `Not fully implemented in template.` at runtime | `run_connectivity_test` stub | Remove or implement the tool. |
+| `Error: Authentication required.` at runtime | Tools enabled without OAuth or ADC | Enable **End-User OAuth Delegation** or run with valid ADC. |
+
+### AI Developer Tools
+
+| Error / symptom | Cause | Fix |
+|---|---|---|
+| `No DevToolsConfig singleton exists yet in {location} (404)...` | Singleton not created yet in this location | Configure settings and click **Save Policy** to initialize. |
+| `Invalid actuation URL(s): ...` | Non-HTTPS URL, credentials, spaces, or invalid hostname | Use `https://` URLs or `https://*.domain.tld` wildcard subdomains. |
+| **Format JSON** / **Save Policy** disabled under MCP | `mcpAllowlist` is invalid JSON or non-object JSON | Fix to a valid JSON object `{ ... }`. |
+| `(regional limit)` badge on 1P model chip | Model not natively served in selected location | Use `global` + `residencyConfig.fallbackEnabledLocationIds` or pick a regionally available model. |
+| 403 / un-enrolled readiness notice | Missing `discoveryengine.devToolsConfigs.*` IAM or `GOOGLE_INTERNAL`/`TRUSTED_TESTER` allowlist | Grant IAM roles, verify project allowlisting, and click **Re-check Enrollment**. |
 
 ### Agent Runtimes
 
 | Error / symptom | Cause | Fix |
 |---|---|---|
-| `Project ID/Number and Location are required to list resources.` | Project Number unset | Set it in the header. |
-| `Agent Engines: {message}` | Vertex list failed | Enable `aiplatform.googleapis.com`; grant `roles/aiplatform.user`. |
-| `Failed to fetch resources.` | Generic failure | Refresh; check the token. |
-| `No available agent resources found in this location.` | Wrong region | Check the other eight. |
-| `Operation timed out after 300s waiting for completion. It may still be running in Google Cloud: {operation}` | Delete LRO exceeded 60 polls | Wait and refresh. |
-| `Operation failed: {message}` | Delete LRO failed | Read the message. |
-| `Failed to delete some resources:` + `- {id}: {reason}` | Partial batch failure | Retry individually. |
-| `Failed to clear sessions: {message}` | Session listing failed | Refresh and retry. |
-| `Failed to fetch full engine details.` | `getReasoningEngine` failed | Check IAM. |
-| `Failed to fetch active sessions.` | Session list failed | Check IAM; retry. |
-| `Failed to delete session {id}` | Session delete failed | Retry. |
-| `Failed to retrieve agent card for this engine.` | Not deployed with A2A | Redeploy with `enable_a2a=True`. |
-| `No agent card data available.` | Engine returned an empty card | Same. |
-| `Reasoning Engine Stream API Error: {status} - {text}` | Direct Query failed | Check the status: 403 = IAM, 404 = wrong engine/region. |
-| `Error: Failed to get response from agent.` | Direct Query got no usable reply | Check Cloud Logging for the engine. |
-| `HTTP {status}: {text}` | Non-A2A Cloud Run query failed | Check the service's auth settings. |
-| Row says `Not in use` but an agent uses it | Enumeration failed silently | Verify in GE Agent Manager before deleting. |
-| Session pill missing | Count call failed, or no sessions | Use **Details → View Active Sessions**. |
-| My checkbox selection vanished | Clicking a row's **Delete** replaces the selection | Read the modal's list before confirming. |
+| Yellow `permissionWarnings` banner | GE agent scan or session count polling hit 403/429 | Fix Discovery Engine / Vertex AI IAM or retry **Load Session Counts** after quota recovery. |
+| **`Active Agent Dependency Warning`** & **`Force Delete & Break N Agent(s)`** | Registered GE agents still depend on this runtime | Delete/repoint dependent agents in **GE Agent Manager** before deleting. |
+| Cloud Run service missing from table | Lacks `AGENT_URL`/`PROVIDER_ORGANIZATION`/`a2a` naming, or list call failed in browser console | Tag/name the service or paste URI directly in **GE Agent Manager**. |
+| `Reasoning Engine Stream API Error: {status} - {text}` | Direct Query failed (403 IAM or 404 region/ID) | Verify `roles/aiplatform.user` and matching region. |
+| `Operation timed out after 300s waiting for completion...` | Delete LRO exceeded 60 polls | Wait and click **Refresh**. |

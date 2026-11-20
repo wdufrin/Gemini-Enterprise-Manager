@@ -152,7 +152,7 @@ describe('useOperationalDashboardState hook', () => {
         expect(result.current.rowsLoading['v_admin_feedback_review']).toBe(false);
     });
 
-    it('automatically self-heals a stale BigQuery view when querying fails with leaf column STRING schema mismatch', async () => {
+    it('never silently executes CREATE OR REPLACE VIEW during read queries when schema mismatches occur, requiring explicit repair', async () => {
         const { result } = renderHook(() =>
             useOperationalDashboardState({
                 projectId: 'test-project',
@@ -166,14 +166,14 @@ describe('useOperationalDashboardState hook', () => {
             expect(result.current.liveDataLoading).toBe(false);
         });
 
-        let viewRecreated = false;
+        let createAttempts = 0;
         vi.mocked(apiService.runBigQueryQuery).mockImplementation(async (_proj: string, sql: string) => {
             if (sql.includes('CREATE OR REPLACE VIEW') && sql.includes('v_admin_feedback_review')) {
-                viewRecreated = true;
+                createAttempts++;
                 return { jobComplete: true, rows: [] };
             }
             if (!sql.includes('CREATE OR REPLACE VIEW') && sql.includes('v_admin_feedback_review')) {
-                if (!viewRecreated) {
+                if (createAttempts === 0) {
                     throw new Error(
                         "Cannot resolve field 'parts' inside leaf column 'jsonPayload.request.query' of type STRING at [1:15]"
                     );
@@ -205,54 +205,90 @@ describe('useOperationalDashboardState hook', () => {
             await result.current.fetchViewRows('v_admin_feedback_review');
         });
 
-        expect(viewRecreated).toBe(true);
+        // Read query must NOT silently mutate production BigQuery views
+        expect(createAttempts).toBe(0);
+        expect(result.current.brokenViews.get('v_admin_feedback_review')).toContain(
+            "Cannot resolve field 'parts' inside leaf column 'jsonPayload.request.query' of type STRING"
+        );
+        expect(result.current.viewRows['v_admin_feedback_review']).toEqual([]);
+
+        // Only explicit admin repair triggers CREATE OR REPLACE VIEW
+        await act(async () => {
+            await result.current.handleRepairAllBrokenViews();
+        });
+        expect(createAttempts).toBe(1);
         expect(result.current.brokenViews.has('v_admin_feedback_review')).toBe(false);
-        expect(result.current.viewRows['v_admin_feedback_review']).toEqual([
-            {
-                feedback_time: '2026-08-01T14:22:00Z',
-                prompt: 'How do I reset my corporate VPN?',
-                feedback_type: 'THUMBS_DOWN',
-            },
-        ]);
     });
 
-    it('surfaces original schema error in brokenViews without looping when auto-repair CREATE OR REPLACE VIEW is rejected', async () => {
+    it('never silently falls back to FALLBACK_SNAPSHOT mock metrics when BigQuery returns 403 unless user opts into sample preview', async () => {
+        const allViewTables = [
+            { tableReference: { datasetId: 'test_dataset', tableId: 'v_consolidated_user_activity' } },
+            { tableReference: { datasetId: 'test_dataset', tableId: 'v_gemini_genai_telemetry' } },
+            { tableReference: { datasetId: 'test_dataset', tableId: 'v_user_connector_usage_30d' } },
+        ];
+
+        vi.mocked(apiService.runBigQueryQuery).mockRejectedValue(
+            new Error('403 Access Denied: User lacks bigquery.jobs.create')
+        );
+
         const { result } = renderHook(() =>
             useOperationalDashboardState({
                 projectId: 'test-project',
                 projectNumber: '123456',
                 datasetId: 'test_dataset',
-                tables: MOCK_TABLES,
+                tables: allViewTables,
             })
         );
 
         await waitFor(() => {
             expect(result.current.liveDataLoading).toBe(false);
+            expect(result.current.brokenViews.size).toBe(3);
         });
 
-        let createAttempts = 0;
-        vi.mocked(apiService.runBigQueryQuery).mockImplementation(async (_proj: string, sql: string) => {
-            if (sql.includes('CREATE OR REPLACE VIEW') && sql.includes('v_admin_feedback_review')) {
-                createAttempts++;
-                throw new Error('403 Access Denied: Dataset test_dataset: Permission bigquery.tables.create denied');
-            }
-            if (!sql.includes('CREATE OR REPLACE VIEW') && sql.includes('v_admin_feedback_review')) {
-                throw new Error(
-                    "Cannot resolve field 'parts' inside leaf column 'jsonPayload.request.query' of type STRING"
-                );
-            }
-            return { jobComplete: true, rows: [] };
-        });
+        expect(result.current.hasQueryErrors).toBe(true);
+        expect(result.current.showSamplePreview).toBe(false);
+        // Must NOT leak simulated FALLBACK_SNAPSHOT numbers on BigQuery error
+        expect(result.current.dailyActivityData).toEqual([]);
+        expect(result.current.agentPopularityData).toEqual([]);
+        expect(result.current.genaiTokensData).toEqual([]);
+        expect(result.current.connectorUsageData).toEqual([]);
+        expect(result.current.totalInteractions).toBe(0);
+        expect(result.current.totalTelemetry).toBe(0);
+        expect(result.current.tokensTrackedStr).toBe('Error');
+        expect(result.current.activeConnectorsCount).toBe(0);
 
-        await act(async () => {
-            await result.current.fetchViewRows('v_admin_feedback_review');
+        // Explicit opt-in enables sample preview
+        act(() => {
+            result.current.setShowSamplePreview(true);
         });
+        expect(result.current.dailyActivityData.length).toBeGreaterThan(0);
+        expect(result.current.totalInteractions).toBeGreaterThan(0);
+    });
 
-        expect(createAttempts).toBe(1);
-        expect(result.current.brokenViews.get('v_admin_feedback_review')).toBe(
-            "Cannot resolve field 'parts' inside leaf column 'jsonPayload.request.query' of type STRING"
+    it('generates v_user_connector_usage_30d DDL with 30-day timestamp filter BEFORE GROUP BY for both sink tables and _AllLogs', () => {
+        const sinkDdl = OPERATIONAL_VIEWS['v_user_connector_usage_30d'].getDdl(
+            'test-project',
+            'test_dataset',
+            new Set([
+                'discoveryengine_googleapis_com_gemini_enterprise_user_activity',
+                'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details',
+            ])
         );
-        expect(result.current.viewRows['v_admin_feedback_review']).toEqual([]);
+        expect(sinkDdl).not.toContain('FROM `test-project.test_dataset.v_user_connector_usage`');
+        const sinkFilterIdx = sinkDdl.indexOf('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+        const sinkGroupByIdx = sinkDdl.indexOf('GROUP BY user_email, connector_name, connector_type');
+        expect(sinkFilterIdx).toBeGreaterThan(-1);
+        expect(sinkGroupByIdx).toBeGreaterThan(sinkFilterIdx);
+
+        const allLogsDdl = OPERATIONAL_VIEWS['v_user_connector_usage_30d'].getDdl(
+            'test-project',
+            'test_dataset',
+            new Set(['_AllLogs'])
+        );
+        const allLogsFilterIdx = allLogsDdl.indexOf('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+        const allLogsGroupByIdx = allLogsDdl.indexOf('GROUP BY user_email, connector_name, connector_type');
+        expect(allLogsFilterIdx).toBeGreaterThan(-1);
+        expect(allLogsGroupByIdx).toBeGreaterThan(allLogsFilterIdx);
     });
 
     it('generates view DDLs free of raw jsonPayload/json_payload dot-access and resilient to scalar STRING request.query', () => {

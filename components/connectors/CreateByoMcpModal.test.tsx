@@ -35,6 +35,7 @@ const listNotificationChannelsMock = vi.fn();
 const createAlertPolicyMock = vi.fn();
 const deleteAlertPolicyMock = vi.fn();
 const listResourcesMock = vi.fn();
+const updateDataConnectorMock = vi.fn();
 
 vi.mock("../../services/api/mcp", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/api/mcp")>();
@@ -98,6 +99,8 @@ vi.mock("../../services/apiService", async (importOriginal) => {
     pollDiscoveryOperation: (...args: unknown[]) =>
       pollDiscoveryOperationMock(...args),
     listResources: (...args: unknown[]) => listResourcesMock(...args),
+    listMcpTools: (...args: unknown[]) => listMcpToolsMock(...args),
+    updateDataConnector: (...args: unknown[]) => updateDataConnectorMock(...args),
   };
 });
 
@@ -115,6 +118,11 @@ import {
 } from "./ConnectorCollectionTable";
 import ConnectorsPage from "../../pages/ConnectorsPage";
 import { useDuplicateConnector } from "../../hooks/useDuplicateConnector";
+import { useConnectorFilters } from "../../hooks/useConnectorFilters";
+import { DuplicateStepDestination } from "./duplicate/DuplicateStepDestination";
+import { AuthSettingsSection } from "./byomcp/AuthSettingsSection";
+import ConnectorDetailsModal from "../ConnectorDetailsModal";
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from "../../utils/locations";
 
 describe("CreateByoMcpModal (Item #10b Day-0 BYO MCP Wizard)", () => {
   beforeEach(() => {
@@ -603,6 +611,7 @@ describe("Item #6 Sync SLA Monitor, Dead-Letter JSONL Inspector, Alert Modal & D
         projectId: "p-target",
         collectionId: "notion-1-clone",
       }),
+      "v1alpha",
     );
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
@@ -652,5 +661,255 @@ describe("Item #6 Sync SLA Monitor, Dead-Letter JSONL Inspector, Alert Modal & D
       screen.getByRole("button", { name: /More actions for ServiceNow IT/i }),
     );
     expect(screen.getByRole("menuitem", { name: /^Clone/i })).toBeInTheDocument();
+  });
+
+  it("supports all 10 GEMINI_ENTERPRISE_LOCATIONS in CreateByoMcpModal and DuplicateStepDestination", async () => {
+    setUpDataConnectorMock.mockResolvedValueOnce({
+      name: "projects/proj-123/locations/asia-northeast1/operations/op-jp-1",
+      done: true,
+    });
+    const onSuccess = vi.fn();
+
+    const { unmount } = render(
+      <CreateByoMcpModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onSuccess={onSuccess}
+        projectId="proj-123"
+        defaultLocation="asia-northeast1"
+      />,
+    );
+
+    const regionSelect = screen.getByLabelText(/Region \*/i) as HTMLSelectElement;
+    const optionValues = Array.from(regionSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(GEMINI_ENTERPRISE_LOCATION_IDS);
+
+    fireEvent.change(screen.getByLabelText(/Collection ID \*/i), {
+      target: { value: "jp-mcp-col" },
+    });
+    fireEvent.change(screen.getByLabelText(/Display Name \*/i), {
+      target: { value: "Japan DRZ MCP" },
+    });
+    fireEvent.change(regionSelect, { target: { value: "europe-west2" } });
+    fireEvent.change(screen.getByLabelText(/MCP Server HTTPS Endpoint URL \*/i), {
+      target: { value: "https://uk-mcp.example.com/mcp" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Next$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Next$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Provision BYO MCP Connector/i }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledWith("jp-mcp-col", "europe-west2");
+    });
+    unmount();
+
+    render(
+      <DuplicateStepDestination
+        targetProjectId="proj-123"
+        setTargetProjectId={vi.fn()}
+        targetLocation="asia-northeast1"
+        setTargetLocation={vi.fn()}
+        hasActionConfig={false}
+        includeActions={false}
+        setIncludeActions={vi.fn()}
+      />,
+    );
+    const dupSelect = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(Array.from(dupSelect.options).map((o) => o.value)).toEqual(
+      GEMINI_ENTERPRISE_LOCATION_IDS,
+    );
+  });
+
+  it("renders NO_AUTH instead of NONE in AuthSettingsSection", () => {
+    render(
+      <AuthSettingsSection
+        showAdvancedAuth={true}
+        setShowAdvancedAuth={vi.fn()}
+        authType="NO_AUTH"
+        setAuthType={vi.fn()}
+        scopes=""
+        setScopes={vi.fn()}
+        authUri=""
+        setAuthUri={vi.fn()}
+        tokenUri=""
+        setTokenUri={vi.fn()}
+        authUriParams=""
+        setAuthUriParams={vi.fn()}
+        clientId=""
+        setClientId={vi.fn()}
+        clientSecret=""
+        setClientSecret={vi.fn()}
+        showClientSecret={false}
+        setShowClientSecret={vi.fn()}
+      />,
+    );
+
+    const authSelect = screen.getByRole("combobox") as HTMLSelectElement;
+    const authOptions = Array.from(authSelect.options).map((o) => o.value);
+    expect(authOptions).toContain("NO_AUTH");
+    expect(authOptions).not.toContain("NONE");
+  });
+
+  it("does not send OUTPUT_ONLY dynamic_tools in updateMask and preserves disabled tools when refreshing MCP tools in ConnectorDetailsModal", async () => {
+    listMcpToolsMock.mockResolvedValueOnce([
+      { name: "search_docs", description: "Search docs" },
+      { name: "delete_records", description: "Destructive tool" },
+      { name: "new_readonly_tool", description: "Newly added tool" },
+    ]);
+    updateDataConnectorMock.mockResolvedValueOnce({
+      name: "projects/proj-123/locations/global/collections/mcp-1/dataConnector",
+      dataSource: "custom_mcp",
+      bapConfig: { enabledActions: ["search_docs", "new_readonly_tool"] },
+    });
+
+    render(
+      <ConnectorDetailsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        title="MCP Connector: mcp-1"
+        status="success"
+        config={{
+          projectId: "proj-123",
+          appLocation: "global",
+          collectionId: "mcp-1",
+          appId: "",
+          assistantId: "",
+        }}
+        data={{
+          summary: "Healthy",
+          diagnostics: { steps: [], warnings: [], errors: [] },
+          connectorState: {
+            name: "projects/proj-123/locations/global/collections/mcp-1/dataConnector",
+            dataSource: "custom_mcp",
+            actionConfig: {
+              actionParams: {
+                instance_uri: "https://mcp.example.com/mcp",
+              },
+            },
+            dynamicTools: [
+              { name: "search_docs", enabled: true },
+              { name: "delete_records", enabled: false },
+            ],
+            bapConfig: {
+              enabledActions: ["search_docs"],
+            },
+          },
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh Tools from MCP/i }));
+
+    await waitFor(() => {
+      expect(updateDataConnectorMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [, payload, updateMask] = updateDataConnectorMock.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+      string[],
+    ];
+    expect(updateMask).toEqual(["bap_config.enabled_actions"]);
+    expect(updateMask).not.toContain("dynamic_tools");
+    expect(payload).not.toHaveProperty("dynamicTools");
+    expect((payload.bapConfig as { enabledActions: string[] }).enabledActions).toEqual([
+      "search_docs",
+      "new_readonly_tool",
+    ]);
+  });
+
+  it("never sends an empty {} body with ['entities'] and preserves customSqlFilter in useConnectorFilters", async () => {
+    updateDataConnectorMock.mockResolvedValue({
+      name: "projects/proj-123/locations/global/collections/jira-1/dataConnector",
+      dataSource: "jira",
+    });
+
+    // Case 1: Connector with NO entities[] and non-topLevel dataSource ("jira") + customSqlFilter
+    const jiraConnectorNoEntities = {
+      name: "projects/proj-123/locations/global/collections/jira-1/dataConnector",
+      dataSource: "jira",
+      params: { instance_uri: "https://acme.atlassian.net" },
+    };
+    const jiraConfig1 = {
+      projectId: "proj-123",
+      appLocation: "global",
+      collectionId: "jira-1",
+      appId: "",
+      assistantId: "",
+    };
+    const { result } = renderHook(() =>
+      useConnectorFilters({
+        connector: jiraConnectorNoEntities,
+        config: jiraConfig1,
+      }),
+    );
+
+    act(() => {
+      result.current.handleAddKeyGroup("project_key");
+    });
+    act(() => {
+      result.current.handleAddValueToKey("project_key", "ENG");
+      result.current.setCustomSqlFilter("status != 'Archived'");
+    });
+
+    await act(async () => {
+      await result.current.handleSaveFilters();
+    });
+
+    expect(updateDataConnectorMock).toHaveBeenCalledTimes(1);
+    const [, payload1, mask1] = updateDataConnectorMock.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+      string[],
+    ];
+    expect(mask1).toEqual(["params"]);
+    expect(mask1).not.toContain("entities");
+    expect(payload1.params).toMatchObject({
+      instance_uri: "https://acme.atlassian.net",
+      structured_search_filter: { project_key: ["ENG"] },
+      global_custom_sql_filter: "status != 'Archived'",
+    });
+
+    // Case 2: Connector WITH entities[] and non-topLevel dataSource ("jira") still preserves customSqlFilter
+    updateDataConnectorMock.mockClear();
+    const jiraConnectorWithEntities = {
+      name: "projects/proj-123/locations/global/collections/jira-2/dataConnector",
+      dataSource: "jira",
+      params: { instance_uri: "https://acme.atlassian.net" },
+      entities: [{ entityName: "issue", params: {} }],
+    };
+    const jiraConfig2 = {
+      projectId: "proj-123",
+      appLocation: "global",
+      collectionId: "jira-2",
+      appId: "",
+      assistantId: "",
+    };
+    const { result: entityHook } = renderHook(() =>
+      useConnectorFilters({
+        connector: jiraConnectorWithEntities,
+        config: jiraConfig2,
+      }),
+    );
+
+    act(() => {
+      entityHook.current.setCustomSqlFilter("priority = 'P0'");
+    });
+
+    await act(async () => {
+      await entityHook.current.handleSaveFilters();
+    });
+
+    expect(updateDataConnectorMock).toHaveBeenCalledTimes(1);
+    const [, payload2, mask2] = updateDataConnectorMock.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+      string[],
+    ];
+    expect(mask2).toEqual(["entities", "params"]);
+    expect((payload2.params as Record<string, unknown>).global_custom_sql_filter).toBe(
+      "priority = 'P0'",
+    );
   });
 });

@@ -50,7 +50,7 @@ export const generateAdkPythonCode = (
  
     return Agent(
         name='code_exec_agent',
-        model="gemini-2.5-flash", 
+        model="gemini-3.8-flash", 
         description="Data Visualization and Analysis Expert. Delegate to this agent for generating charts, plots, and complex Python calculations.",
         code_executor=BuiltInCodeExecutor(),
         instruction=instruction
@@ -120,7 +120,7 @@ code_exec_tool = AgentTool(code_executor_agent())`);
       toolInitializations.push(`def web_search_subagent():
     return Agent(
         name="web_search_agent",
-        model="${config.model || "gemini-2.5-flash"}",
+        model="${config.model || "gemini-3.8-flash"}",
         description="Search the web for real-time external information, documentation, and reference material.",
         tools=[google_search_tool.GoogleSearchTool()],
         instruction="You are a web search assistant. Search the web and return concise, factual summaries with sources."
@@ -377,9 +377,9 @@ load_dotenv()
 # Force Vertex AI API variant to prevent the 'Missing key inputs argument' Google AI validation error
 os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "1"
 
-# Route Gemini 3/3.5 models to global region since they are not regionalized in us-central1
-model_name = os.getenv("MODEL", "${config.model || "gemini-3.5-flash"}")
-if model_name.startswith("gemini-3") or "3.5" in model_name or "latest" in model_name:
+# Route Gemini 3/3.x and Gemini 4 models to global region since they are served via the global endpoint
+model_name = os.getenv("MODEL", "${config.model || "gemini-3.8-flash"}")
+if model_name.startswith("gemini-4") or model_name.startswith("gemini-3") or "3.5" in model_name or "latest" in model_name:
     os.environ["GOOGLE_CLOUD_LOCATION"] = "global"
 
 
@@ -474,8 +474,8 @@ ${config.enableThinking
       ? `
 # Define generation_content_config for Thinking
 model_name = os.getenv("MODEL", ${formatPythonString(modelName)})
-is_gemini_3 = model_name.startswith("gemini-3") or "3.5" in model_name or "3.8" in model_name or "3.1" in model_name
-if is_gemini_3:
+is_gemini_3_or_4 = model_name.startswith("gemini-4") or model_name.startswith("gemini-3") or "3.5" in model_name or "3.8" in model_name or "3.1" in model_name
+if is_gemini_3_or_4:
     thinking_level = os.getenv("THINKING_LEVEL", "${config.thinkingLevel || "HIGH"}")
     thinking_config = genai_types.ThinkingConfig(
         thinking_level=thinking_level,

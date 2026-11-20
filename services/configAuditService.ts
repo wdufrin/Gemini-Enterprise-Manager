@@ -67,6 +67,17 @@ function isAccessFailure(err: unknown): boolean {
   );
 }
 
+function isNotFoundFailure(err: unknown): boolean {
+  const e = err as { status?: number; code?: number; message?: string } | null;
+  if (!e) return false;
+
+  const status = e.status ?? e.code;
+  if (status === 404) return true;
+
+  const message = String(e.message ?? '');
+  return /\b404\b|NOT_FOUND|not found/i.test(message);
+}
+
 const REGIONAL_VERTEX_LOCATION_REGEX = /^[a-z]+(?:-[a-z]+)+\d+$/;
 
 function isRegionalVertexLocation(loc?: string): boolean {
@@ -323,18 +334,50 @@ export async function runConfigAudit(
       const tgtHasMa = Boolean(tgtMa?.userPromptTemplate || tgtMa?.responseTemplate);
       const srcFailureMode = srcMa?.failureMode || 'DEFAULT';
       const tgtFailureMode = tgtMa?.failureMode || 'DEFAULT';
-      const getBannedPhraseCount = (
-        bp: typeof srcAsst.customerPolicy extends { bannedPhrases?: infer T } ? T : unknown
-      ): number => {
-        if (!bp) return 0;
-        if (Array.isArray(bp)) return bp.length;
-        if (typeof bp === 'object' && 'bannedPhrases' in bp && Array.isArray(bp.bannedPhrases)) {
-          return bp.bannedPhrases.length;
-        }
-        return 0;
+
+      const extractTemplateId = (templatePath?: string): string => {
+        if (!templatePath) return '';
+        const trimmed = templatePath.trim();
+        if (!trimmed) return '';
+        return trimmed.split('/').pop()?.trim() || trimmed;
       };
-      const srcBannedCount = getBannedPhraseCount(srcAsst.customerPolicy?.bannedPhrases);
-      const tgtBannedCount = getBannedPhraseCount(tgtAsst.customerPolicy?.bannedPhrases);
+
+      const normalizeBannedPhraseSet = (
+        bp: typeof srcAsst.customerPolicy extends { bannedPhrases?: infer T } ? T : unknown
+      ): Set<string> => {
+        const rawList: unknown[] = Array.isArray(bp)
+          ? bp
+          : bp && typeof bp === 'object' && 'bannedPhrases' in bp && Array.isArray(bp.bannedPhrases)
+            ? bp.bannedPhrases
+            : [];
+        const normalized = new Set<string>();
+        for (const entry of rawList) {
+          if (typeof entry === 'string') {
+            const p = entry.trim().toLowerCase();
+            if (p) normalized.add(p);
+          } else if (entry && typeof entry === 'object' && 'phrase' in entry) {
+            const obj = entry as {
+              phrase?: unknown;
+              matchType?: unknown;
+              ignoreDiacritics?: unknown;
+            };
+            const p = String(obj.phrase ?? '').trim().toLowerCase();
+            if (!p) continue;
+            const matchType =
+              obj.matchType && obj.matchType !== 'BANNED_PHRASE_MATCH_TYPE_UNSPECIFIED'
+                ? String(obj.matchType).trim().toUpperCase()
+                : '';
+            const diacritics = obj.ignoreDiacritics ? ':diacritics' : '';
+            normalized.add(matchType || diacritics ? `${p}|${matchType}${diacritics}` : p);
+          }
+        }
+        return normalized;
+      };
+
+      const srcBannedSet = normalizeBannedPhraseSet(srcAsst.customerPolicy?.bannedPhrases);
+      const tgtBannedSet = normalizeBannedPhraseSet(tgtAsst.customerPolicy?.bannedPhrases);
+      const srcBannedCount = srcBannedSet.size;
+      const tgtBannedCount = tgtBannedSet.size;
 
       const formatPolicySummary = (
         hasMa: boolean,
@@ -354,10 +397,14 @@ export async function runConfigAudit(
       const maTemplatesAligned =
         srcHasMa === tgtHasMa &&
         (!srcHasMa ||
-          (Boolean(srcMa?.userPromptTemplate) === Boolean(tgtMa?.userPromptTemplate) &&
-            Boolean(srcMa?.responseTemplate) === Boolean(tgtMa?.responseTemplate) &&
+          (extractTemplateId(srcMa?.userPromptTemplate) ===
+            extractTemplateId(tgtMa?.userPromptTemplate) &&
+            extractTemplateId(srcMa?.responseTemplate) ===
+              extractTemplateId(tgtMa?.responseTemplate) &&
             srcFailureMode === tgtFailureMode));
-      const bannedAligned = srcBannedCount === tgtBannedCount;
+      const bannedAligned =
+        srcBannedSet.size === tgtBannedSet.size &&
+        Array.from(srcBannedSet).every((phrase) => tgtBannedSet.has(phrase));
 
       if (srcHasMa && !tgtHasMa) {
         items.push({
@@ -385,7 +432,7 @@ export async function runConfigAudit(
           severity: isPolicyAligned ? 'OK' : 'WARNING',
           details: isPolicyAligned
             ? 'Assistant Model Armor guardrails and banned phrase policies are aligned.'
-            : 'Assistant customerPolicy (Model Armor failureMode, template coverage, or banned phrases count) differs between environments.',
+            : 'Assistant customerPolicy (Model Armor template IDs, failureMode, or banned phrases) differs between environments.',
           remediation: isPolicyAligned
             ? undefined
             : 'Synchronize customerPolicy.modelArmorConfig and bannedPhrases on destination default_assistant.',
@@ -1203,8 +1250,10 @@ export async function promoteAgentsToTarget(params: {
     try {
       const res = await api.listResources('agents', targetConfig, undefined, 100, true);
       existingTargetAgents = res?.agents || [];
-    } catch {
-      existingTargetAgents = [];
+    } catch (err: unknown) {
+      throw new Error(
+        `Failed to list existing agents in destination project '${targetConfig.projectId}' before promotion (aborting to avoid duplicate agents): ${toErrorMessage(err)}`
+      );
     }
   }
 
@@ -1266,19 +1315,90 @@ export async function promoteAgentsToTarget(params: {
  * from a project and exports a single HCL `.tf` configuration.
  */
 export async function exportProjectTerraformSnapshot(sourceConfig: Config): Promise<string> {
-  const [enginesRes, dsRes, asstRes, agtRes, authRes] = await Promise.all([
-    api.listResources('engines', sourceConfig, undefined, 100, true).catch(() => ({ engines: [] })),
-    api
-      .listResources('dataStores', sourceConfig, undefined, 100, true)
-      .catch(() => ({ dataStores: [] })),
-    fetchDefaultAssistantForAudit(sourceConfig),
-    sourceConfig.appId
-      ? api.listResources('agents', sourceConfig, undefined, 100, true).catch(() => ({ agents: [] }))
-      : Promise.resolve({ agents: [] }),
-    'listAuthorizations' in api && typeof api.listAuthorizations === 'function'
-      ? api.listAuthorizations(sourceConfig).catch(() => ({ authorizations: [] }))
-      : Promise.resolve({ authorizations: [] }),
-  ]);
+  const [enginesSettled, dsSettled, asstSettled, agtSettled, authSettled] =
+    await Promise.allSettled([
+      api.listResources('engines', sourceConfig, undefined, 100, true),
+      api.listResources('dataStores', sourceConfig, undefined, 100, true),
+      sourceConfig.appId
+        ? fetchDefaultAssistantForAudit(sourceConfig)
+        : Promise.resolve<{ assistant: Assistant | null; failed: boolean; errorMessage?: string }>({
+            assistant: null,
+            failed: false,
+          }),
+      sourceConfig.appId
+        ? api.listResources('agents', sourceConfig, undefined, 100, true)
+        : Promise.resolve({ agents: [] }),
+      'listAuthorizations' in api && typeof api.listAuthorizations === 'function'
+        ? api.listAuthorizations(sourceConfig)
+        : Promise.resolve({ authorizations: [] }),
+    ]);
+
+  const errors: string[] = [];
+  const blockingErrors: string[] = [];
+
+  const engines =
+    enginesSettled.status === 'fulfilled'
+      ? enginesSettled.value?.engines || []
+      : (() => {
+          const msg = `engines: ${toErrorMessage(enginesSettled.reason)}`;
+          errors.push(msg);
+          blockingErrors.push(msg);
+          return [] as AppEngine[];
+        })();
+
+  const dataStores =
+    dsSettled.status === 'fulfilled'
+      ? dsSettled.value?.dataStores || []
+      : (() => {
+          const msg = `dataStores: ${toErrorMessage(dsSettled.reason)}`;
+          errors.push(msg);
+          blockingErrors.push(msg);
+          return [] as DataStore[];
+        })();
+
+  let assistants: Assistant[] = [];
+  if (asstSettled.status === 'rejected') {
+    const msg = `assistants: ${toErrorMessage(asstSettled.reason)}`;
+    errors.push(msg);
+    if (!isNotFoundFailure(asstSettled.reason)) {
+      blockingErrors.push(msg);
+    }
+  } else if (asstSettled.value.failed) {
+    const errMsg = asstSettled.value.errorMessage || 'Failed to discover assistant';
+    const msg = `assistants: ${errMsg}`;
+    errors.push(msg);
+    if (!isNotFoundFailure({ message: errMsg })) {
+      blockingErrors.push(msg);
+    }
+  } else if (asstSettled.value.assistant) {
+    assistants = [asstSettled.value.assistant];
+  }
+
+  let agents: Agent[] = [];
+  if (agtSettled.status === 'rejected') {
+    const msg = `agents: ${toErrorMessage(agtSettled.reason)}`;
+    errors.push(msg);
+    if (!isNotFoundFailure(agtSettled.reason)) {
+      blockingErrors.push(msg);
+    }
+  } else {
+    agents = agtSettled.value?.agents || [];
+  }
+
+  let authorizations: Authorization[] = [];
+  if (authSettled.status === 'rejected') {
+    const msg = `authorizations: ${toErrorMessage(authSettled.reason)}`;
+    errors.push(msg);
+    blockingErrors.push(msg);
+  } else {
+    authorizations = authSettled.value?.authorizations || [];
+  }
+
+  if (blockingErrors.length > 0) {
+    throw new Error(
+      `Failed to discover project resources for Terraform export (${sourceConfig.projectId}): ${errors.join('; ')}`
+    );
+  }
 
   const customRoles: CustomRole[] = [];
   if ('gapiRequest' in api && typeof api.gapiRequest === 'function') {
@@ -1295,8 +1415,11 @@ export async function exportProjectTerraformSnapshot(sourceConfig: Config): Prom
       if (Array.isArray(rolesRes?.roles)) {
         customRoles.push(...rolesRes.roles.filter((r) => !r.deleted));
       }
-    } catch {
-      // Optional IAM custom roles discovery — proceed cleanly if caller lacks iam.roles.list
+    } catch (rolesErr: unknown) {
+      // Optional IAM custom roles discovery — log warning and continue if caller lacks iam.roles.list
+      console.warn(
+        `Skipping custom IAM roles in Terraform export for '${sourceConfig.projectId}': ${toErrorMessage(rolesErr)}`
+      );
     }
   }
 
@@ -1304,12 +1427,12 @@ export async function exportProjectTerraformSnapshot(sourceConfig: Config): Prom
     projectId: sourceConfig.projectId,
     location: sourceConfig.appLocation || 'global',
     collectionId: sourceConfig.collectionId || 'default_collection',
-    engines: enginesRes?.engines || [],
-    dataStores: dsRes?.dataStores || [],
+    engines,
+    dataStores,
     customRoles,
-    assistants: asstRes.assistant ? [asstRes.assistant] : [],
-    agents: agtRes?.agents || [],
-    authorizations: authRes?.authorizations || [],
+    assistants,
+    agents,
+    authorizations,
   });
 }
 

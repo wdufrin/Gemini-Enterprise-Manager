@@ -1,14 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runConfigAudit, generateAuditMarkdown } from './configAuditService';
+import {
+  runConfigAudit,
+  generateAuditMarkdown,
+  exportProjectTerraformSnapshot,
+  promoteAgentsToTarget,
+} from './configAuditService';
 import * as api from './apiService';
-import { Config, AppEngine } from '../types';
+import { Config, AppEngine, Assistant } from '../types';
 
 vi.mock('./apiService', () => ({
   getEngine: vi.fn(),
+  getAssistant: vi.fn(),
   listResources: vi.fn(),
   listRegistrySkills: vi.fn(),
   listAuthorizations: vi.fn(),
   listLicenseConfigsUsageStats: vi.fn(),
+  createAgent: vi.fn(),
+  updateAgent: vi.fn(),
 }));
 
 describe('configAuditService', () => {
@@ -246,6 +254,180 @@ describe('configAuditService', () => {
     expect(skillItem?.severity).toBe('WARNING');
     expect(skillItem?.details).toContain('security auto-scanning DISABLED');
     expect(summary.driftCount).toBeGreaterThan(0);
+  });
+
+  it('flags DRIFT when source and target Model Armor template IDs differ despite both being non-empty', async () => {
+    vi.mocked(api.getEngine).mockImplementation(async (appId, cfg) => ({
+      name: `projects/${cfg.projectId}/locations/global/collections/default_collection/engines/${appId}`,
+      displayName: 'Test Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH_AND_ASSISTANT',
+    } as unknown as AppEngine));
+    vi.mocked(api.getAssistant).mockImplementation(async (_path, cfg) => {
+      if (cfg.projectId === 'source-project-100') {
+        return {
+          name: 'projects/source-project-100/locations/global/collections/default_collection/engines/default_engine/assistants/default_assistant',
+          customerPolicy: {
+            modelArmorConfig: {
+              userPromptTemplate: 'projects/source-project-100/locations/global/templates/strict-prompt-v2',
+              responseTemplate: 'projects/source-project-100/locations/global/templates/strict-resp-v2',
+              failureMode: 'FAIL_CLOSED',
+            },
+          },
+        } as Assistant;
+      }
+      return {
+        name: 'projects/target-project-200/locations/global/collections/default_collection/engines/default_engine/assistants/default_assistant',
+        customerPolicy: {
+          modelArmorConfig: {
+            userPromptTemplate: 'projects/target-project-200/locations/global/templates/permissive-prompt-v1',
+            responseTemplate: 'projects/target-project-200/locations/global/templates/strict-resp-v2',
+            failureMode: 'FAIL_CLOSED',
+          },
+        },
+      } as Assistant;
+    });
+    vi.mocked(api.listResources).mockResolvedValue({ dataStores: [] });
+    vi.mocked(api.listRegistrySkills).mockResolvedValue([]);
+    vi.mocked(api.listAuthorizations).mockResolvedValue({ authorizations: [] });
+    vi.mocked(api.listLicenseConfigsUsageStats).mockResolvedValue({ licenseConfigUsageStats: [] } as never);
+
+    const summary = await runConfigAudit(sourceConfig, targetConfig);
+    const maItem = summary.items.find((i) => i.id === 'assistant-customer-policy');
+    expect(maItem).toBeDefined();
+    expect(maItem?.status).toBe('DRIFT');
+    expect(maItem?.severity).toBe('WARNING');
+  });
+
+  it('flags DRIFT when banned phrase sets differ even though both environments have the same count', async () => {
+    vi.mocked(api.getEngine).mockImplementation(async (appId, cfg) => ({
+      name: `projects/${cfg.projectId}/locations/global/collections/default_collection/engines/${appId}`,
+      displayName: 'Test Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH_AND_ASSISTANT',
+    } as unknown as AppEngine));
+    vi.mocked(api.getAssistant).mockImplementation(async (_path, cfg) => {
+      const commonMa = {
+        userPromptTemplate: `projects/${cfg.projectId}/locations/global/templates/shared-prompt`,
+        responseTemplate: `projects/${cfg.projectId}/locations/global/templates/shared-resp`,
+        failureMode: 'FAIL_CLOSED',
+      };
+      if (cfg.projectId === 'source-project-100') {
+        return {
+          name: 'projects/source-project-100/.../assistants/default_assistant',
+          customerPolicy: {
+            modelArmorConfig: commonMa,
+            bannedPhrases: [
+              { phrase: 'Project Apollo' },
+              { phrase: 'Internal Salary Band' },
+            ],
+          },
+        } as Assistant;
+      }
+      return {
+        name: 'projects/target-project-200/.../assistants/default_assistant',
+        customerPolicy: {
+          modelArmorConfig: commonMa,
+          bannedPhrases: [
+            { phrase: 'Project Apollo' },
+            { phrase: 'Completely Different Term' },
+          ],
+        },
+      } as Assistant;
+    });
+    vi.mocked(api.listResources).mockResolvedValue({ dataStores: [] });
+    vi.mocked(api.listRegistrySkills).mockResolvedValue([]);
+    vi.mocked(api.listAuthorizations).mockResolvedValue({ authorizations: [] });
+    vi.mocked(api.listLicenseConfigsUsageStats).mockResolvedValue({ licenseConfigUsageStats: [] } as never);
+
+    const summary = await runConfigAudit(sourceConfig, targetConfig);
+    const maItem = summary.items.find((i) => i.id === 'assistant-customer-policy');
+    expect(maItem).toBeDefined();
+    expect(maItem?.status).toBe('DRIFT');
+    expect(maItem?.severity).toBe('WARNING');
+  });
+
+  it('marks Model Armor and bannedPhrases as MATCH when template IDs and normalized phrase sets align across projects', async () => {
+    vi.mocked(api.getEngine).mockImplementation(async (appId, cfg) => ({
+      name: `projects/${cfg.projectId}/locations/global/collections/default_collection/engines/${appId}`,
+      displayName: 'Test Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH_AND_ASSISTANT',
+    } as unknown as AppEngine));
+    vi.mocked(api.getAssistant).mockImplementation(async (_path, cfg) => ({
+      name: `projects/${cfg.projectId}/.../assistants/default_assistant`,
+      customerPolicy: {
+        modelArmorConfig: {
+          userPromptTemplate: `projects/${cfg.projectId}/locations/global/templates/shared-prompt`,
+          responseTemplate: `projects/${cfg.projectId}/locations/global/templates/shared-resp`,
+          failureMode: 'FAIL_CLOSED',
+        },
+        bannedPhrases:
+          cfg.projectId === 'source-project-100'
+            ? [{ phrase: 'Alpha' }, { phrase: 'Beta' }]
+            : [{ phrase: ' beta ' }, { phrase: 'ALPHA' }],
+      },
+    } as Assistant));
+    vi.mocked(api.listResources).mockResolvedValue({ dataStores: [] });
+    vi.mocked(api.listRegistrySkills).mockResolvedValue([]);
+    vi.mocked(api.listAuthorizations).mockResolvedValue({ authorizations: [] });
+    vi.mocked(api.listLicenseConfigsUsageStats).mockResolvedValue({ licenseConfigUsageStats: [] } as never);
+
+    const summary = await runConfigAudit(sourceConfig, targetConfig);
+    const maItem = summary.items.find((i) => i.id === 'assistant-customer-policy');
+    expect(maItem?.status).toBe('MATCH');
+    expect(maItem?.severity).toBe('OK');
+  });
+
+  it('throws descriptive error from exportProjectTerraformSnapshot on 403 instead of emitting empty main.tf', async () => {
+    vi.mocked(api.listResources).mockImplementation(async (type) => {
+      if (type === 'engines') {
+        throw new Error('403 PERMISSION_DENIED: discoveryengine.engines.list denied');
+      }
+      if (type === 'dataStores') {
+        throw new Error('403 PERMISSION_DENIED: discoveryengine.dataStores.list denied');
+      }
+      return {};
+    });
+    vi.mocked(api.getAssistant).mockRejectedValue(new Error('403 PERMISSION_DENIED'));
+    vi.mocked(api.listAuthorizations).mockResolvedValue({ authorizations: [] });
+
+    await expect(exportProjectTerraformSnapshot(sourceConfig)).rejects.toThrow(
+      /Failed to discover project resources for Terraform export.*403 PERMISSION_DENIED/i
+    );
+  });
+
+  it('throws descriptive error from exportProjectTerraformSnapshot when authorizations listing fails', async () => {
+    vi.mocked(api.listResources).mockResolvedValue({ engines: [], dataStores: [], agents: [] });
+    vi.mocked(api.getAssistant).mockResolvedValue({
+      name: 'projects/source-project-100/.../assistants/default_assistant',
+    } as Assistant);
+    vi.mocked(api.listAuthorizations).mockRejectedValue(
+      new Error('403 PERMISSION_DENIED: authorizations denied')
+    );
+
+    await expect(exportProjectTerraformSnapshot(sourceConfig)).rejects.toThrow(
+      /authorizations.*403 PERMISSION_DENIED/i
+    );
+  });
+
+  it('aborts promoteAgentsToTarget instead of creating duplicates when target agent listing fails', async () => {
+    vi.mocked(api.listResources).mockRejectedValueOnce(
+      new Error('403 PERMISSION_DENIED: cannot list target agents')
+    );
+
+    await expect(
+      promoteAgentsToTarget({
+        agents: [
+          {
+            name: 'projects/source-project-100/locations/global/collections/default_collection/engines/default_engine/assistants/default_assistant/agents/hr-bot',
+            displayName: 'HR Bot',
+          },
+        ],
+        targetConfig,
+        updateExistingByName: true,
+      })
+    ).rejects.toThrow(/Failed to list existing agents.*403 PERMISSION_DENIED/i);
+
+    expect(api.createAgent).not.toHaveBeenCalled();
+    expect(api.updateAgent).not.toHaveBeenCalled();
   });
 });
 

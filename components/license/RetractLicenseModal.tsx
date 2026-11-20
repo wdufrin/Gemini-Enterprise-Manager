@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import * as api from "../../services/apiService";
 import { Config } from "../../types";
 import { useModalA11y } from "../../hooks/useModalA11y";
@@ -88,7 +88,10 @@ const RetractLicenseModal: React.FC<RetractLicenseModalProps> = ({
       const configShortId = licenseConfigName.split("/").pop() || "";
       const [res, statsRes] = await Promise.all([
         api.listUserLicenses(config),
-        api.listLicenseConfigsUsageStats(config).catch(() => ({ licenseConfigUsageStats: [] })),
+        api.listLicenseConfigsUsageStats(config).catch((statsErr: unknown) => {
+          console.warn("Failed to fetch license usage stats; falling back to user license count", statsErr);
+          return { licenseConfigUsageStats: [] };
+        }),
       ]);
       const allLicenses = res.userLicenses || [];
       const matchingLicenses = allLicenses.filter(
@@ -101,13 +104,23 @@ const RetractLicenseModal: React.FC<RetractLicenseModalProps> = ({
       setUserLicenses(matchingLicenses);
 
       const statMatch = (statsRes.licenseConfigUsageStats || []).find(
-        (s: { licenseConfig?: string; usedLicenseCount?: number | string }) =>
+        (s: {
+          licenseConfig?: string;
+          assignedCount?: number | string;
+          activeCount?: number | string;
+          usedLicenseCount?: number | string;
+        }) =>
           s.licenseConfig === licenseConfigName ||
           (configShortId && s.licenseConfig?.endsWith(`/${configShortId}`))
       );
-      const used = statMatch?.usedLicenseCount !== undefined
-        ? Number(statMatch.usedLicenseCount) || 0
-        : matchingLicenses.length;
+      const rawUsedCount =
+        statMatch?.assignedCount ??
+        statMatch?.activeCount ??
+        statMatch?.usedLicenseCount;
+      const used =
+        rawUsedCount !== undefined && rawUsedCount !== null && rawUsedCount !== ""
+          ? Number(rawUsedCount) || 0
+          : matchingLicenses.length;
       const available = Math.max(0, allocatedCount - used);
 
       setUsageStats({ used, available });

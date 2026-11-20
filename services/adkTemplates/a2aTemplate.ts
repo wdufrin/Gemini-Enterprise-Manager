@@ -6,27 +6,12 @@ import {
   cloudRunAccessLabel,
   resolveCloudRunAccess,
 } from "./types";
+import { generateAdkDockerfile } from "./deployTemplate";
 
 export const generateMainPy = (config: A2aConfig): string => {
   const { instruction, enableCors, useGoogleSearch, tools } = config;
 
   const hasTools = useGoogleSearch || tools.length > 0;
-
-  let toolImports = "";
-  if (hasTools) {
-    toolImports = `
-# Safe import for tools to prevent crash on older SDKs
-try:
-    from vertexai.generative_models import Tool, grounding, GoogleSearchRetrieval
-except ImportError:
-    try:
-        from vertexai.generative_models import Tool, grounding
-    except ImportError:
-        Tool = None
-        grounding = None
-    GoogleSearchRetrieval = None
-`;
-  }
 
   // Generate CORS block
   const corsBlock = enableCors
@@ -41,71 +26,68 @@ def after_request(response):
     return response`
     : "";
 
-  // Generate Tools Initialization Code
+  // Generate Tools Initialization Code using google-genai types
   let toolsInit = "tools = []";
   if (hasTools) {
     const toolCode: string[] = [];
-    toolCode.push("if Tool:"); // Only proceed if Tool class exists
 
     if (useGoogleSearch) {
-      toolCode.push("    try:");
-      toolCode.push("        if GoogleSearchRetrieval:");
-      toolCode.push(
-        "            tools.append(Tool.from_google_search_retrieval(GoogleSearchRetrieval()))",
-      );
-      toolCode.push('            print("Google Search tool enabled.")');
-      toolCode.push("        else:");
-      toolCode.push(
-        '            print("Warning: GoogleSearchRetrieval class missing in installed SDK. Google Search tool disabled.")',
-      );
-      toolCode.push("    except Exception as e:");
-      toolCode.push(
-        '        print(f"Warning: Failed to enable Google Search: {e}")',
-      );
+      toolCode.push("try:");
+      toolCode.push("    tools.append(types.Tool(google_search=types.GoogleSearch()))");
+      toolCode.push('    print("Google Search tool enabled.")');
+      toolCode.push("except Exception as e:");
+      toolCode.push('    print(f"Warning: Failed to enable Google Search: {e}")');
     }
 
     tools.forEach((tool) => {
       if (tool.type === "VertexAiSearchTool" && tool.dataStoreId) {
-        toolCode.push("    try:");
-        toolCode.push("        tools.append(Tool.from_retrieval(");
-        toolCode.push("            grounding.Retrieval(");
+        toolCode.push("try:");
+        toolCode.push("    tools.append(");
+        toolCode.push("        types.Tool(");
+        toolCode.push("            retrieval=types.Retrieval(");
         toolCode.push(
-          `                grounding.VertexAISearch(datastore="${tool.dataStoreId}")`,
+          `                vertex_ai_search=types.VertexAISearch(datastore="${tool.dataStoreId}")`,
         );
         toolCode.push("            )");
-        toolCode.push("        ))");
+        toolCode.push("        )");
+        toolCode.push("    )");
         toolCode.push(
-          `        print("Data Store tool enabled: ${tool.dataStoreId}")`,
+          `    print("Data Store tool enabled: ${tool.dataStoreId}")`,
         );
-        toolCode.push("    except Exception as e:");
+        toolCode.push("except Exception as e:");
         toolCode.push(
-          `        print(f"Warning: Failed to enable Data Store ${tool.dataStoreId}: {e}")`,
+          `    print(f"Warning: Failed to enable Data Store ${tool.dataStoreId}: {e}")`,
         );
       }
     });
 
-    if (toolCode.length > 1) {
-      // Check if we added more than just the guard check
+    if (toolCode.length > 0) {
       toolsInit = `tools = []\n${toolCode.join("\n")}`;
     }
   }
 
   return `
 import os
-from flask import Flask, request, jsonify
-import vertexai
-from vertexai.generative_models import GenerativeModel, GenerationConfig
-${toolImports}
 import json
+from flask import Flask, request, jsonify
+from google import genai
+from google.genai import types
 
 # Initialization
 app = Flask(__name__)
 ${corsBlock}
 
 # Load configuration from environment variables
-MODEL_NAME = os.getenv("MODEL", "gemini-2.5-flash")
+MODEL_NAME = os.getenv("MODEL", "gemini-3.8-flash")
 PROJECT_ID = os.getenv("GOOGLE_CLOUD_PROJECT")
-LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION")
+LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "global")
+if (
+    MODEL_NAME.startswith("gemini-4")
+    or MODEL_NAME.startswith("gemini-3")
+    or "3.5" in MODEL_NAME
+    or "latest" in MODEL_NAME
+):
+    LOCATION = "global"
 
 # Agent card details from environment
 AGENT_URL = os.getenv("AGENT_URL", "URL_NOT_SET")
@@ -118,23 +100,20 @@ DEFAULT_SYSTEM_INSTRUCTION = ${JSON.stringify(instruction ?? "")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029")}
 
-# Initialize Vertex AI SDK
-try:
-    if PROJECT_ID and LOCATION:
-        vertexai.init(project=PROJECT_ID, location=LOCATION)
-except Exception as e:
-    print(f"Warning: Could not initialize Vertex AI SDK: {e}")
-
 # Initialize Tools
 ${toolsInit}
 
-# Initialize the Vertex AI Gemini model
+# Initialize Google GenAI Client (Vertex AI backend)
 try:
-    model = GenerativeModel(MODEL_NAME, system_instruction=[DEFAULT_SYSTEM_INSTRUCTION])
-    print(f"GenerativeModel '{MODEL_NAME}' initialized.")
+    client = genai.Client(
+        vertexai=True,
+        project=PROJECT_ID,
+        location=LOCATION,
+    )
+    print(f"Google GenAI client initialized for model '{MODEL_NAME}' in '{LOCATION}'.")
 except Exception as e:
-    print(f"FATAL: Could not initialize GenerativeModel. Error: {e}")
-    model = None
+    print(f"FATAL: Could not initialize Google GenAI client. Error: {e}")
+    client = None
 
 
 @app.route("/", methods=["GET", "OPTIONS"])
@@ -147,25 +126,34 @@ def health_check():
 @app.route("/.well-known/agent-card.json", methods=["GET", "OPTIONS"])
 @app.route("/.well-known/agent.json", methods=["GET", "OPTIONS"])
 def get_agent_card():
-    """Serves the agent's discovery card (agent.json)."""
+    """Serves the agent's A2A v1.0.1 discovery card."""
     # Explicitly handle CORS preflight requests
     if request.method == "OPTIONS":
         return "", 204
 
+    invoke_url = f"{AGENT_URL.rstrip('/')}/invoke"
     card = {
         "name": AGENT_DISPLAY_NAME,
         "description": AGENT_DESCRIPTION,
-        "url": f"{AGENT_URL.rstrip('/')}/invoke",
+        "url": invoke_url,
+        "supportedInterfaces": [
+            {
+                "url": invoke_url,
+                "protocolBinding": "JSONRPC",
+                "protocolVersion": "1.0.1",
+            }
+        ],
         "capabilities": {
             "streaming": False
         },
         "defaultInputModes": ["text/plain"],
         "defaultOutputModes": ["text/plain"],
         "preferredTransport": "JSONRPC",
-        "protocolVersion": "0.3.0",
+        "protocolVersion": "1.0.1",
         "skills": [{
             "description": "Chat with the agent.",
-            "examples": ["Hello, world!"],"id": "chat",
+            "examples": ["Hello, world!"],
+            "id": "chat",
             "name": "Chat Skill",
             "tags": ["chat"]
         }],
@@ -178,14 +166,14 @@ def get_agent_card():
 def invoke():
     """
     Main endpoint to invoke the agent-to-agent function.
-    Expects a JSON-RPC 2.0 payload with standard A2A message structure.
+    Expects a JSON-RPC 2.0 payload with standard A2A message/send structure.
     """
     # Explicitly handle CORS preflight requests
     if request.method == "OPTIONS":
         return "", 204
 
-    if not model:
-        return jsonify({"error": "Model not initialized"}), 500
+    if not client:
+        return jsonify({"error": "GenAI client not initialized"}), 500
         
     if "Authorization" not in request.headers:
         print("Warning: Missing Authorization header")
@@ -246,21 +234,23 @@ def invoke():
         print("Warning: Ignoring caller-provided system_instruction override to enforce agent guardrails.")
 
     try:
-        # Base generation config
-        generation_config = GenerationConfig(
+        # Base generation config using google-genai
+        generation_config = types.GenerateContentConfig(
+            system_instruction=DEFAULT_SYSTEM_INSTRUCTION,
             max_output_tokens=8192,
             temperature=0.7,
             top_p=1.0,
+            tools=tools if tools else None,
         )
 
-        # Call the Gemini API with tools
-        response = model.generate_content(
-            [user_prompt],
-            generation_config=generation_config,
-            tools=tools
+        # Call the Gemini API via google-genai SDK
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=user_prompt,
+            config=generation_config,
         )
 
-        result_text = response.text
+        result_text = response.text or ""
 
         # Return response in A2A JSON-RPC format
         return jsonify({
@@ -271,6 +261,7 @@ def invoke():
                     "role": "model",
                     "parts": [
                         {
+                            "kind": "text",
                             "text": result_text
                         }
                     ]
@@ -293,9 +284,10 @@ if __name__ == "__main__":
 };
 
 export const generateA2aEnvYaml = (config: A2aConfig, projectId: string): string => {
-  // If using Gemini 3 or latest models, the model endpoint location must be "global".
+  // If using Gemini 4, Gemini 3, or latest models, the model endpoint location must be "global".
   // The Cloud Run deployment location itself remains the specified `region`.
   const isGlobalModel =
+    config.model?.startsWith("gemini-4") ||
     config.model?.startsWith("gemini-3") ||
     config.model?.includes("3.5") ||
     config.model?.includes("latest");
@@ -316,12 +308,16 @@ ${config.instruction
 `.trim();
 };
 
-export const generateDockerfile = (_config?: AdkAgentConfig): string => `
-# Use an official lightweight Python image.
-FROM python:3.11-slim
+export const generateDockerfile = (config?: AdkAgentConfig): string => {
+  if (config) {
+    return generateAdkDockerfile(config);
+  }
+  return `
+# Use an official lightweight Python 3.12 image.
+FROM python:3.12-slim
 
 # Prevent Python from buffering stdout and stderr.
-ENV PYTHONUNBUFFERED True
+ENV PYTHONUNBUFFERED=1
 
 # Set the working directory in the container.
 WORKDIR /app
@@ -343,14 +339,15 @@ USER appuser
 # Expose the port the app runs on.
 EXPOSE 8080
 
-# Run the application with Gunicorn.
+# Run the Flask A2A application with Gunicorn.
 CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "0", "main:app"]
 `;
+};
 
 export const generateRequirementsTxt = (): string => `
-Flask==3.0.0
-gunicorn==22.0.0
-google-cloud-aiplatform>=1.75.0
+Flask>=3.1.0
+gunicorn>=23.0.0
+google-genai>=3.6.1
 `;
 
 export const generateGcloudCommand = (

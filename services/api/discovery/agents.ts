@@ -715,7 +715,9 @@ export const bulkEnforceAgentsObservability = async (
   options: {
     observabilityEnabled?: boolean;
     sensitiveLoggingEnabled?: boolean;
-  } = { observabilityEnabled: true, sensitiveLoggingEnabled: false },
+    userPrincipalLoggingEnabled?: boolean;
+    artifactGcsBucket?: string;
+  } = { observabilityEnabled: true },
 ): Promise<BulkObservabilityResult> => {
   const customAgents = agents.filter((a) => !isGoogleManagedAgent(a));
   const result: BulkObservabilityResult = {
@@ -728,14 +730,32 @@ export const bulkEnforceAgentsObservability = async (
   };
 
   const targetObs = options.observabilityEnabled !== false;
-  const targetSensitive = Boolean(options.sensitiveLoggingEnabled);
+  const trimmedOptionBucket =
+    typeof options.artifactGcsBucket === "string" ? options.artifactGcsBucket.trim() : "";
 
   for (const agent of customAgents) {
-    const currentObs = Boolean(agent.observabilityConfig?.observabilityEnabled);
-    const currentSensitive = Boolean(agent.observabilityConfig?.sensitiveLoggingEnabled);
-    const desiredSensitive = targetSensitive ? true : currentSensitive;
+    const existingObs = agent.observabilityConfig || {};
+    const currentObs = Boolean(existingObs.observabilityEnabled);
+    const currentSensitive = Boolean(existingObs.sensitiveLoggingEnabled);
+    const currentUserPrincipal = Boolean(existingObs.userPrincipalLoggingEnabled);
+    const currentBucket = existingObs.artifactGcsBucket || "";
 
-    if (currentObs === targetObs && currentSensitive === desiredSensitive) {
+    const desiredSensitive =
+      typeof options.sensitiveLoggingEnabled === "boolean"
+        ? options.sensitiveLoggingEnabled
+        : currentSensitive;
+    const desiredUserPrincipal =
+      typeof options.userPrincipalLoggingEnabled === "boolean"
+        ? options.userPrincipalLoggingEnabled
+        : currentUserPrincipal;
+    const desiredBucket = trimmedOptionBucket || currentBucket;
+
+    if (
+      currentObs === targetObs &&
+      currentSensitive === desiredSensitive &&
+      currentUserPrincipal === desiredUserPrincipal &&
+      currentBucket === desiredBucket
+    ) {
       result.alreadyCompliant++;
       continue;
     }
@@ -750,13 +770,21 @@ export const bulkEnforceAgentsObservability = async (
     }
 
     try {
+      const nextObservabilityConfig: NonNullable<Agent["observabilityConfig"]> = {
+        ...existingObs,
+        observabilityEnabled: targetObs,
+        sensitiveLoggingEnabled: desiredSensitive,
+        ...(typeof options.userPrincipalLoggingEnabled === "boolean" ||
+        existingObs.userPrincipalLoggingEnabled !== undefined
+          ? { userPrincipalLoggingEnabled: desiredUserPrincipal }
+          : {}),
+        ...(desiredBucket ? { artifactGcsBucket: desiredBucket } : {}),
+      };
+
       await updateAgent(
         agent,
         {
-          observabilityConfig: {
-            observabilityEnabled: targetObs,
-            sensitiveLoggingEnabled: desiredSensitive,
-          },
+          observabilityConfig: nextObservabilityConfig,
         },
         config,
       );

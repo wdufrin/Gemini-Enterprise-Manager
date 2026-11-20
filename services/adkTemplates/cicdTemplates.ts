@@ -159,7 +159,7 @@ export const generateCloudBuildYaml = (
   }
   return `steps:
   # Install dependencies and run evaluation
-  - name: 'python:3.11'
+  - name: 'python:3.12'
     entrypoint: 'bash'
     args:
       - '-c'
@@ -223,11 +223,11 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10'
+        python-version: '3.12'
 
     - name: Install uv and dependencies
       run: |
-        pip install uv==0.8.13
+        pip install "uv>=0.9.0,<1.0.0"
         uv venv
         uv pip install -r app/requirements.txt
 

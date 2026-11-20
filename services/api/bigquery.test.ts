@@ -22,6 +22,7 @@ import {
   BIGQUERY_QUERY_TIMEOUT_MS,
   BIGQUERY_POLL_TIMEOUT_MS,
   BIGQUERY_MAX_POLLS,
+  BIGQUERY_MAX_PAGES,
 } from './bigquery';
 
 vi.mock('./core', () => ({
@@ -98,6 +99,64 @@ describe('runBigQueryQuery', () => {
     const res = await runBigQueryQuery('proj-a', 'SELECT foo');
     expect(res.error?.message).toBe('Unrecognized name: foo');
     expect(mockedGapi).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows pageToken pagination across multiple pages and combines all rows', async () => {
+    mockedGapi
+      .mockResolvedValueOnce({
+        jobComplete: true,
+        jobReference: { projectId: 'proj-a', jobId: 'job_paged', location: 'EU' },
+        rows: [{ f: [{ v: 'row-1' }] }],
+        pageToken: 'tok_2',
+      })
+      .mockResolvedValueOnce({
+        jobComplete: true,
+        rows: [{ f: [{ v: 'row-2' }] }],
+        pageToken: 'tok_3',
+      })
+      .mockResolvedValueOnce({
+        jobComplete: true,
+        rows: [{ f: [{ v: 'row-3' }] }],
+      });
+
+    const res = await runBigQueryQuery('proj-a', 'SELECT x FROM large_table');
+
+    expect(res.rows).toEqual([{ f: [{ v: 'row-1' }] }, { f: [{ v: 'row-2' }] }, { f: [{ v: 'row-3' }] }]);
+    expect(res.pageToken).toBeUndefined();
+    expect(mockedGapi).toHaveBeenCalledTimes(3);
+    expect(mockedGapi.mock.calls[1][0]).toContain('pageToken=tok_2');
+    expect(mockedGapi.mock.calls[1][0]).toContain('location=EU');
+    expect(mockedGapi.mock.calls[2][0]).toContain('pageToken=tok_3');
+  });
+
+  it('caps pagination safely at BIGQUERY_MAX_PAGES and propagates pagination errors (negative test)', async () => {
+    mockedGapi.mockImplementation(async () => ({
+      jobComplete: true,
+      jobReference: { projectId: 'proj-a', jobId: 'job_huge', location: 'US' },
+      rows: [{ f: [{ v: 'r' }] }],
+      pageToken: 'always_more',
+    }));
+
+    const capped = await runBigQueryQuery('proj-a', 'SELECT * FROM huge_table');
+    expect(mockedGapi).toHaveBeenCalledTimes(BIGQUERY_MAX_PAGES);
+    expect(capped.rows).toHaveLength(BIGQUERY_MAX_PAGES);
+    expect(capped.pageToken).toBe('always_more');
+
+    mockedGapi.mockReset();
+    mockedGapi
+      .mockResolvedValueOnce({
+        jobComplete: true,
+        jobReference: { projectId: 'proj-a', jobId: 'job_err_page' },
+        rows: [{ f: [{ v: 'r1' }] }],
+        pageToken: 'tok_fail',
+      })
+      .mockResolvedValueOnce({
+        error: { message: '429 Quota exceeded during pagination' },
+      });
+
+    await expect(runBigQueryQuery('proj-a', 'SELECT * FROM t')).rejects.toThrow(
+      '429 Quota exceeded during pagination',
+    );
   });
 });
 

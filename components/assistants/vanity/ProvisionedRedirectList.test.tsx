@@ -162,6 +162,82 @@ describe('ProvisionedRedirectList', () => {
     // Destructive action must still be behind the confirmation modal.
     expect(api.deleteVanityUrl).not.toHaveBeenCalled();
   });
+
+  it('displays PSC-only deployments when customDomain is unset and passes extracted VPC network to teardown', async () => {
+    vi.mocked(api.listAggregatedForwardingRules).mockResolvedValueOnce({
+      items: {
+        global: {
+          forwardingRules: [
+            {
+              name: 'pscrlcorptestengine',
+              IPAddress: '10.128.0.100',
+              target: 'all-apis',
+              network: 'projects/test-project/global/networks/corp-vpc',
+              creationTimestamp: '2026-05-01T00:00:00Z',
+            } as any,
+          ],
+        },
+      },
+    });
+    vi.mocked(api.listManagedSslCertificates).mockResolvedValueOnce({ items: [] });
+    vi.mocked(api.deleteVanityUrl).mockResolvedValueOnce('teardown-psc-build-1');
+
+    render(<ProvisionedRedirectList engine={engine} projectId="test-project" />);
+
+    expect(await screen.findByText('assistant-test-engine')).toBeInTheDocument();
+    expect(screen.getByText('PSC: pscrlcorptestengine')).toBeInTheDocument();
+    expect(screen.getByText('PSC Only')).toBeInTheDocument();
+    expect(screen.getByText('10.128.0.100')).toBeInTheDocument();
+    expect(screen.getByText(/PSC Only \(No Custom Domain\)/i)).toBeInTheDocument();
+
+    // Open teardown modal and confirm
+    fireEvent.click(screen.getByRole('button', { name: /tear down/i }));
+    const confirmInput = await screen.findByRole('textbox');
+    fireEvent.change(confirmInput, { target: { value: 'assistant-test-engine' } });
+    fireEvent.click(screen.getByRole('button', { name: /Dismantle Infrastructure/i }));
+
+    await waitFor(() => {
+      expect(api.deleteVanityUrl).toHaveBeenCalledWith(
+        'test-project',
+        'assistant-test-engine',
+        undefined,
+        'corp-vpc',
+      );
+    });
+  });
+
+  it('does not duplicate a Private Mode row when both regional ILB and PSC rule exist for the same engine', async () => {
+    vi.mocked(api.listAggregatedForwardingRules).mockResolvedValueOnce({
+      items: {
+        global: {
+          forwardingRules: [
+            {
+              name: 'pscrlcorptestengine',
+              IPAddress: '10.128.0.100',
+              target: 'all-apis',
+              creationTimestamp: '2026-05-01T00:00:00Z',
+            },
+          ],
+        },
+        'regions/us-central1': {
+          forwardingRules: [
+            {
+              name: 'assistant-test-engine-internal-fwd-rule',
+              IPAddress: '10.128.0.200',
+              target: 'projects/test-project/regions/us-central1/targetHttpProxies/assistant-test-engine-internal-target-proxy',
+              creationTimestamp: '2026-05-01T00:01:00Z',
+            },
+          ],
+        },
+      },
+    });
+    vi.mocked(api.listManagedSslCertificates).mockResolvedValueOnce({ items: [] });
+
+    render(<ProvisionedRedirectList engine={engine} projectId="test-project" />);
+
+    expect(await screen.findByText('10.128.0.200')).toBeInTheDocument();
+    expect(screen.queryByText('PSC: pscrlcorptestengine')).not.toBeInTheDocument();
+  });
 });
 
 // Reachability guard. The previous implementation of this UI lived in

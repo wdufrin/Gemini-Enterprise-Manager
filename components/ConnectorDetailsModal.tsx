@@ -143,26 +143,47 @@ const ConnectorDetailsModal: React.FC<ConnectorDetailsModalProps> = ({
         throw new Error("No tools returned by the MCP server at the specified URI.");
       }
 
-      const dynamicTools = newTools.map((tool: { name: string; description?: string }) => ({
-        name: tool.name,
-        description: tool.description || '',
-        enabled: true,
-        displayName: tool.name
-      }));
-
-      const enabledActions = newTools.map((tool: { name: string }) => tool.name);
-
-      const updatedConnectorPayload = {
-        dynamicTools,
-        bapConfig: {
-          enabledActions
+      // Preserve any previously disabled tools so refreshing does not silently re-enable
+      // tools that an administrator explicitly turned off.
+      const existingDynamicTools = Array.isArray(connector.dynamicTools)
+        ? connector.dynamicTools
+        : Array.isArray(connector.actionConfig?.dynamicTools)
+          ? connector.actionConfig.dynamicTools
+          : [];
+      const existingEnabledActions = Array.isArray(connector.bapConfig?.enabledActions)
+        ? new Set(connector.bapConfig.enabledActions)
+        : null;
+      const disabledToolNames = new Set<string>();
+      for (const existing of existingDynamicTools) {
+        if (!existing?.name) continue;
+        if (
+          existing.enabled === false ||
+          (existingEnabledActions !== null &&
+            existing.enabled === undefined &&
+            !existingEnabledActions.has(existing.name))
+        ) {
+          disabledToolNames.add(existing.name);
         }
+      }
+
+      const discoveredToolNames = newTools
+        .map((tool: { name?: unknown }) => (typeof tool.name === 'string' ? tool.name.trim() : ''))
+        .filter((name) => name.length > 0);
+      const enabledActions = discoveredToolNames.filter((name) => !disabledToolNames.has(name));
+
+      // `dynamic_tools` is OUTPUT_ONLY on DataConnector; persist enabled tools via
+      // `bap_config.enabled_actions` only.
+      const updatedConnectorPayload = {
+        bapConfig: {
+          ...(connector.bapConfig || {}),
+          enabledActions,
+        },
       };
 
       const response = await api.updateDataConnector(
         connector.name,
         updatedConnectorPayload,
-        ['dynamic_tools', 'bap_config'],
+        ['bap_config.enabled_actions'],
         connectorConfig
       );
 
@@ -496,7 +517,7 @@ const ConnectorDetailsModal: React.FC<ConnectorDetailsModalProps> = ({
                     {refreshSuccess && (
                       <div className="text-xs text-green-400 bg-green-950/30 border border-green-900/50 p-2 rounded flex items-center gap-1.5 animate-fadeIn">
                         <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                        Tools refreshed successfully! Updated dynamicTools and bapConfig.
+                        Tools refreshed successfully! Updated bapConfig.enabledActions while preserving disabled tools.
                       </div>
                     )}
 

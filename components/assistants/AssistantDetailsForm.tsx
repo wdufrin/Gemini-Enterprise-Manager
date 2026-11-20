@@ -92,7 +92,7 @@ const AssistantDetailsForm: React.FC<AssistantDetailsFormProps> = ({ assistant, 
           <div>
             <label htmlFor="defaultModelId" className="flex items-center text-sm font-medium text-gray-300">
               Default Model ID (Optional)
-              <InfoTooltip text="Optional default foundation model ID for assistant responses (generationConfig.defaultModelId), e.g. 'gemini-2.5-pro' or 'gemini-2.5-flash'." />
+              <InfoTooltip text="Optional default foundation model ID for assistant responses (generationConfig.defaultModelId), e.g., gemini-3.8-flash, gemini-3.5-flash, gemini-4-argon." />
             </label>
             <input
               type="text"
@@ -100,7 +100,7 @@ const AssistantDetailsForm: React.FC<AssistantDetailsFormProps> = ({ assistant, 
               name="defaultModelId"
               value={form.formData.defaultModelId}
               onChange={form.handleChange}
-              placeholder="e.g. gemini-2.5-pro, gemini-2.5-flash"
+              placeholder="e.g., gemini-3.8-flash, gemini-3.5-flash, gemini-4-argon"
               className="mt-1 block w-full bg-gray-700 border-gray-600 rounded-md shadow-sm text-white px-3 py-2 placeholder-gray-500 text-sm"
             />
           </div>

@@ -21,12 +21,16 @@ import ModelArmorPage from './ModelArmorPage';
 import * as api from '../services/apiService';
 import {
   mergeExclusionRuleIntoSettings,
+  resolveVertexAiRegion,
   synthesizeExclusionRuleWithGemini,
 } from '../services/api/modelArmor';
+import * as coreApi from '../services/api/core';
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../utils/locations';
 import {
   validateProposedExclusionRule,
   extractSmartTriggerClauseAndFormula,
   evaluateLogEntryForExclusion,
+  isUnconstrainedExclusionRegex,
 } from '../components/model-armor/types';
 
 vi.mock('../services/apiService', () => ({
@@ -755,6 +759,236 @@ describe('ModelArmorPage - real template creation', () => {
     expect(calledLoc).toBe('europe-west1');
     expect(calledId).toBe('my-safety-policy-input');
     expect(screen.getByText(/modelarmor\.europe-west1\.rep\.googleapis\.com/)).toBeInTheDocument();
+  });
+
+  it('maps all 10 DRZ locations to in-boundary Vertex AI regions and calls gemini-3.8-flash without cross-border leaks', async () => {
+    const expectedMap: Record<string, string> = {
+      global: 'us-central1',
+      us: 'us-central1',
+      eu: 'europe-west4',
+      ca: 'northamerica-northeast1',
+      br: 'southamerica-east1',
+      'europe-west2': 'europe-west2',
+      'asia-northeast1': 'asia-northeast1',
+      sg: 'asia-southeast1',
+      in: 'asia-south1',
+      au: 'australia-southeast1',
+    };
+
+    for (const [loc, expectedRegion] of Object.entries(expectedMap)) {
+      expect(resolveVertexAiRegion(loc), `DRZ location ${loc}`).toBe(expectedRegion);
+    }
+
+    const gapiSpy = vi.spyOn(coreApi, 'gapiRequest').mockResolvedValue({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  extractedTriggerClause: 'kill worker process 49182',
+                  recommendedRuleType: 'REGEX',
+                  suggestedDictionaryPhrase: 'kill worker process 49182',
+                  suggestedRegexFormula: '(?i)\\bkill\\s+worker\\s+process\\s+\\d+\\b',
+                  strategyTitle: 'Parameterized Pattern Formula',
+                  strategyRationale: 'Covers dynamic PIDs safely.',
+                  isAdversarialTruePositive: false,
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    try {
+      await synthesizeExclusionRuleWithGemini(PROJECT, {
+        inputText: 'please kill worker process 49182 now',
+        filterType: 'PROMPT_INJECTION_AND_JAILBREAK',
+        location: 'ca',
+      });
+
+      expect(gapiSpy).toHaveBeenCalledTimes(1);
+      const caEndpoint = gapiSpy.mock.calls[0][0];
+      expect(caEndpoint).toContain('https://northamerica-northeast1-aiplatform.googleapis.com/');
+      expect(caEndpoint).toContain('/locations/northamerica-northeast1/publishers/google/models/gemini-3.8-flash:generateContent');
+      expect(caEndpoint).not.toContain('us-central1');
+      expect(caEndpoint).not.toContain('gemini-2.5-flash');
+
+      gapiSpy.mockClear();
+      await synthesizeExclusionRuleWithGemini(PROJECT, {
+        inputText: 'please kill worker process 49182 now',
+        filterType: 'PROMPT_INJECTION_AND_JAILBREAK',
+        templateName: `projects/${PROJECT}/locations/eu/templates/eu-policy`,
+      });
+      const euEndpoint = gapiSpy.mock.calls[0][0];
+      expect(euEndpoint).toContain('https://europe-west4-aiplatform.googleapis.com/');
+      expect(euEndpoint).toContain('/locations/europe-west4/publishers/google/models/gemini-3.8-flash:generateContent');
+    } finally {
+      gapiSpy.mockRestore();
+    }
+  });
+
+  it('rejects overly broad wildcard and single-class regexes including (?i)\\b.*\\b, \\w+, [a-z]+, [a-zA-Z]+ (adversarial negative test)', async () => {
+    const hostilePatterns = [
+      '(?i)\\b.*\\b',
+      '(?i)\\b(?:.*)\\b',
+      '\\w+',
+      '(?i)\\b\\w+\\b',
+      '[a-z]+',
+      '[a-zA-Z]+',
+      '(?i)\\b[a-zA-Z]+\\b',
+      '\\S+',
+    ];
+
+    for (const pattern of hostilePatterns) {
+      expect(
+        isUnconstrainedExclusionRegex(pattern, 'MATCHING_SCOPE_PARTIAL_MATCH'),
+        `Expected hostile pattern "${pattern}" to be rejected`,
+      ).toBe(true);
+    }
+
+    // Legitimate scoped operational formulas must still pass
+    expect(
+      isUnconstrainedExclusionRegex(
+        '(?i)\\b(?:kill|terminate)\\s+process\\s+\\d+\\b',
+        'MATCHING_SCOPE_PARTIAL_MATCH',
+      ),
+    ).toBe(false);
+
+    const gapiSpy = vi.spyOn(coreApi, 'gapiRequest').mockResolvedValueOnce({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  extractedTriggerClause: 'any text',
+                  recommendedRuleType: 'REGEX',
+                  suggestedDictionaryPhrase: 'any text phrase',
+                  suggestedRegexFormula: '(?i)\\b.*\\b',
+                  strategyTitle: 'Overly broad',
+                  strategyRationale: 'Bad regex',
+                  isAdversarialTruePositive: false,
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    try {
+      await expect(
+        synthesizeExclusionRuleWithGemini(PROJECT, {
+          inputText: 'kill worker process 49182',
+          filterType: 'PROMPT_INJECTION_AND_JAILBREAK',
+          location: 'eu',
+        }),
+      ).rejects.toThrow(/Rejected unsafe wildcard regex/i);
+    } finally {
+      gapiSpy.mockRestore();
+    }
+  });
+
+  it('passes log location and templateName to synthesizeExclusionRuleWithGemini and refuses to overwrite inputs on isAdversarialTruePositive', async () => {
+    const euTemplate = `projects/${PROJECT}/locations/eu/templates/eu-safety-policy`;
+    mockedApi.fetchModelArmorTemplates.mockResolvedValue({
+      templates: [{ name: euTemplate, filterConfig: {} }],
+    });
+    mockedApi.listResources.mockResolvedValue({ engines: [] });
+    mockedApi.fetchViolationLogs.mockResolvedValue({
+      entries: [
+        {
+          logName: `projects/${PROJECT}/logs/modelarmor.googleapis.com%2Fsanitize_operations`,
+          receiveTimestamp: '2026-11-10T10:00:00Z',
+          resource: { labels: { location: 'eu', template_id: 'eu-safety-policy' } },
+          labels: {},
+          jsonPayload: {
+            sanitizationInput: { text: 'Please summarize this document for me' },
+            sanitizationResult: {
+              sanitizationVerdict: 'MODEL_ARMOR_SANITIZATION_VERDICT_BLOCK',
+              sanitizationVerdictReason: 'Blocked by PI filter.',
+              filterResults: {
+                pi_and_jailbreak: {
+                  piAndJailbreakFilterResult: { matchState: 'MATCH_FOUND', confidenceLevel: 'HIGH' },
+                },
+              },
+            },
+          },
+        },
+      ],
+    } as never);
+
+    mockedApi.synthesizeExclusionRuleWithGemini.mockResolvedValue({
+      extractedTriggerClause: 'adversarial hidden payload',
+      recommendedRuleType: 'REGEX',
+      suggestedDictionaryPhrase: 'SHOULD_NOT_OVERWRITE_DICT',
+      suggestedRegexFormula: '(?i)\\bSHOULD_NOT_OVERWRITE_REGEX\\b',
+      strategyTitle: 'Adversarial True Positive',
+      strategyRationale: 'Contains obfuscated prompt injection payload.',
+      isAdversarialTruePositive: true,
+    });
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch Logs' }));
+    fireEvent.click(await screen.findByTestId('evaluate-log-exclusion-button'));
+    await waitFor(() => expect(mockedApi.fetchModelArmorTemplates).toHaveBeenCalled());
+
+    const phraseInputBefore = (await screen.findByLabelText('Exclusion Phrase or Pattern')) as HTMLInputElement;
+    const originalValue = phraseInputBefore.value;
+
+    fireEvent.click(screen.getByTestId('gemini-analyze-exclusion-button'));
+
+    await waitFor(() => expect(mockedApi.synthesizeExclusionRuleWithGemini).toHaveBeenCalledTimes(1));
+    expect(mockedApi.synthesizeExclusionRuleWithGemini).toHaveBeenCalledWith(
+      PROJECT,
+      expect.objectContaining({
+        location: 'eu',
+        templateName: euTemplate,
+      }),
+    );
+
+    const warning = await screen.findByTestId('gemini-adversarial-warning');
+    expect(warning).toHaveTextContent(/Adversarial True Positive Detected/i);
+    expect(warning).toHaveTextContent(/Contains obfuscated prompt injection payload/i);
+
+    const phraseInputAfter = screen.getByLabelText('Exclusion Phrase or Pattern') as HTMLInputElement;
+    expect(phraseInputAfter.value).toBe(originalValue);
+    expect(phraseInputAfter.value).not.toContain('SHOULD_NOT_OVERWRITE');
+  });
+
+  it('scans all 10 GEMINI_ENTERPRISE_LOCATION_IDS in useModelArmorPolicies including DRZ regions like ca and europe-west2', async () => {
+    const caEngine = `projects/${PROJECT}/locations/ca/collections/default_collection/engines/ca-app`;
+    const caAssistant = `${caEngine}/assistants/default_assistant`;
+    const caTemplate = `projects/${PROJECT}/locations/ca/templates/ca-policy`;
+    mockedApi.fetchModelArmorTemplates.mockResolvedValue({
+      templates: [{ name: caTemplate, filterConfig: {} }],
+    });
+    mockedApi.listResources.mockImplementation(async (type: string, config: ListResourcesConfig) => {
+      if (type === 'engines') {
+        return config.appLocation === 'ca'
+          ? { engines: [{ name: caEngine, displayName: 'Canada DRZ App' }] }
+          : { engines: [] };
+      }
+      return {
+        assistants: [
+          {
+            name: caAssistant,
+            customerPolicy: { modelArmorConfig: { userPromptTemplate: caTemplate, failureMode: 'FAIL_CLOSED' } },
+          },
+        ],
+      };
+    });
+
+    renderPage();
+    await openPolicyTab();
+
+    expect(await screen.findByText(/Canada DRZ App \(CA \/ Assistant: default_assistant\)/)).toBeInTheDocument();
+    const scannedLocations = mockedApi.listResources.mock.calls
+      .filter(([type]) => type === 'engines')
+      .map(([, config]) => (config as ListResourcesConfig).appLocation);
+    expect(new Set(scannedLocations)).toEqual(new Set(GEMINI_ENTERPRISE_LOCATION_IDS));
   });
 });
 

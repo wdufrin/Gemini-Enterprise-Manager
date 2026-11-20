@@ -267,7 +267,7 @@ export const AgentObservabilityPolicyModal: React.FC<Props> = ({
   const monitoredAgentsCount = customAgents.filter(
     (a) =>
       Boolean(a.observabilityConfig?.observabilityEnabled) &&
-      (!includeSensitive || Boolean(a.observabilityConfig?.sensitiveLoggingEnabled)) &&
+      Boolean(a.observabilityConfig?.sensitiveLoggingEnabled) === includeSensitive &&
       (!userPrincipalLoggingEnabled || Boolean(a.observabilityConfig?.userPrincipalLoggingEnabled)) &&
       (!trimmedArtifactBucket || a.observabilityConfig?.artifactGcsBucket === trimmedArtifactBucket),
   ).length;
@@ -283,7 +283,7 @@ terraform {
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = ">= 5.0.0"
+      version = ">= 6.0.0"
     }
     archive = {
       source  = "hashicorp/archive"
@@ -300,8 +300,14 @@ variable "project_id" {
 
 variable "region" {
   type        = string
-  description = "Region for Eventarc and Cloud Function"
+  description = "Region for the Gen 2 Cloud Function and source bucket"
   default     = "us-central1"
+}
+
+variable "eventarc_trigger_location" {
+  type        = string
+  description = "Eventarc trigger location for Discovery Engine audit logs (use 'global' for global apps; set to your regional Discovery Engine location such as 'us', 'eu', or 'europe-west2' for regional deployments)"
+  default     = "global"
 }
 
 # 1. Service Account for Cloud Function
@@ -318,10 +324,17 @@ resource "google_project_iam_member" "discovery_admin" {
   member  = "serviceAccount:\${google_service_account.agent_observability_sa.email}"
 }
 
-# Grant Event Receiver role
+# Grant Eventarc Event Receiver role
 resource "google_project_iam_member" "eventarc_receiver" {
   project = var.project_id
   role    = "roles/eventarc.eventReceiver"
+  member  = "serviceAccount:\${google_service_account.agent_observability_sa.email}"
+}
+
+# Grant Cloud Run Invoker role so Eventarc can invoke the Gen 2 Cloud Function
+resource "google_project_iam_member" "run_invoker" {
+  project = var.project_id
+  role    = "roles/run.invoker"
   member  = "serviceAccount:\${google_service_account.agent_observability_sa.email}"
 }
 
@@ -353,7 +366,7 @@ resource "google_cloudfunctions2_function" "auto_enabler" {
   description = "Automatically enables OpenTelemetry & prompt logging on new no-code agents"
 
   build_config {
-    runtime     = "python311"
+    runtime     = "python312"
     entry_point = "on_agent_created"
     source {
       storage_source {
@@ -371,7 +384,8 @@ resource "google_cloudfunctions2_function" "auto_enabler" {
   }
 
   event_trigger {
-    trigger_region        = var.region
+    # Defaults to "global" for global Discovery Engine audit logs; override eventarc_trigger_location for regional deployments
+    trigger_region        = var.eventarc_trigger_location
     event_type            = "google.cloud.audit.log.v1.written"
     service_account_email = google_service_account.agent_observability_sa.email
     retry_policy          = "RETRY_POLICY_RETRY"
@@ -387,20 +401,26 @@ resource "google_cloudfunctions2_function" "auto_enabler" {
 }
 `;
 
+  // Python Cloud Function requirements.txt Snippet
+  const requirementsTxtSnippet = `functions-framework==3.*
+google-auth==2.*
+requests==2.*
+`;
+
   // Python Cloud Function Snippet
   const pythonSnippet = `"""
-main.py - Cloud Function (Gen 2)
+main.py - Cloud Function (Gen 2, Python 3.12)
 Listens for Eventarc Cloud Audit Log CreateAgent events and immediately PATCHes
 the agent's observabilityConfig to enable OpenTelemetry and prompt logging.
 """
 import functions_framework
-import json
 import logging
-import urllib.request
+import requests
 import google.auth
 import google.auth.transport.requests
 
 logging.basicConfig(level=logging.INFO)
+REQUEST_TIMEOUT_SECONDS = 30
 
 @functions_framework.cloud_event
 def on_agent_created(cloud_event):
@@ -418,15 +438,15 @@ def on_agent_created(cloud_event):
     parts = resource_name.split("/")
     location = "global"
     if "locations" in parts:
-      idx = parts.index("locations")
-      if idx + 1 < len(parts):
-          location = parts[idx + 1]
+        idx = parts.index("locations")
+        if idx + 1 < len(parts):
+            location = parts[idx + 1]
 
     base_url = "https://discoveryengine.googleapis.com" if location == "global" else f"https://{location}-discoveryengine.googleapis.com"
     url = f"{base_url}/v1alpha/{resource_name}?updateMask=observabilityConfig"
 
     # Acquire GCP OAuth2 credentials
-    credentials, project_id = google.auth.default(
+    credentials, _ = google.auth.default(
         scopes=["https://www.googleapis.com/auth/cloud-platform"]
     )
     auth_req = google.auth.transport.requests.Request()
@@ -439,25 +459,21 @@ def on_agent_created(cloud_event):
             "sensitiveLoggingEnabled": ${includeSensitive ? 'True' : 'False'}${userPrincipalLoggingEnabled ? ',\n            "userPrincipalLoggingEnabled": True' : ''}${trimmedArtifactBucket && !validateArtifactGcsBucket(trimmedArtifactBucket) ? `,\n            "artifactGcsBucket": ${JSON.stringify(trimmedArtifactBucket)}` : ''}
         }
     }
-    data_bytes = json.dumps(payload).encode("utf-8")
 
-    req = urllib.request.Request(
+    resp = requests.patch(
         url,
-        data=data_bytes,
+        json=payload,
         headers={
             "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
         },
-        method="PATCH"
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
-
     try:
-        with urllib.request.urlopen(req) as response:
-            resp_body = response.read().decode("utf-8")
-            logging.info(f"Successfully enabled observability on {resource_name}: {response.status}")
-    except urllib.error.HTTPError as e:
-        error_body = e.read().decode("utf-8")
-        logging.error(f"Failed to patch observability on {resource_name}: {e.code} - {error_body}")
+        resp.raise_for_status()
+        logging.info(f"Successfully enabled observability on {resource_name}: {resp.status_code}")
+    except requests.HTTPError:
+        logging.error(f"Failed to patch observability on {resource_name}: {resp.status_code} - {resp.text}")
         raise
 `;
 
@@ -750,7 +766,7 @@ def on_agent_created(cloud_event):
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-white uppercase tracking-wider">2. Cloud Function Implementation</span>
-                  <span className="text-[11px] text-gray-500 font-mono">main.py (Python 3.11)</span>
+                  <span className="text-[11px] text-gray-500 font-mono">function_src/main.py (Python 3.12)</span>
                 </div>
                 <button
                   type="button"
@@ -765,6 +781,29 @@ def on_agent_created(cloud_event):
               </div>
               <pre className="bg-gray-950 p-3.5 rounded-lg border border-gray-800 text-xs text-gray-300 font-mono max-h-56 overflow-y-auto leading-relaxed">
                 {pythonSnippet}
+              </pre>
+            </div>
+
+            {/* Copyable Python Dependencies (requirements.txt) */}
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-white uppercase tracking-wider">3. Cloud Function Dependencies</span>
+                  <span className="text-[11px] text-gray-500 font-mono">function_src/requirements.txt</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(requirementsTxtSnippet, 'requirements')}
+                  className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-xs font-mono text-blue-400 hover:text-blue-300 rounded border border-gray-700 transition-colors flex items-center gap-1.5"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                  <span>{copiedKey === 'requirements' ? 'Copied!' : 'Copy requirements.txt'}</span>
+                </button>
+              </div>
+              <pre className="bg-gray-950 p-3.5 rounded-lg border border-gray-800 text-xs text-gray-300 font-mono leading-relaxed">
+                {requirementsTxtSnippet}
               </pre>
             </div>
           </div>

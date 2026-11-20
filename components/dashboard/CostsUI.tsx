@@ -4,6 +4,7 @@ import * as api from '../../services/apiService';
 import { dryRunBigQueryQuery, runBigQueryQuery } from '../../services/api/bigquery';
 import { Config, BillingAccount, BillingAccountLicenseConfig, LicenseConfig, TimeSeries } from '../../types';
 import { toErrorMessage } from '../../utils/errors';
+import { GEMINI_ENTERPRISE_LOCATIONS, GEMINI_ENTERPRISE_LOCATION_IDS } from '../../utils/locations';
 
 /**
  * Strict Regex Pattern Matching validator for `project.dataset.table` BigQuery Cloud Billing Export identifiers
@@ -97,25 +98,63 @@ export const validateBillingExportTable = (
     return { valid: true, normalized, projectFromTable };
 };
 
-export const buildFinOpsBillingExportQuery = (tableRef: string): string => {
+export interface FinOpsProjectFilter {
+    projectId?: string;
+    projectNumber?: string;
+}
+
+const SAFE_GCP_PROJECT_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/;
+const SAFE_GCP_PROJECT_NUMBER_REGEX = /^\d{1,20}$/;
+
+export const buildFinOpsBillingExportQuery = (
+    tableRef: string,
+    projectFilter?: FinOpsProjectFilter
+): string => {
     const check = validateBillingExportTable(tableRef);
     if (!check.valid) {
         throw new Error(check.error || 'Invalid BigQuery Billing Export table identifier.');
     }
+
+    const projectClauses: string[] = [];
+    const cleanProjectId = projectFilter?.projectId?.trim() || '';
+    const cleanProjectNumber = projectFilter?.projectNumber?.trim() || '';
+
+    if (cleanProjectId) {
+        if (!SAFE_GCP_PROJECT_ID_REGEX.test(cleanProjectId)) {
+            throw new Error(
+                `Invalid GCP projectId filter "${cleanProjectId}". Must contain only letters, digits, and hyphens.`
+            );
+        }
+        projectClauses.push(`project.id = '${cleanProjectId}'`);
+    }
+
+    if (cleanProjectNumber) {
+        if (!SAFE_GCP_PROJECT_NUMBER_REGEX.test(cleanProjectNumber)) {
+            throw new Error(
+                `Invalid GCP projectNumber filter "${cleanProjectNumber}". Must contain only digits.`
+            );
+        }
+        projectClauses.push(`project.number = '${cleanProjectNumber}'`);
+    }
+
+    const projectPredicateLine =
+        projectClauses.length > 0 ? `\n  AND (${projectClauses.join(' OR ')})` : '';
+
     return `SELECT
   service.description AS service_description,
   sku.description AS sku_description,
-  ANY_VALUE(currency) AS currency,
+  currency,
   ROUND(SUM(cost), 4) AS gross_cost,
   ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 4) AS credits_amount,
   ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 4) AS net_spend
 FROM \`${check.normalized}\`
-WHERE usage_start_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)
+WHERE _PARTITIONTIME >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)
+  AND usage_start_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)${projectPredicateLine}
   AND REGEXP_CONTAINS(
     LOWER(service.description),
     r'discovery engine|gemini|agentspace|vertex ai|ai platform|bigquery|cloud run'
   )
-GROUP BY service_description, sku_description
+GROUP BY service_description, sku_description, currency
 HAVING ABS(gross_cost) > 0 OR ABS(net_spend) > 0
 ORDER BY net_spend DESC
 LIMIT 100;`;
@@ -125,6 +164,7 @@ export type QuotaCostSectionId = 'quota' | 'finops';
 
 interface Props {
     projectNumber?: string;
+    projectId?: string;
     activeSection?: QuotaCostSectionId;
     refreshTrigger?: number;
     onLoadingChange?: (loading: boolean) => void;
@@ -466,6 +506,7 @@ interface QuotaCardProps {
 
 const CostsUI: React.FC<Props> = ({
     projectNumber,
+    projectId,
     activeSection,
     refreshTrigger = 0,
     onLoadingChange,
@@ -623,29 +664,37 @@ const CostsUI: React.FC<Props> = ({
             setIsLoading(true);
             setLicenseDiscoveryWarning(null);
             try {
-                const locations = ['global', 'us', 'eu'];
+                const locations = GEMINI_ENTERPRISE_LOCATION_IDS;
                 const discoveredLicenses: { name: string }[] = [];
                 const regionalFailures: string[] = [];
-                
-                // 1. Query usage stats across all regions
-                for (const loc of locations) {
-                    try {
-                        const config: Config = { projectId: projectNumber, appLocation: loc, collectionId: '', appId: '', assistantId: '' };
+
+                // 1. Query usage stats across all canonical Gemini Enterprise regions in parallel
+                const regionResults = await Promise.allSettled(
+                    locations.map(async (loc) => {
+                        const config: Config = {
+                            projectId: projectNumber,
+                            appLocation: loc,
+                            collectionId: '',
+                            appId: '',
+                            assistantId: '',
+                        };
                         const res = (await api.listLicenseConfigsUsageStats(config)) || {};
-                        if (res.licenseConfigUsageStats) {
-                            for (const stat of res.licenseConfigUsageStats) {
-                                if (stat.licenseConfig) {
-                                    // Make sure we only add it once per name
-                                    if (!discoveredLicenses.find(l => l.name === stat.licenseConfig)) {
-                                        discoveredLicenses.push({ name: stat.licenseConfig });
-                                    }
-                                }
+                        return { loc, stats: res.licenseConfigUsageStats || [] };
+                    })
+                );
+
+                regionResults.forEach((result, idx) => {
+                    const loc = locations[idx];
+                    if (result.status === 'fulfilled') {
+                        for (const stat of result.value.stats) {
+                            if (stat.licenseConfig && !discoveredLicenses.some((l) => l.name === stat.licenseConfig)) {
+                                discoveredLicenses.push({ name: stat.licenseConfig });
                             }
                         }
-                    } catch (regionErr: unknown) {
-                        regionalFailures.push(`${loc}: ${toErrorMessage(regionErr, 'request failed')}`);
+                    } else {
+                        regionalFailures.push(`${loc}: ${toErrorMessage(result.reason, 'request failed')}`);
                     }
-                }
+                });
 
                 if (regionalFailures.length === locations.length) {
                     setLicenseDiscoveryWarning(
@@ -897,12 +946,29 @@ const CostsUI: React.FC<Props> = ({
         [billingExportTable]
     );
 
+    const activeProjectFilter = useMemo<FinOpsProjectFilter | undefined>(() => {
+        const trimmedId = projectId?.trim() || '';
+        const trimmedNum = projectNumber?.trim() || '';
+        const filter: FinOpsProjectFilter = {};
+        if (trimmedId) {
+            filter.projectId = trimmedId;
+        }
+        if (trimmedNum) {
+            if (/^\d+$/.test(trimmedNum)) {
+                filter.projectNumber = trimmedNum;
+            } else if (!filter.projectId) {
+                filter.projectId = trimmedNum;
+            }
+        }
+        return filter.projectId || filter.projectNumber ? filter : undefined;
+    }, [projectId, projectNumber]);
+
     const handleFinOpsDryRun = async (): Promise<number | null> => {
         if (!billingTableCheck.valid) {
             setFinOpsError(billingTableCheck.error || 'Invalid BigQuery Billing Export table.');
             return null;
         }
-        const queryProject = projectNumber || billingTableCheck.projectFromTable || '';
+        const queryProject = projectNumber || projectId || billingTableCheck.projectFromTable || '';
         if (!queryProject) {
             setFinOpsError('Project ID / Number is required to run BigQuery billing jobs.');
             return null;
@@ -910,7 +976,7 @@ const CostsUI: React.FC<Props> = ({
         setIsDryRunningFinOps(true);
         setFinOpsError(null);
         try {
-            const sql = buildFinOpsBillingExportQuery(billingTableCheck.normalized);
+            const sql = buildFinOpsBillingExportQuery(billingTableCheck.normalized, activeProjectFilter);
             const { totalBytesProcessed } = await dryRunBigQueryQuery(queryProject, sql);
             setFinOpsDryRunBytes(totalBytesProcessed);
             return totalBytesProcessed;
@@ -928,7 +994,7 @@ const CostsUI: React.FC<Props> = ({
             setFinOpsError(billingTableCheck.error || 'Invalid BigQuery Billing Export table.');
             return;
         }
-        const queryProject = projectNumber || billingTableCheck.projectFromTable || '';
+        const queryProject = projectNumber || projectId || billingTableCheck.projectFromTable || '';
         if (!queryProject) {
             setFinOpsError('Project ID / Number is required to run BigQuery billing jobs.');
             return;
@@ -949,7 +1015,7 @@ const CostsUI: React.FC<Props> = ({
         setIsQueryingFinOps(true);
         setFinOpsError(null);
         try {
-            const sql = buildFinOpsBillingExportQuery(billingTableCheck.normalized);
+            const sql = buildFinOpsBillingExportQuery(billingTableCheck.normalized, activeProjectFilter);
             const res = await runBigQueryQuery(queryProject, sql, {
                 maximumBytesBilled: FINOPS_MAX_BYTES_BILLED,
             });
@@ -1123,9 +1189,11 @@ const CostsUI: React.FC<Props> = ({
                                         className="w-full bg-blue-900/20 border border-blue-800 rounded px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 h-[38px]"
                                     >
                                         <option value="">All Regions (Total Pooled)</option>
-                                        <option value="global">Global</option>
-                                        <option value="us">US</option>
-                                        <option value="eu">EU</option>
+                                        {GEMINI_ENTERPRISE_LOCATIONS.map((loc) => (
+                                            <option key={loc.id} value={loc.id}>
+                                                {loc.label}
+                                            </option>
+                                        ))}
                                     </select>
                                 </div>
                             )}

@@ -194,6 +194,74 @@ describe('agents API - Observability policy and bulk enforcer', () => {
     expect(result.errors[0]).toContain('Legacy Schema: Created with deprecated \'agent.authorizations\' field');
     expect(result.errors[0]).not.toContain('[ORIGINAL ERROR]');
   });
+
+  it('bulkEnforceAgentsObservability preserves existing artifactGcsBucket and userPrincipalLoggingEnabled while honoring explicit sensitiveLoggingEnabled=false', async () => {
+    const existingAgent: Agent = {
+      name: 'projects/test-project/locations/global/collections/default_collection/engines/test-engine/assistants/default_assistant/agents/agent-sensitive',
+      displayName: 'Sensitive Agent',
+      observabilityConfig: {
+        observabilityEnabled: true,
+        sensitiveLoggingEnabled: true,
+        userPrincipalLoggingEnabled: true,
+        artifactGcsBucket: 'gs://prod-existing-artifacts',
+      },
+    };
+
+    vi.mocked(core.gapiRequest).mockResolvedValueOnce({ name: existingAgent.name });
+
+    const result = await bulkEnforceAgentsObservability([existingAgent], mockConfig, {
+      observabilityEnabled: true,
+      sensitiveLoggingEnabled: false,
+    });
+
+    expect(result.total).toBe(1);
+    expect(result.updated).toBe(1);
+    expect(result.alreadyCompliant).toBe(0);
+    expect(result.failed).toBe(0);
+
+    expect(core.gapiRequest).toHaveBeenCalledTimes(1);
+    const patchBody = vi.mocked(core.gapiRequest).mock.calls[0][4] as {
+      observabilityConfig?: Record<string, unknown>;
+    };
+    expect(patchBody.observabilityConfig).toEqual({
+      observabilityEnabled: true,
+      sensitiveLoggingEnabled: false,
+      userPrincipalLoggingEnabled: true,
+      artifactGcsBucket: 'gs://prod-existing-artifacts',
+    });
+  });
+
+  it('bulkEnforceAgentsObservability applies explicit userPrincipalLoggingEnabled and artifactGcsBucket overrides', async () => {
+    const agent: Agent = {
+      name: 'projects/test-project/locations/global/collections/default_collection/engines/test-engine/assistants/default_assistant/agents/agent-new-fields',
+      displayName: 'Audit Agent',
+      observabilityConfig: {
+        observabilityEnabled: true,
+        sensitiveLoggingEnabled: false,
+      },
+    };
+
+    vi.mocked(core.gapiRequest).mockResolvedValueOnce({ name: agent.name });
+
+    const result = await bulkEnforceAgentsObservability([agent], mockConfig, {
+      observabilityEnabled: true,
+      sensitiveLoggingEnabled: false,
+      userPrincipalLoggingEnabled: true,
+      artifactGcsBucket: 'gs://audit-artifacts-bucket',
+    });
+
+    expect(result.updated).toBe(1);
+    expect(result.alreadyCompliant).toBe(0);
+    const patchBody = vi.mocked(core.gapiRequest).mock.calls[0][4] as {
+      observabilityConfig?: Record<string, unknown>;
+    };
+    expect(patchBody.observabilityConfig).toEqual({
+      observabilityEnabled: true,
+      sensitiveLoggingEnabled: false,
+      userPrincipalLoggingEnabled: true,
+      artifactGcsBucket: 'gs://audit-artifacts-bucket',
+    });
+  });
 });
 
 describe('agents API - Ownership Transfer (transferAgentOwner)', () => {

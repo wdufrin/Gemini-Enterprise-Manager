@@ -2,10 +2,39 @@ import { AdkAgentConfig } from "../types";
 
 export const generateDiscoveryTools = (config: AdkAgentConfig): string => {
   let code = "";
+  const allowAdcFallback = Boolean(config.allowAdcFallback);
   if (config.enableDiscoveryApi) {
-    code += `
-import google.auth
+    const adcImports = allowAdcFallback
+      ? `import google.auth
 import google.auth.transport.requests
+`
+      : "";
+    const authFallbackBlock = allowAdcFallback
+      ? `    # 2. Safe fallback to Application Default Credentials (ADC) if no user token
+    if not token:
+        try:
+            scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+            creds, _ = google.auth.default(scopes=scopes)
+            auth_req = google.auth.transport.requests.Request()
+            creds.refresh(auth_req)
+            token = getattr(creds, "token", None)
+        except Exception as auth_err:
+            logger.warning(f"Failed to acquire ADC credentials for Discovery Engine: {auth_err}")
+            return "Error: Authentication required to query Gemini Enterprise."`
+      : `    # 2. Strict End-User Authentication (ADC Fallback Disabled)
+    if not token:
+        raise PermissionError(
+            "Authentication required to query Gemini Enterprise: no valid end-user OAuth token "
+            "found in tool_context and ADC service account fallback is disabled (allowAdcFallback=False)."
+        )`;
+
+    code += `
+${adcImports}def _get_discovery_engine_host(location: str) -> str:
+    """Resolves regional vs global Discovery Engine API host."""
+    loc = (location or "global").strip()
+    if not loc or loc == "global":
+        return "discoveryengine.googleapis.com"
+    return f"{loc}-discoveryengine.googleapis.com"
 
 def query_gemini_enterprise(tool_context: ToolContext, query: str) -> str:
     """
@@ -21,7 +50,8 @@ def query_gemini_enterprise(tool_context: ToolContext, query: str) -> str:
     if not all([project_id, engine_id]):
         return "Error: DISCOVERY_ENGINE_PROJECT_ID and DISCOVERY_ENGINE_ENGINE_ID must be set."
     
-    url = f"https://discoveryengine.googleapis.com/v1alpha/projects/{project_id}/locations/{location}/collections/{collection}/engines/{engine_id}/assistants/default_assistant:streamAssist"
+    api_host = _get_discovery_engine_host(location)
+    url = f"https://{api_host}/v1alpha/projects/{project_id}/locations/{location}/collections/{collection}/engines/{engine_id}/assistants/default_assistant:streamAssist"
     
     # 1. Prioritize delegated end-user OAuth token to preserve document-level ACLs
     try:
@@ -30,17 +60,7 @@ def query_gemini_enterprise(tool_context: ToolContext, query: str) -> str:
         user_creds = None
     token = getattr(user_creds, "token", None) if user_creds else None
 
-    # 2. Safe fallback to Application Default Credentials (ADC) if no user token
-    if not token:
-        try:
-            scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            creds, _ = google.auth.default(scopes=scopes)
-            auth_req = google.auth.transport.requests.Request()
-            creds.refresh(auth_req)
-            token = getattr(creds, "token", None)
-        except Exception as auth_err:
-            logger.warning(f"Failed to acquire ADC credentials for Discovery Engine: {auth_err}")
-            return "Error: Authentication required to query Gemini Enterprise."
+${authFallbackBlock}
     
     headers = {
         "Authorization": f"Bearer {token}",

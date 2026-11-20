@@ -17,6 +17,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { LogEntry, ModelArmorPayload } from '../../types';
 import * as api from '../../services/apiService';
+import { extractModelArmorLocation } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import {
   EngineArmorState,
@@ -209,15 +210,29 @@ export const LogEntryCard: React.FC<LogEntryCardProps> = ({
     setIsAnalyzingWithGemini(true);
     setGeminiError(null);
     try {
+      const targetTemplateName = selectedTemplateName || evaluation.detectedTemplateName || undefined;
+      const resourceLabels = log.resource?.labels as Record<string, string> | undefined;
+      const logCorrelationId = log.labels?.['modelarmor.googleapis.com/client_correlation_id'] || '';
+      const logLocation =
+        resourceLabels?.location ||
+        (targetTemplateName ? extractModelArmorLocation(targetTemplateName) : undefined) ||
+        (logCorrelationId && logCorrelationId.includes('/locations/')
+          ? extractModelArmorLocation(logCorrelationId)
+          : undefined);
+
       const result = await api.synthesizeExclusionRuleWithGemini(projectNumber, {
         inputText: evaluation.sanitizedInputText,
         filterType,
         currentVerdict: evaluation.verdict,
+        location: logLocation,
+        templateName: targetTemplateName,
       });
       setGeminiSynthesis(result);
-      setDictionaryText(result.suggestedDictionaryPhrase);
-      setRegexPattern(result.suggestedRegexFormula);
-      setRuleType(result.recommendedRuleType);
+      if (!result.isAdversarialTruePositive) {
+        setDictionaryText(result.suggestedDictionaryPhrase);
+        setRegexPattern(result.suggestedRegexFormula);
+        setRuleType(result.recommendedRuleType);
+      }
     } catch (err: unknown) {
       setGeminiError(toErrorMessage(err, 'Failed to analyze exclusion clause with Vertex AI Gemini.'));
     } finally {
@@ -304,12 +319,14 @@ export const LogEntryCard: React.FC<LogEntryCardProps> = ({
       ? 'bg-gray-900 border-gray-700 text-gray-300'
       : 'bg-amber-950/40 border-amber-700/70 text-amber-200';
 
-  const activeStrategyTitle = geminiSynthesis?.strategyTitle || evaluation.strategyTitle;
-  const activeStrategyRationale = geminiSynthesis?.strategyRationale || evaluation.strategyRationale;
-  const activeExtractedClause = geminiSynthesis?.extractedTriggerClause || evaluation.extractedTriggerClause;
-  const activeRecommendedRuleType = geminiSynthesis?.recommendedRuleType || evaluation.recommendedRuleType;
-  const activeSuggestedDict = geminiSynthesis?.suggestedDictionaryPhrase || evaluation.suggestedDictionaryPhrase;
-  const activeSuggestedRegex = geminiSynthesis?.suggestedRegexFormula || evaluation.suggestedRegexPattern;
+  const safeGeminiSynthesis =
+    geminiSynthesis && !geminiSynthesis.isAdversarialTruePositive ? geminiSynthesis : null;
+  const activeStrategyTitle = safeGeminiSynthesis?.strategyTitle || evaluation.strategyTitle;
+  const activeStrategyRationale = safeGeminiSynthesis?.strategyRationale || evaluation.strategyRationale;
+  const activeExtractedClause = safeGeminiSynthesis?.extractedTriggerClause || evaluation.extractedTriggerClause;
+  const activeRecommendedRuleType = safeGeminiSynthesis?.recommendedRuleType || evaluation.recommendedRuleType;
+  const activeSuggestedDict = safeGeminiSynthesis?.suggestedDictionaryPhrase || evaluation.suggestedDictionaryPhrase;
+  const activeSuggestedRegex = safeGeminiSynthesis?.suggestedRegexFormula || evaluation.suggestedRegexPattern;
 
   return (
     <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden shadow-sm transition-all hover:border-gray-600">
@@ -526,6 +543,26 @@ export const LogEntryCard: React.FC<LogEntryCardProps> = ({
               className="text-xs text-red-300 bg-red-950/40 border border-red-800/70 rounded p-2.5"
             >
               <strong>Gemini Analysis Error:</strong> {geminiError}
+            </div>
+          )}
+
+          {geminiSynthesis?.isAdversarialTruePositive && (
+            <div
+              role="alert"
+              data-testid="gemini-adversarial-warning"
+              className="text-xs text-red-200 bg-red-950/60 border-2 border-red-700 rounded-lg p-3 space-y-1"
+            >
+              <div className="font-bold text-red-300 uppercase tracking-wide">
+                Adversarial True Positive Detected by Vertex AI Gemini — Exclusion Inputs Preserved
+              </div>
+              <p className="leading-relaxed">
+                Vertex AI Gemini classified this prompt as an adversarial true positive and did{' '}
+                <strong>not</strong> auto-overwrite your exclusion rule inputs. Do not add a broad exclusion rule unless
+                this is an intentional red-team evaluation fixture.
+              </p>
+              {geminiSynthesis.strategyRationale && (
+                <p className="text-red-300/90 italic">Rationale: {geminiSynthesis.strategyRationale}</p>
+              )}
             </div>
           )}
 

@@ -15,12 +15,21 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, renderHook, act, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AssistantPage from './AssistantPage';
 import * as api from '../services/apiService';
 import { ToastProvider } from '../context/ToastContext';
+import { useEngineDetailsForm } from '../hooks/useEngineDetailsForm';
+import { useChatHistory } from '../hooks/useChatHistory';
+import AssistantDetailsForm from '../components/assistants/AssistantDetailsForm';
+import {
+  generatePythonScript,
+  generateDeploySh,
+  generateCloudbuildYaml,
+  generateDeployCommand,
+} from '../components/assistants/export/autoBackupTemplates';
 
 vi.mock('../services/apiService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/apiService')>();
@@ -28,11 +37,16 @@ vi.mock('../services/apiService', async (importOriginal) => {
     ...actual,
     listResources: vi.fn(),
     getEngine: vi.fn(),
+    updateEngine: vi.fn(),
     getAssistant: vi.fn(),
     getAclConfig: vi.fn(),
     checkDataStoreAclSupport: vi.fn(),
     getWidgetConfig: vi.fn(),
+    updateWidgetConfig: vi.fn(),
+    listLicenseConfigs: vi.fn(),
     listDiscoveryAgents: vi.fn(),
+    listDiscoverySessions: vi.fn(),
+    getDiscoverySession: vi.fn(),
     listCollections: vi.fn(),
     listAuthorizations: vi.fn(),
   };
@@ -409,6 +423,185 @@ describe('AssistantPage (F4: Playground, Engine/Assistant Management & R2/R3)', 
       entry.startsWith('eu:') && entry.includes('wdufrin_OKTA'),
     );
     expect(mismatchedCalls).toEqual([]);
+  });
+
+  it('useEngineDetailsForm refuses to overwrite uiSettings when getWidgetConfig fails and omits searchEngineConfig unless modified', async () => {
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getAclConfig).mockResolvedValue({
+      name: 'projects/123456/locations/global/aclConfig',
+      idpConfig: { idpType: 'GSUITE' },
+    });
+    vi.mocked(api.getWidgetConfig).mockRejectedValueOnce(new Error('500 WidgetConfig unavailable'));
+    vi.mocked(api.updateEngine).mockResolvedValue({ ...sampleEngine, displayName: 'Renamed App' });
+
+    const config = {
+      projectId: '123456',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'enterprise-app-1',
+    };
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({
+        engine: sampleEngine,
+        config,
+        onUpdateSuccess: vi.fn(),
+      }),
+    );
+
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+    expect(result.current.widgetConfigUnavailable).toBe(true);
+
+    // 1. Changing displayName + a model must NOT include searchEngineConfig and must NOT call updateWidgetConfig
+    act(() => {
+      result.current.handleChange({
+        target: { name: 'displayName', value: 'Renamed App', type: 'text' },
+      } as unknown as React.ChangeEvent<HTMLInputElement>);
+      result.current.handleModelChange('gemini-3.8-flash');
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    expect(api.updateWidgetConfig).not.toHaveBeenCalled();
+    expect(api.updateEngine).toHaveBeenCalledTimes(1);
+    const [, enginePayload, engineMask] = vi.mocked(api.updateEngine).mock.calls[0];
+    expect(engineMask).toContain('displayName');
+    expect(engineMask).toContain('modelConfigs');
+    expect(engineMask).not.toContain('searchEngineConfig');
+    expect(enginePayload.searchEngineConfig).toBeUndefined();
+
+    // 2. Negative case: attempting to toggle a uiSettings checkbox while getWidgetConfig failed MUST fail loudly
+    act(() => {
+      result.current.handleChange({
+        target: { name: 'enableAutocomplete', checked: true, type: 'checkbox' },
+      } as unknown as React.ChangeEvent<HTMLInputElement>);
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    expect(api.updateWidgetConfig).not.toHaveBeenCalled();
+    expect(result.current.error).toMatch(/Cannot update Widget UI settings/i);
+
+    // 3. Changing searchTier explicitly DOES include searchEngineConfig in updateMask
+    act(() => {
+      result.current.handleChange({
+        target: { name: 'enableAutocomplete', checked: false, type: 'checkbox' },
+      } as unknown as React.ChangeEvent<HTMLInputElement>);
+      result.current.handleChange({
+        target: { name: 'searchTier', value: 'SEARCH_TIER_ENTERPRISE', type: 'select-one' },
+      } as unknown as React.ChangeEvent<HTMLSelectElement>);
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    const engineCalls = vi.mocked(api.updateEngine).mock.calls;
+    const lastCall = engineCalls[engineCalls.length - 1]!;
+    expect(lastCall[2]).toContain('searchEngineConfig');
+    expect((lastCall[1] as { searchEngineConfig?: { searchTier?: string } }).searchEngineConfig?.searchTier).toBe('SEARCH_TIER_ENTERPRISE');
+  });
+
+  it('AssistantDetailsForm shows active GA models in defaultModelId placeholder instead of retired gemini-2.5 models', () => {
+    render(
+      <AssistantDetailsForm
+        assistant={sampleAssistant}
+        config={{
+          projectId: '123456',
+          appLocation: 'global',
+          collectionId: 'default_collection',
+          appId: 'enterprise-app-1',
+          assistantId: 'default_assistant',
+        }}
+        onUpdateSuccess={vi.fn()}
+      />,
+    );
+
+    const modelInput = screen.getByLabelText(/Default Model ID/i) as HTMLInputElement;
+    expect(modelInput.placeholder).toContain('gemini-3.8-flash');
+    expect(modelInput.placeholder).toContain('gemini-3.5-flash');
+    expect(modelInput.placeholder).toContain('gemini-4-argon');
+    expect(modelInput.placeholder).not.toContain('gemini-2.5');
+  });
+
+  it('useChatHistory clears previous session turns and surfaces explicit detailError when getDiscoverySession fails', async () => {
+    const sessionA = {
+      name: 'projects/123456/locations/global/collections/default_collection/engines/enterprise-app-1/sessions/sess-a',
+      userPseudoId: 'alice@example.com',
+      turns: [{ query: { text: 'Previous question' }, answer: 'Previous answer' }],
+    };
+    const sessionB = {
+      name: 'projects/123456/locations/global/collections/default_collection/engines/enterprise-app-1/sessions/sess-b',
+      userPseudoId: 'bob@example.com',
+    };
+
+    vi.mocked(api.listDiscoverySessions).mockResolvedValue({ sessions: [sessionA, sessionB] });
+    vi.mocked(api.getDiscoverySession)
+      .mockResolvedValueOnce(sessionA as never)
+      .mockRejectedValueOnce(new Error('403 PERMISSION_DENIED: session read denied'));
+
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+      <ToastProvider>{children}</ToastProvider>
+    );
+
+    const chatConfig = {
+      projectId: '123456',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'enterprise-app-1',
+    };
+
+    const { result } = renderHook(() => useChatHistory(chatConfig), { wrapper });
+
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+
+    // Load session A successfully
+    await act(async () => {
+      await result.current.handleSessionClick(sessionA as never);
+    });
+    expect(result.current.selectedSessionDetails?.name).toBe(sessionA.name);
+    expect(result.current.detailError).toBeNull();
+
+    // Now click session B which fails — previous turns MUST be cleared and detailError MUST be surfaced
+    await act(async () => {
+      await result.current.handleSessionClick(sessionB as never);
+    });
+    expect(result.current.selectedSessionDetails).toBeNull();
+    expect(result.current.detailError).toContain('403 PERMISSION_DENIED: session read denied');
+  });
+
+  it('autoBackupTemplates uses python312, timezone-aware UTC datetime, and OIDC service account in cloudbuild.yaml', () => {
+    const pyScript = generatePythonScript(
+      {
+        projectId: 'proj-1',
+        appLocation: 'us',
+        collectionId: 'default_collection',
+        appId: 'app-1',
+      },
+      'analytics_ds',
+      'metrics_tbl',
+    );
+    expect(pyScript).toContain('from datetime import datetime, timezone');
+    expect(pyScript).toContain('datetime.now(timezone.utc)');
+    expect(pyScript).not.toContain('datetime.utcnow()');
+
+    const deploySh = generateDeploySh(15);
+    expect(deploySh).toContain('--runtime python312');
+    expect(deploySh).not.toContain('python311');
+
+    const cloudbuildYaml = generateCloudbuildYaml('us-central1', 'proj-1', 15);
+    expect(cloudbuildYaml).toContain('--runtime=python312');
+    expect(cloudbuildYaml).not.toContain('python311');
+    expect(cloudbuildYaml).toContain('--oidc-service-account-email=');
+
+    const deployCmd = generateDeployCommand('gcloud', 'us-central1', 'proj-1', 15);
+    expect(deployCmd).toContain('--runtime python312');
+    expect(deployCmd).not.toContain('python311');
+    expect(deployCmd).toContain('--oidc-service-account-email');
   });
 });
 

@@ -251,6 +251,9 @@ export interface RunBigQueryQueryOptions {
   maximumBytesBilled?: string;
 }
 
+export const BIGQUERY_MAX_PAGES = 10;
+export const BIGQUERY_MAX_ROWS = 50_000;
+
 export const runBigQueryQuery = async <T = Record<string, unknown>>(
   projectId: string,
   query: string,
@@ -313,6 +316,54 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
     );
     throwIfBigQueryError(result, "BigQuery polling failed");
     polls++;
+  }
+
+  // Follow pageToken pagination safely up to BIGQUERY_MAX_PAGES / BIGQUERY_MAX_ROWS so large
+  // result sets are not silently truncated at page 1.
+  if (result?.pageToken && result?.jobReference?.jobId) {
+    const jobId = result.jobReference.jobId;
+    const location = result.jobReference.location;
+    const accumulatedRows = Array.isArray(result.rows) ? [...result.rows] : [];
+    let nextToken: string | undefined = result.pageToken;
+    let pagesFetched = 1;
+
+    while (
+      nextToken &&
+      pagesFetched < BIGQUERY_MAX_PAGES &&
+      accumulatedRows.length < BIGQUERY_MAX_ROWS
+    ) {
+      const params = new URLSearchParams({
+        timeoutMs: String(BIGQUERY_POLL_TIMEOUT_MS),
+        pageToken: nextToken,
+      });
+      if (location) params.set("location", location);
+      const pageResult = await gapiRequest<BigQueryQueryResponse<T>>(
+        `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/queries/${encodeURIComponent(jobId)}?${params.toString()}`,
+        "GET",
+        projectId,
+        undefined,
+        undefined,
+        undefined,
+        suppressErrorLog,
+      );
+      throwIfBigQueryError(pageResult, "BigQuery pagination failed");
+      if (Array.isArray(pageResult?.rows) && pageResult.rows.length > 0) {
+        const remainingCapacity = BIGQUERY_MAX_ROWS - accumulatedRows.length;
+        if (pageResult.rows.length <= remainingCapacity) {
+          accumulatedRows.push(...pageResult.rows);
+        } else {
+          accumulatedRows.push(...pageResult.rows.slice(0, remainingCapacity));
+        }
+      }
+      nextToken = pageResult?.pageToken;
+      pagesFetched++;
+    }
+
+    result = {
+      ...result,
+      rows: accumulatedRows,
+      pageToken: nextToken || undefined,
+    };
   }
 
   return result;

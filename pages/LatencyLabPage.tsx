@@ -89,6 +89,59 @@ const DEFAULT_BENCHMARK_QUERIES = [
   'What are the key troubleshooting steps or recent incident runbooks in our knowledge base?',
 ];
 
+export const DISABLED_SKILL_JOURNAL_KEY = 'gem_latency_lab_disabled_skills_journal';
+
+export interface DisabledSkillJournalEntry {
+  name: string;
+  displayName: string;
+  projectId: string;
+  appLocation: string;
+  collectionId: string;
+  appId: string;
+  assistantId?: string;
+  disabledAt: string;
+}
+
+function readDisabledSkillJournal(): DisabledSkillJournalEntry[] {
+  if (
+    typeof window === 'undefined' ||
+    !window.localStorage ||
+    typeof window.localStorage.getItem !== 'function'
+  ) {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(DISABLED_SKILL_JOURNAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is DisabledSkillJournalEntry =>
+        Boolean(entry && typeof entry.name === 'string' && typeof entry.projectId === 'string'),
+    );
+  } catch (err) {
+    console.warn('Failed to parse Latency Lab disabled skill recovery journal:', err);
+    return [];
+  }
+}
+
+function writeDisabledSkillJournal(entries: DisabledSkillJournalEntry[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (entries.length === 0) {
+      if (typeof window.localStorage.removeItem === 'function') {
+        window.localStorage.removeItem(DISABLED_SKILL_JOURNAL_KEY);
+      } else if (typeof window.localStorage.setItem === 'function') {
+        window.localStorage.setItem(DISABLED_SKILL_JOURNAL_KEY, '[]');
+      }
+    } else if (typeof window.localStorage.setItem === 'function') {
+      window.localStorage.setItem(DISABLED_SKILL_JOURNAL_KEY, JSON.stringify(entries));
+    }
+  } catch (err) {
+    console.warn('Failed to persist Latency Lab disabled skill recovery journal:', err);
+  }
+}
+
 function computePercentileLatency(values: number[], percentile: number): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -183,6 +236,51 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
     type: 'ok' | 'err';
     text: string;
   } | null>(null);
+  const [orphanedDisabledSkills, setOrphanedDisabledSkills] = useState<DisabledSkillJournalEntry[]>(
+    () => readDisabledSkillJournal(),
+  );
+  const [activeDisabledSkillName, setActiveDisabledSkillName] = useState<string | null>(null);
+  const [restoringOrphanedSkillName, setRestoringOrphanedSkillName] = useState<string | null>(null);
+  const [orphanRestoreError, setOrphanRestoreError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeDisabledSkillName) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue =
+        'A live Organizational Skill is currently disabled for baseline benchmarking. Leaving now will leave the skill DISABLED.';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [activeDisabledSkillName]);
+
+  const handleRestoreOrphanedSkill = async (entry: DisabledSkillJournalEntry) => {
+    setRestoringOrphanedSkillName(entry.name);
+    setOrphanRestoreError(null);
+    try {
+      await api.enableAgent(entry.name, {
+        projectId: entry.projectId,
+        appLocation: entry.appLocation,
+        collectionId: entry.collectionId || 'default_collection',
+        appId: entry.appId,
+        assistantId: entry.assistantId || 'default_assistant',
+      });
+      const nextJournal = readDisabledSkillJournal().filter((item) => item.name !== entry.name);
+      writeDisabledSkillJournal(nextJournal);
+      setOrphanedDisabledSkills(nextJournal);
+      setAgents((prev) =>
+        prev.map((a) => (a.name === entry.name ? { ...a, state: 'ENABLED' } : a)),
+      );
+    } catch (err: unknown) {
+      setOrphanRestoreError(
+        `Failed to re-enable Skill "${entry.displayName}": ${toErrorMessage(err)}`,
+      );
+    } finally {
+      setRestoringOrphanedSkillName(null);
+    }
+  };
 
   const handledContextEngineRef = useRef<string | null>(null);
 
@@ -780,12 +878,41 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
       );
 
       let pausedSkillNote = '';
+      let restoreFailureMessage: string | null = null;
       let temporarilyDisabledSkill: { name: string; displayName?: string } | null = null;
       if (existingEnabledSkill && typeof api.disableAgent === 'function') {
+        const journalEntry: DisabledSkillJournalEntry = {
+          name: existingEnabledSkill.name,
+          displayName:
+            existingEnabledSkill.displayName ||
+            existingEnabledSkill.name.split('/').pop() ||
+            'Skill',
+          projectId: currentEngineConfig.projectId,
+          appLocation: currentEngineConfig.appLocation,
+          collectionId: currentEngineConfig.collectionId || 'default_collection',
+          appId: currentEngineConfig.appId,
+          assistantId: currentEngineConfig.assistantId || 'default_assistant',
+          disabledAt: new Date().toISOString(),
+        };
+        const persisted = [
+          ...readDisabledSkillJournal().filter((item) => item.name !== journalEntry.name),
+          journalEntry,
+        ];
+        writeDisabledSkillJournal(persisted);
+        setActiveDisabledSkillName(existingEnabledSkill.name);
         setAbProgressText(
           `Temporarily disabling deployed Skill "${existingEnabledSkill.displayName}" for clean Baseline...`,
         );
-        await api.disableAgent(existingEnabledSkill.name, currentEngineConfig);
+        try {
+          await api.disableAgent(existingEnabledSkill.name, currentEngineConfig);
+        } catch (disableErr: unknown) {
+          const rollbackJournal = readDisabledSkillJournal().filter(
+            (item) => item.name !== existingEnabledSkill.name,
+          );
+          writeDisabledSkillJournal(rollbackJournal);
+          setActiveDisabledSkillName(null);
+          throw disableErr;
+        }
         temporarilyDisabledSkill = existingEnabledSkill;
         setAgents((prev) =>
           prev.map((a) =>
@@ -817,6 +944,12 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
               `Restoring deployed Skill "${temporarilyDisabledSkill.displayName}" to ENABLED...`,
             );
             await api.enableAgent(temporarilyDisabledSkill.name, currentEngineConfig);
+            const cleanedJournal = readDisabledSkillJournal().filter(
+              (item) => item.name !== temporarilyDisabledSkill!.name,
+            );
+            writeDisabledSkillJournal(cleanedJournal);
+            setOrphanedDisabledSkills(cleanedJournal);
+            setActiveDisabledSkillName(null);
             setAgents((prev) =>
               prev.map((a) =>
                 a.name === temporarilyDisabledSkill!.name ? { ...a, state: 'ENABLED' } : a,
@@ -824,8 +957,12 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
             );
             pausedSkillNote = ` (Deployed Skill "${temporarilyDisabledSkill.displayName}" was temporarily disabled during Baseline and automatically restored to ENABLED.)`;
           } catch (restoreErr: unknown) {
-            pausedSkillNote = ` (WARNING: Failed to restore Skill "${temporarilyDisabledSkill.displayName}" to ENABLED: ${toErrorMessage(restoreErr)})`;
+            restoreFailureMessage = `CRITICAL: Failed to restore Skill "${temporarilyDisabledSkill.displayName}" to ENABLED (${toErrorMessage(restoreErr)}). The skill remains DISABLED — use the recovery banner above to re-enable it immediately.`;
+            setOrphanedDisabledSkills(readDisabledSkillJournal());
+            setActiveDisabledSkillName(null);
           }
+        } else if (activeDisabledSkillName) {
+          setActiveDisabledSkillName(null);
         }
       }
       setAbBaseline(baseline);
@@ -839,14 +976,26 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
       setAbComparison(comparison);
       const baseTtft = baseline.avgTtftMs ?? baseline.avgTtfbMs;
       const baseTtfa = baseline.avgTtfaMs ?? baseline.avgLatencyMs;
-      setAbStatusMessage({
-        type: 'ok',
-        text: `Baseline complete: ${baseline.avgLatencyMs.toLocaleString()} ms avg total latency (1st Thought Chunk: ${baseTtft.toLocaleString()} ms, 1st Answer Chunk: ${baseTtfa.toLocaleString()} ms).${pausedSkillNote}`,
-      });
+      if (restoreFailureMessage) {
+        setAbStatusMessage({
+          type: 'err',
+          text: `${restoreFailureMessage} (Baseline avg latency: ${baseline.avgLatencyMs.toLocaleString()} ms.)`,
+        });
+      } else {
+        setAbStatusMessage({
+          type: 'ok',
+          text: `Baseline complete: ${baseline.avgLatencyMs.toLocaleString()} ms avg total latency (1st Thought Chunk: ${baseTtft.toLocaleString()} ms, 1st Answer Chunk: ${baseTtfa.toLocaleString()} ms).${pausedSkillNote}`,
+        });
+      }
     } catch (err: unknown) {
+      const orphanedNow = readDisabledSkillJournal();
+      const orphanNotice =
+        orphanedNow.length > 0
+          ? ` CRITICAL: ${orphanedNow.length} Skill(s) remain DISABLED and require restoration via the recovery banner.`
+          : '';
       setAbStatusMessage({
         type: 'err',
-        text: toErrorMessage(err, 'Failed to run Baseline benchmark.'),
+        text: `${toErrorMessage(err, 'Failed to run Baseline benchmark.')}${orphanNotice}`,
       });
     } finally {
       setIsRunningAb(false);
@@ -1238,6 +1387,51 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
           className="p-4 bg-red-950/50 border border-red-800 rounded-lg text-red-200 text-sm"
         >
           {pageError}
+        </div>
+      )}
+
+      {orphanedDisabledSkills.length > 0 && (
+        <div
+          role="alert"
+          data-testid="orphaned-disabled-skill-recovery-banner"
+          className="bg-red-950/70 border border-red-600/80 rounded-xl p-4 space-y-3 text-xs text-red-100"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-red-200">
+              <span className="px-2 py-0.5 rounded text-[10px] uppercase tracking-wider bg-red-800/90 border border-red-500">
+                Orphaned Disabled Skill Recovery
+              </span>
+              <span>
+                {orphanedDisabledSkills.length} Skill{orphanedDisabledSkills.length === 1 ? '' : 's'} left DISABLED from an interrupted or failed Baseline run
+              </span>
+            </div>
+          </div>
+          {orphanRestoreError && (
+            <p className="text-red-200 bg-red-900/50 border border-red-700 rounded px-2.5 py-1.5">
+              {orphanRestoreError}
+            </p>
+          )}
+          <div className="space-y-2">
+            {orphanedDisabledSkills.map((entry) => (
+              <div
+                key={entry.name}
+                className="flex flex-wrap items-center justify-between gap-3 bg-gray-950/60 border border-red-800/70 rounded-lg px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-white">{entry.displayName}</div>
+                  <div className="font-mono text-[11px] text-red-200/80 truncate">{entry.name}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreOrphanedSkill(entry)}
+                  disabled={restoringOrphanedSkillName === entry.name}
+                  className="px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-semibold text-xs shrink-0 transition-colors"
+                >
+                  {restoringOrphanedSkillName === entry.name ? 'Re-enabling...' : 'Re-enable Skill Now'}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

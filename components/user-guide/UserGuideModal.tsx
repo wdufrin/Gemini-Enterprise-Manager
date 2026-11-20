@@ -176,11 +176,11 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
                   Gemini Enterprise Manager
                 </h2>
                 <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-900/40 text-blue-300 border border-blue-700/50">
-                  User Guide v0.0914.338
+                  Administrator &amp; Engineer Guide
                 </span>
               </div>
               <p className="text-[11px] text-gray-400">
-                Official Administrator Manual • 18 Tabs • cURL Reference • Troubleshooting
+                Control Plane Manual • 17 Modules • cURL Reference • Troubleshooting
               </p>
             </div>
           </div>

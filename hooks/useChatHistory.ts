@@ -37,6 +37,7 @@ export function useChatHistory(config: Config) {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [selectedSessionDetails, setSelectedSessionDetails] = useState<DiscoverySession | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   // Batch Auto-Load State
   const [autoLoadSession, setAutoLoadSession] = useState<Set<string>>(new Set());
@@ -50,6 +51,7 @@ export function useChatHistory(config: Config) {
         setSessions([]);
         setSelectedSessionId(null);
         setSelectedSessionDetails(null);
+        setDetailError(null);
       }
 
       try {
@@ -84,6 +86,7 @@ export function useChatHistory(config: Config) {
   const handleSessionClick = async (session: DiscoverySession) => {
     setRawContent(null);
     setIsJsonModalOpen(false);
+    setDetailError(null);
 
     if (selectedSessionId === session.name) {
       setSelectedSessionId(null);
@@ -92,12 +95,17 @@ export function useChatHistory(config: Config) {
     }
 
     setSelectedSessionId(session.name);
+    setSelectedSessionDetails(null);
     setIsDetailLoading(true);
     try {
       const details = await api.getDiscoverySession(session.name, config);
       setSelectedSessionDetails(details);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to fetch session details', err);
+      const message = toErrorMessage(err, 'Failed to fetch session details.');
+      setSelectedSessionDetails(null);
+      setDetailError(message);
+      toast.error(`Failed to load session transcript: ${message}`);
     } finally {
       setIsDetailLoading(false);
     }
@@ -233,6 +241,7 @@ export function useChatHistory(config: Config) {
     selectedSessionId,
     selectedSessionDetails,
     isDetailLoading,
+    detailError,
     autoLoadSession,
     fetchSessions,
     handleSessionClick,

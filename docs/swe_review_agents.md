@@ -30,24 +30,24 @@ These agents are registered globally in `~/.gemini/config/agents/` and backed by
 
 ### Domain Specialist Reviewers
 1. **`gem-agent-management-reviewer`**
-   - **Scope**: GE Agent Manager (`/agents`), Skills Registry (`/skills`), ADK Studio & Catalog (`/builder`), Agent Runtimes (`/runtimes`, plus deep-link views `/cloud-run`, `/dialogflow`, `/a2a-tester`).
-   - **Focus**: GCP Discovery Engine Agent APIs, No-Code/ADK/A2A agent configurations, Skills Registry & assistant skills (`validateSkillDisplayName` max 64 chars, `&` → `and`, organizational `ALL_USERS` vs. private visibility, `SKILL.md` `.zip`/`.json` import & export), tool schemas, system instructions, session parameters.
+   - **Scope**: GE Agent Manager (`/agents` — `Registered Agents`, `Bulk Update`), Skills Registry (`/skills`), ADK Studio (`/builder?tab=adk|a2a`), AI Developer Tools (`/dev-tools`), and Agent Runtimes (`/runtimes`, plus legacy redirects `/cloud-run`, `/dialogflow`, `/a2a-tester`, `/mcp-servers` → `/runtimes`).
+   - **Focus**: GCP Discovery Engine Agent APIs (`Suspend`, `Reject`, `SPIFFE Identity`, `Access Proposals`, `Shadow Eval Gate`), Agent Registry `v1` GA Skills (`validateSkillDisplayName` max 64 chars, `validateSkillDescription` max 1,024 chars, Security Findings, Revision Rollback, `skillAgentDefinition`), ADK 2.x / Cloud Run codegen, singleton `DevToolsConfig`, and Vertex AI / Cloud Run runtime lifecycle.
 
 2. **`gem-knowledge-reviewer`**
-   - **Scope**: Connectors & Data Stores (`/datastores`), Quota & Cost Estimator (`/quota`).
-   - **Focus**: Discovery Engine DataStore ingestion pipelines, Cloud Storage buckets, document indexing schemas, 156-connector validation catalog (`1,324` items, `424` automated probes), BYO-MCP configuration (`BYOMCPConfigTab.tsx`, RFC 6901 citation mappings), GCP Service Usage / Cloud Monitoring quota polling.
+   - **Scope**: Connectors & Data Stores (`/datastores?tab=datastores|connectors`), Quota & Cost Estimator (`/quota?tab=quota|finops`).
+   - **Focus**: Discovery Engine DataStore ingestion pipelines & per-store IAM, **159-connector validation catalog** (`1,352` items, `433` automated probes across 5 `catalog/*.json` files), BYO-MCP configuration (`BYOMCPConfigTab.tsx`, `actionConfig.actionParams`, RFC 6901 `citation_mappings`), GCS Dead-Letter Inspector, Cloud Monitoring Alert Policies, Sync SLA checks, Cloud Monitoring quota polling, Single-User Quota Limit GA simulator, and FinOps BigQuery Billing Export (`5 GiB` guardrail).
 
 3. **`gem-testing-reviewer`**
-   - **Scope**: Engines & Assistants (`/assistant`, including Playground `/chat`), Connectors sub-tab (`/datastores`), Architecture (`/architecture`).
-   - **Focus**: Conversational inference streaming (`streamAssist`), 5-Pillar Assistant Configuration & Best-Practices Evaluator (`AssistantEvaluationModal.tsx`, `assistantEvaluationService.ts`), BYOMCP Descriptions & Instructions Advisor, 1-Click Recommended Query-Routing Skills, grounding citations, dynamic architecture graph & WCAG matrix rendering.
+   - **Scope**: Engines & Assistants (`/assistant`, `/chat`), Latency Testing Lab (`/latency-lab?tab=benchmark|skill-ab|fan-out`), Architecture (`/architecture`).
+   - **Focus**: Conversational inference streaming (`:streamAssist`), 5-Pillar Assistant Configuration & Best-Practices Evaluator (`AssistantEvaluationModal.tsx`, `assistantEvaluationService.ts`, `✨ Tailor with Gemini`), BYOMCP Advisor, 1-Click Recommended Query-Routing Skills, Live `:streamAssist` latency waterfalls (`TTFT`, `TTFA`, `TTFB`), Skill A/B Lab (`:disableAgent` prod warning), and React Flow topology graph + WCAG matrix + `Edge Lineage`.
 
 4. **`gem-security-reviewer`**
-   - **Scope**: Authorizations (`/authorizations`), Agent Permissions (`/permissions`), Model Armor (`/model-armor`), Observability (`/observability`).
-   - **Focus**: Google Cloud IAM synchronization, RBAC permission matrices, Model Armor safety guardrail APIs (`modelarmor.googleapis.com`), Exclusion Rules (`Preview`) & real-time streaming compatibility (`MATCHING_SCOPE_PARTIAL_MATCH` vs. `MATCHING_SCOPE_FULL_MATCH`, 0.5 MB limit, `Evaluate for Exclusion` drawer), BigQuery log analytics queries, Cloud Logging sink validation.
+   - **Scope**: Authorizations (`/authorizations?tab=credentials|wif-validator`), Agent Permissions (`/permissions`), Model Armor (`/model-armor?tab=logs|policies|floor_and_tester`), App Config Audit (`/config-audit?tab=parity|promotion|audit-logs`), Observability (`/observability?tab=live|operational|policy`).
+   - **Focus**: Google Cloud Secret Manager loading, Workforce Pool validation, tri-region IAM scanning, Model Armor Floor Settings, Live Sanitize Tester (`:sanitizeUserPrompt` / `:sanitizeModelResponse`), Exclusion Rules (`filterConfig.filterRuleSettings`), inline Log Evaluator (`LogEntryCard.tsx`) & `✨ Smart Analyze with Gemini`, BigQuery High-Scale Acceleration (`gem_accel_user_activity`), `Views (v_*)` vs. `Main Tables` query modes, Trace Latency percentiles, and `cloudaudit.googleapis.com` Admin Trail.
 
 5. **`gem-system-reviewer`**
-   - **Scope**: Backup & Recovery (`/backup`), App Config Audit (`/config-audit`), Licenses (`/licenses`), Redirect & Private Routing URLs (`Engines & Assistants → Customize` tab).
-   - **Focus**: GCS backup snapshot integrity, 5-pillar configuration drift diff algorithms, Google Workspace / Cloud Identity license syncing, Cloud Build service account IAM pre-flight (`roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, `roles/dns.admin`), Target Portal CID auto-discovery, cross-project Cloud DNS (`dnsProjectId`), and SSL status.
+   - **Scope**: Backup & Recovery (`/backup`), App Config Audit (`/config-audit`), Licenses (`/licenses?tab=user_licenses|allocations|user_store_policy|group_assignments|automated_pruner`), Domains & Vanity URLs (`/assistant?tab=customize`).
+   - **Focus**: GCS backup snapshot integrity & `backupSchemaValidator.ts`, 5-pillar drift diffing & `Export Project as Terraform (.tf)`, Cross-Project Agent Promotion (`dev → prod`), Cloud Identity / UserStore Auto-Licensing & Overage Policy, CSV batch seat assignment, 4-region Group Licensing + HTTP 412 safety guard, Automated Pruner, and Global LB / Private PSC + `Export Terraform (main.tf)` with Cloud Build IAM pre-flight and `dnsProjectId`.
 
 ---
 
@@ -56,7 +56,7 @@ These agents are registered globally in `~/.gemini/config/agents/` and backed by
 ### 1. Command Shorthand (Instant Execution)
 You can simply type:
 - `/gemfullaudit`
-  - Instantly launches all 5 domain reviewer subagents in parallel across all 18 tabs and generates the consolidated master audit report.
+  - Instantly launches all 5 domain reviewer subagents across all **17 active sidebar modules (5 groups)** and generates the consolidated master audit report.
 - `/gemaudit [tab-name]`
   - Runs an audit on a specific tab (e.g. `/gemaudit assistant`, `/gemaudit observability`).
 
@@ -64,7 +64,7 @@ You can simply type:
 You can also ask in plain English:
 - *"Run a full forensic review of the Assistant tab."*
 - *"Audit the Observability tab with the security reviewer."*
-- *"Run a full forensic audit across all 18 tabs with the SWE reviewer agents."*
+- *"Run a full forensic audit across all 17 active sidebar tabs with the SWE reviewer agents."*
 
 ### 2. Programmatic Invocation (via `invoke_subagent`)
 ```json
@@ -73,7 +73,7 @@ You can also ask in plain English:
     {
       "TypeName": "gem-swe-reviewer",
       "Role": "Master SWE Tab Auditor",
-      "Prompt": "Perform a forensic code audit of the Observability tab (`pages/OperationalAnalyticsDashboard.tsx`). Verify BigQuery queries, log sinks, and filter behaviors. Enforce zero memory and radical honesty."
+      "Prompt": "Perform a forensic code audit of the Observability tab (`pages/ObservabilityPage.tsx` and `components/dashboard/OperationalAnalyticsDashboard.tsx`). Verify BigQuery queries, log sinks, High-Scale Acceleration, and filter behaviors. Enforce zero memory and radical honesty."
     }
   ]
 }
@@ -84,11 +84,11 @@ To audit the entire application simultaneously:
 ```json
 {
   "Subagents": [
-    { "TypeName": "gem-agent-management-reviewer", "Role": "Agent Management Auditor", "Prompt": "Audit Agent Manager, Skills Registry, Agent Builder, Catalog, and Engines." },
-    { "TypeName": "gem-knowledge-reviewer", "Role": "Knowledge Auditor", "Prompt": "Audit Data Stores and GE Quota Usage." },
-    { "TypeName": "gem-testing-reviewer", "Role": "Testing Auditor", "Prompt": "Audit Assistant, Connectors, and Architecture." },
-    { "TypeName": "gem-security-reviewer", "Role": "Security Auditor", "Prompt": "Audit Authorizations, Agent Permissions, Model Armor, and Observability." },
-    { "TypeName": "gem-system-reviewer", "Role": "System Auditor", "Prompt": "Audit Backup & Recovery, Config Audit, Licenses, and Vanity URLs." }
+    { "TypeName": "gem-agent-management-reviewer", "Role": "Agent Management Auditor", "Prompt": "Audit GE Agent Manager, Skills Registry, ADK Studio, AI Developer Tools, and Agent Runtimes." },
+    { "TypeName": "gem-knowledge-reviewer", "Role": "Knowledge Auditor", "Prompt": "Audit Connectors & Data Stores and Quota & Cost Estimator (including FinOps Billing)." },
+    { "TypeName": "gem-testing-reviewer", "Role": "Testing Auditor", "Prompt": "Audit Engines & Assistants, Latency Testing Lab, and Architecture." },
+    { "TypeName": "gem-security-reviewer", "Role": "Security Auditor", "Prompt": "Audit Authorizations, Agent Permissions, Model Armor, App Config Audit, and Observability." },
+    { "TypeName": "gem-system-reviewer", "Role": "System Auditor", "Prompt": "Audit Backup & Recovery, App Config Audit (Promotion & Terraform), Licenses, and Domains & Vanity URLs." }
   ]
 }
 ```

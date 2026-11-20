@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { assertValidGcpResourceName } from "../shellSafety";
+import { assertValidGcpResourceName, isValidGcpResourceName } from "../shellSafety";
 import { gapiRequest } from "./core";
 import { createCloudBuild } from "./cloudBuild";
 import { GlobalForwardingRule, ManagedSslCertificate } from "../../types";
@@ -97,6 +97,7 @@ export const deleteVanityUrl = async (
   projectId: string,
   serviceName: string,
   location = "us-central1",
+  vpcNetwork?: string,
 ) => {
   // SECURITY (F-01): `serviceName` is interpolated into a `bash -c` script that
   // runs in Cloud Build with the build service account. Validate against the
@@ -104,6 +105,25 @@ export const deleteVanityUrl = async (
   serviceName = assertValidGcpResourceName(serviceName, "Service name");
   // Same treatment for the region, which is also spliced into the script.
   location = assertValidGcpResourceName(location, "Region");
+  const validatedNetworks = new Set<string>();
+  if (vpcNetwork) {
+    validatedNetworks.add(assertValidGcpResourceName(vpcNetwork, "VPC network"));
+  }
+  try {
+    const netRes = await listVpcNetworks(projectId);
+    for (const net of netRes?.items || []) {
+      if (net?.name && isValidGcpResourceName(net.name)) {
+        validatedNetworks.add(net.name);
+      }
+    }
+  } catch (err) {
+    console.warn("Could not pre-discover VPC networks before vanity URL teardown; falling back to in-build gcloud discovery:", err);
+  }
+  if (validatedNetworks.size === 0) {
+    validatedNetworks.add("default");
+  }
+  const initialNetworksLiteral = Array.from(validatedNetworks).map((n) => `"${n}"`).join(" ");
+  const isDirectPscRuleName = serviceName.startsWith("pscrl");
   const buildConfig = {
     steps: [
       {
@@ -167,16 +187,37 @@ teardown_resource "Internal Target HTTP Proxy" "${serviceName}-internal-target-p
 teardown_resource "Internal URL Map" "${serviceName}-internal-map" gcloud compute url-maps delete "${serviceName}-internal-map" --region="$$LOCATION" --quiet
 teardown_resource "Proxy Subnet" "${serviceName}-proxy-subnet" gcloud compute networks subnets delete "${serviceName}-proxy-subnet" --region="$$LOCATION" --quiet
 
-# 3. Dismantling Private Service Connect (PSC) (if exists)
+# 3. Dismantling Private Service Connect (PSC) (if exists) across all discovered VPC networks
 echo "3. Dismantling Private Service Connect (PSC) endpoints and IPs..."
-teardown_resource "PSC Forwarding Rule (default)" "pscrldefa$$ENGINE_SUFFIX" gcloud compute forwarding-rules delete "pscrldefa$$ENGINE_SUFFIX" --global --quiet
-teardown_resource "PSC Forwarding Rule (testcr)" "pscrltest$$ENGINE_SUFFIX" gcloud compute forwarding-rules delete "pscrltest$$ENGINE_SUFFIX" --global --quiet
-if [ "$$ALPHA_SUFFIX" != "$$ENGINE_SUFFIX" ]; then
-  teardown_resource "PSC Forwarding Rule (default-legacy)" "pscrldefa$$ALPHA_SUFFIX" gcloud compute forwarding-rules delete "pscrldefa$$ALPHA_SUFFIX" --global --quiet
-  teardown_resource "PSC Forwarding Rule (testcr-legacy)" "pscrltest$$ALPHA_SUFFIX" gcloud compute forwarding-rules delete "pscrltest$$ALPHA_SUFFIX" --global --quiet
-fi
-teardown_resource "PSC Address (default)" "psc-ip-default-$$CLEAN_SUFFIX" gcloud compute addresses delete "psc-ip-default-$$CLEAN_SUFFIX" --global --quiet
-teardown_resource "PSC Address (testcr)" "psc-ip-testcr-$$CLEAN_SUFFIX" gcloud compute addresses delete "psc-ip-testcr-$$CLEAN_SUFFIX" --global --quiet
+${isDirectPscRuleName ? `teardown_resource "PSC Forwarding Rule (direct)" "${serviceName}" gcloud compute forwarding-rules delete "${serviceName}" --global --quiet` : ''}
+DISCOVERED_NETWORKS=(${initialNetworksLiteral})
+while IFS= read -r discovered_net; do
+  if [ -n "$$discovered_net" ]; then
+    DISCOVERED_NETWORKS+=("$$discovered_net")
+  fi
+done < <(gcloud compute networks list --format="value(name)" 2>/dev/null || true)
+
+SEEN_NETS=""
+for NET in "$\${DISCOVERED_NETWORKS[@]}"; do
+  case " $$SEEN_NETS " in
+    *" $$NET "*) continue ;;
+  esac
+  SEEN_NETS="$$SEEN_NETS $$NET"
+  CLEAN_NET=$$(echo "$$NET" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+  if [ -z "$$CLEAN_NET" ]; then
+    continue
+  fi
+  NET_SUFFIX=$$(echo "$$CLEAN_NET" | cut -c1-4)
+  NET_ADDR_PREFIX=$$(echo "$$CLEAN_NET" | cut -c1-15)
+  PSC_RULE=$$(echo "pscrl$$NET_SUFFIX$$ENGINE_SUFFIX" | cut -c1-20)
+  PSC_LEGACY_RULE=$$(echo "pscrl$$NET_SUFFIX$$ALPHA_SUFFIX" | cut -c1-20)
+  PSC_ADDR=$$(echo "psc-ip-$$NET_ADDR_PREFIX-$$CLEAN_SUFFIX" | cut -c1-60)
+  teardown_resource "PSC Forwarding Rule ($$NET)" "$$PSC_RULE" gcloud compute forwarding-rules delete "$$PSC_RULE" --global --quiet
+  if [ "$$PSC_LEGACY_RULE" != "$$PSC_RULE" ]; then
+    teardown_resource "PSC Forwarding Rule ($$NET-legacy)" "$$PSC_LEGACY_RULE" gcloud compute forwarding-rules delete "$$PSC_LEGACY_RULE" --global --quiet
+  fi
+  teardown_resource "PSC Address ($$NET)" "$$PSC_ADDR" gcloud compute addresses delete "$$PSC_ADDR" --global --quiet
+done
 
 # 4. Dismantling Cloud DNS Zones (if exists)
 echo "4. Dismantling Private DNS Zones..."

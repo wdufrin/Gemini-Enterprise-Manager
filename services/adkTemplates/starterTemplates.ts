@@ -15,7 +15,7 @@ export const GCP_LOGS_READER_TEMPLATE: AgentTemplate = {
   config: {
     name: "GCP_Logs_Reader",
     description: "An expert agent for analyzing Google Cloud Logs.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     instruction: `You are a Google Cloud Logging expert. Your goal is to help users find and analyze logs from their GCP projects.
 
 You have access to the "logging_list_log_entries" tool (via Cloud Logging MCP). Use it to query logs.
@@ -46,7 +46,7 @@ export const GCP_HEALTH_MONITORING_AGENT_TEMPLATE: AgentTemplate = {
     name: "GCP_Health_Monitor",
     description:
       "An expert agent for diagnosing performance, health, and security issues across Google Cloud capabilities.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     instruction: `You are an expert Google Cloud Site Reliability Engineer and Cloud Architect.
 Your role is to diagnose performance, health, and security issues across Google Cloud.
 
@@ -108,7 +108,7 @@ export const GCP_HEALTH_MONITORING_API_TEMPLATE: AgentTemplate = {
     name: "GCP_Health_Monitor_API",
     description:
       "An expert agent for diagnosing performance, health, and security issues across Google Cloud capabilities usings stable APIs.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     instruction: `You are an expert Google Cloud Site Reliability Engineer and Cloud Architect.
 Your role is to diagnose performance, health, and security issues across Google Cloud.
 
@@ -169,24 +169,25 @@ export const GCP_BIGQUERY_AGENT_TEMPLATE: AgentTemplate = {
     name: "GCP_BigQuery_Orchestrator",
     description:
       "An orchestrator agent that writes Python to analyze data and create visualizations.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     instruction: `You are an expert Google Cloud Data Architect and BigQuery Analyst.
 You have access to a BigQuery toolset to interact with datasets.
-Additionally, you have access to two specialized Python code execution sub-agents:
+Additionally, you have access to specialized visualization tools:
 - \`code_exec_agent\`: A specialized Python Data Science Expert for generating charts, graphs, and plots from data.
-- \`architecture_diagram_agent\`: A specialized expert for generating system architectures, flowcharts, and structural diagrams.
+- \`render_graphviz\`: A specialized tool for locally rendering Graphviz (.dot) system architectures, flowcharts, and structural diagrams.
 
 When asked to analyze data or create a visualization:
 1.  **Explore**: Use the BigQuery tool to list datasets and table schemas if needed.
 2.  **Query**: Use the BigQuery tool to execute an optimized Standard SQL query and get the results.
 3.  **Choose the Right Tool**:
     - For charts and data plots (bar charts, line graphs, scatter plots): Provide the query results to \`code_exec_agent\` and ask it to generate the requested chart.
+    - For system architectures, schemas, or flowcharts: Generate valid Graphviz .dot code and invoke \`render_graphviz\`.
 4.  **Explain**: Present the insights and explain the visualization to the user.`,
     useGoogleSearch: false,
     enableBigQueryMcp: true,
     enableOAuth: true,
     enableCodeExecution: true,
-    enableGraphvizRendering: false,
+    enableGraphvizRendering: true,
     tools: [],
     customMcpEndpoints: [],
   },
@@ -199,7 +200,7 @@ export const ARCHITECTURE_AGENT_TEMPLATE: AgentTemplate = {
   config: {
     name: "GCP_Architecture_Designer",
     description: "An expert agent for designing cloud architecture diagrams.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     instruction: `You are an expert Google Cloud Solutions Architect. You design, critique, and document cloud applications.
 
 Your core capability is designing cloud architecture and visualizing it via Graphviz.

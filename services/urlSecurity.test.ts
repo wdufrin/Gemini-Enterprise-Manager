@@ -62,22 +62,23 @@ describe("mayReceiveGoogleCredentials", () => {
     expect(mayReceiveGoogleCredentials(url)).toBe(false);
   });
 
-  it("accepts genuine Google API hosts", () => {
+  it("accepts genuine first-party Google API hosts", () => {
     expect(mayReceiveGoogleCredentials("https://discoveryengine.googleapis.com/v1/x")).toBe(true);
     expect(mayReceiveGoogleCredentials("https://storage.googleapis.com/bucket")).toBe(true);
   });
 
-  it("accepts genuine Google-hosted runtimes in both Cloud Run URL formats", () => {
-    // Legacy format: <service>-<project-hash>-<region-code>.a.run.app
-    expect(mayReceiveGoogleCredentials("https://svc-abc123-uc.a.run.app/mcp")).toBe(true);
-    // Current format: <service>-<project-number>.<region>.run.app
+  it("refuses to auto-send admin cloud-platform credentials to multi-tenant customer runtimes (*.run.app, *.cloudfunctions.net)", () => {
+    // Any GCP customer (including an attacker) can deploy on *.run.app or *.cloudfunctions.net.
+    // These hosts MUST NOT silently receive the caller's Google OAuth bearer token.
+    expect(mayReceiveGoogleCredentials("https://svc-abc123-uc.a.run.app/mcp")).toBe(false);
     expect(
       mayReceiveGoogleCredentials("https://oracle-mcp-server-123456789012.us-central1.run.app/mcp"),
-    ).toBe(true);
-    expect(mayReceiveGoogleCredentials("https://fn-uc.cloudfunctions.net/handler")).toBe(true);
+    ).toBe(false);
+    expect(mayReceiveGoogleCredentials("https://fn-uc.cloudfunctions.net/handler")).toBe(false);
   });
 
   it("does not treat the bare apex domains as trusted", () => {
+    expect(mayReceiveGoogleCredentials("https://googleapis.com")).toBe(false);
     expect(mayReceiveGoogleCredentials("https://run.app")).toBe(false);
     expect(mayReceiveGoogleCredentials("https://cloudfunctions.net")).toBe(false);
   });

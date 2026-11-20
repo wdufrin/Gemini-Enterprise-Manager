@@ -36,6 +36,7 @@ vi.mock('../apiService', async (importOriginal) => {
     createNotebook: vi.fn(),
     batchCreateNotebookSources: vi.fn(),
     createEngine: vi.fn(),
+    getDiscoveryOperation: vi.fn(),
     updateAssistant: vi.fn(),
     createAgent: vi.fn(),
     setAgentIamPolicy: vi.fn(),
@@ -304,6 +305,119 @@ describe('restore failure accounting', () => {
     );
     expect(outcome.created).toEqual(['default_collection', 'ds-1', 'eng-1', 'Nested Agent']);
     expect(outcome.failed).toHaveLength(0);
+  });
+
+  it('records Agent IAM Policy failure in RestoreOutcome so assertRestoreComplete throws RestoreIncompleteError', async () => {
+    const agentWithIam: Agent = {
+      name: 'projects/p/locations/global/collections/default_collection/engines/default_app/assistants/default_assistant/agents/sec-bot',
+      displayName: 'SecOps Bot',
+      iamPolicy: {
+        bindings: [{ role: 'roles/discoveryengine.viewer', members: ['user:alice@corp.com'] }],
+      },
+    };
+
+    vi.mocked(api.createAgent).mockResolvedValueOnce({
+      ...agentWithIam,
+      name: 'projects/test-project/locations/global/collections/default_collection/engines/default_app/assistants/default_assistant/agents/new-sec-bot',
+    });
+    vi.mocked(api.setAgentIamPolicy).mockRejectedValueOnce(
+      new Error('403 PERMISSION_DENIED: discoveryengine.agents.setIamPolicy denied')
+    );
+
+    const outcome = await runWithTimers(() =>
+      restoreAgentsIntoAssistant([agentWithIam], apiConfig, noopLog, promptSecret)
+    );
+
+    expect(outcome.created).toEqual(['SecOps Bot']);
+    expect(outcome.failed).toHaveLength(1);
+    expect(outcome.failed[0]).toEqual(
+      expect.objectContaining({
+        resourceType: 'Agent IAM Policy',
+        resourceId: 'SecOps Bot',
+      })
+    );
+    expect(outcome.failed[0].reason).toMatch(/setIamPolicy denied/);
+    expect(() => assertRestoreComplete(outcome, 'Agents')).toThrow(RestoreIncompleteError);
+  });
+
+  it('records Agent IAM Policy failure on authorization-conflict recovery path as well', async () => {
+    const agentWithAuthAndIam: Agent = {
+      name: 'projects/p/locations/global/collections/default_collection/engines/default_app/assistants/default_assistant/agents/auth-bot',
+      displayName: 'Auth Bot',
+      authorizationConfig: {
+        toolAuthorizations: ['projects/p/locations/global/authorizations/auth-shared'],
+      },
+      iamPolicy: {
+        bindings: [{ role: 'roles/discoveryengine.viewer', members: ['user:bob@corp.com'] }],
+      },
+    };
+
+    vi.mocked(api.createAgent)
+      .mockRejectedValueOnce(new Error('Authorization is used by another agent'))
+      .mockResolvedValueOnce({
+        ...agentWithAuthAndIam,
+        name: 'projects/test-project/.../agents/recovered-bot',
+      });
+    vi.mocked(api.getAuthorization).mockResolvedValueOnce({
+      name: 'projects/p/locations/global/authorizations/auth-shared',
+      serverSideOauth2: { clientId: 'cid-1' },
+    } as Authorization);
+    vi.mocked(api.createAuthorization).mockResolvedValueOnce({
+      name: 'projects/test-project/locations/global/authorizations/auth-bot-1234',
+    } as Authorization);
+    vi.mocked(api.setAgentIamPolicy).mockRejectedValueOnce(
+      new Error('403 PERMISSION_DENIED: IAM write blocked')
+    );
+
+    const outcome = await runWithTimers(() =>
+      restoreAgentsIntoAssistant([agentWithAuthAndIam], apiConfig, noopLog, promptSecret)
+    );
+
+    expect(outcome.failed).toHaveLength(1);
+    expect(outcome.failed[0].resourceType).toBe('Agent IAM Policy');
+    expect(() => assertRestoreComplete(outcome, 'Agents')).toThrow(RestoreIncompleteError);
+  });
+
+  it('polls createEngine LRO using v1beta API version matching createEngine', async () => {
+    vi.mocked(api.createCollection).mockResolvedValueOnce({} as never);
+    vi.mocked(api.createEngine).mockResolvedValueOnce({
+      name: 'projects/test-project/locations/global/collections/default_collection/operations/create-eng-1',
+      done: false,
+    } as never);
+    vi.mocked(api.getDiscoveryOperation).mockResolvedValueOnce({
+      name: 'projects/test-project/locations/global/collections/default_collection/operations/create-eng-1',
+      done: true,
+    } as never);
+
+    const outcome = await runWithTimers(() =>
+      executeRestoreDiscovery(
+        {
+          collections: [
+            {
+              name: 'projects/p/locations/global/collections/default_collection',
+              displayName: 'Default Collection',
+              engines: [
+                {
+                  name: 'projects/p/locations/global/collections/default_collection/engines/eng-beta',
+                  displayName: 'Beta App',
+                  solutionType: 'SOLUTION_TYPE_SEARCH',
+                } as AppEngine,
+              ],
+            } as Collection,
+          ],
+        },
+        apiConfig,
+        noopLog,
+        vi.fn()
+      )
+    );
+
+    expect(outcome.failed).toHaveLength(0);
+    expect(api.getDiscoveryOperation).toHaveBeenCalledWith(
+      'projects/test-project/locations/global/collections/default_collection/operations/create-eng-1',
+      expect.objectContaining({ appId: 'eng-beta' }),
+      'v1beta'
+    );
   });
 });
 

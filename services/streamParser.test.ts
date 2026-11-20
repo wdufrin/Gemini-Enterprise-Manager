@@ -132,6 +132,50 @@ describe('JsonStreamParser', () => {
     expect(onError).toHaveBeenCalled();
     expect(results).toEqual([{ valid: true }]);
   });
+
+  it('surfaces an explicit error via onError when flush() encounters a truncated trailing JSON object (negative case)', () => {
+    const onError = vi.fn();
+    const parser = new JsonStreamParser({ onError });
+
+    const partial = parser.feed('{"ok": true}\n{"truncated": "incomplete value');
+    expect(partial).toEqual([{ ok: true }]);
+    expect(onError).not.toHaveBeenCalled();
+
+    const flushed = parser.flush();
+    expect(flushed).toEqual([]);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0].message).toMatch(/Truncated JSON object/i);
+    expect(onError.mock.calls[0][1]).toBe('{"truncated": "incomplete value');
+    expect(parser.getBuffer()).toBe('');
+  });
+
+  it('surfaces malformed non-brace trailing payload on flush() instead of silently dropping it', () => {
+    const onError = vi.fn();
+    const parser = new JsonStreamParser({ onError });
+
+    parser.feed('invalid-trailing-token');
+    const flushed = parser.flush();
+    expect(flushed).toEqual([]);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][1]).toBe('invalid-trailing-token');
+    expect(parser.getBuffer()).toBe('');
+  });
+
+  it('parses multi-line SSE data: payloads cleanly even when split across chunks', () => {
+    const onError = vi.fn();
+    const parser = new JsonStreamParser({ onError });
+
+    const chunk1 = 'event: message\ndata: {\ndata:   "answer": "hello",';
+    const chunk2 = '\ndata:   "nested": {"step": 2}\ndata: }\n\ndata: [DONE]\n\n';
+
+    const res1 = parser.feed(chunk1);
+    expect(res1).toEqual([]);
+    const res2 = parser.feed(chunk2);
+    expect(res2).toEqual([{ answer: 'hello', nested: { step: 2 } }]);
+    const flushed = parser.flush();
+    expect(flushed).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  });
 });
 
 describe('parseJsonStream', () => {
@@ -180,5 +224,25 @@ describe('parseJsonStream', () => {
     // Stream cancelled after first item
     expect(onObject).toHaveBeenCalledTimes(1);
     expect(onObject).toHaveBeenCalledWith({ step: 1 });
+  });
+
+  it('invokes onError when a ReadableStream closes mid-JSON object (truncated final frame)', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(encoder.encode('data: {"step": 1}\n\n'));
+        ctrl.enqueue(encoder.encode('data: {"step": 2, "text": "cut off'));
+        ctrl.close();
+      },
+    });
+
+    const onObject = vi.fn();
+    const onError = vi.fn();
+    await parseJsonStream(stream, onObject, { onError });
+
+    expect(onObject).toHaveBeenCalledTimes(1);
+    expect(onObject).toHaveBeenCalledWith({ step: 1 });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0].message).toMatch(/Truncated JSON/i);
   });
 });

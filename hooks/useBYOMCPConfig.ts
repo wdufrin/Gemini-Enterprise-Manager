@@ -303,7 +303,7 @@ export function useBYOMCPConfig({
     const desc = actionParams.mcp_server_description || '';
     const inst = actionParams.mcp_agent_instructions || '';
     const uri = actionParams.instance_uri || params.instance_uri || '';
-    const aType = actionParams.auth_type || 'OAUTH';
+    const aType = actionParams.auth_type === 'NONE' ? 'NO_AUTH' : (actionParams.auth_type || 'OAUTH');
     const sc = actionParams.scopes || '';
     const aUri = actionParams.auth_uri || '';
     const tUri = actionParams.token_uri || '';
@@ -375,9 +375,15 @@ export function useBYOMCPConfig({
       }
 
       if (!useAutoUpdateMask && customUpdateMask.trim()) {
+        // Never allow OUTPUT_ONLY `dynamic_tools` in updateMask
+        const filteredCustomMask = customUpdateMask
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => Boolean(s) && s !== 'dynamic_tools' && !s.startsWith('dynamic_tools.'));
         return {
           targetedPayload: parsed || {},
-          computedUpdateMask: customUpdateMask.split(',').map((s) => s.trim()).filter(Boolean),
+          computedUpdateMask:
+            filteredCustomMask.length > 0 ? filteredCustomMask : ['action_config.action_params'],
         };
       }
 
@@ -600,8 +606,9 @@ export function useBYOMCPConfig({
 
     // 2. Dynamic Tools (via bap_config.enabled_actions; dynamic_tools itself is OUTPUT_ONLY)
     if (toolsChanged) {
-      masks.push('bap_config');
+      masks.push('bap_config.enabled_actions');
       payload.bapConfig = {
+        ...(connector?.bapConfig || {}),
         enabledActions: dynamicTools.filter((t) => t.enabled).map((t) => t.name),
       };
     }
@@ -1107,6 +1114,9 @@ export function useBYOMCPConfig({
       if (editorMode === 'json' && rawJsonText) {
         const parsedJson = JSON.parse(rawJsonText) as Record<string, unknown>;
         payloadToSend = { ...parsedJson };
+        // `dynamicTools` / `dynamic_tools` is OUTPUT_ONLY on DataConnector; never send it in PATCH payloads
+        delete payloadToSend.dynamicTools;
+        delete payloadToSend.dynamic_tools;
         const rawActionConfig = payloadToSend.actionConfig as
           | { actionParams?: Record<string, unknown> }
           | undefined;

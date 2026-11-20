@@ -56,6 +56,7 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
         schemaValidationReport,
         brokenViews,
         stubViews,
+        showSamplePreview,
         installedViews,
         installedViewsMap,
         tableNames,
@@ -79,6 +80,8 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
         handleCreateView,
         handleDropView,
         handleRepairAllBrokenViews,
+        retryFailedQueries,
+        setShowSamplePreview,
         validateSchemasAndViews,
         setSchemaValidationReport,
         setSelectedCategory,
@@ -532,29 +535,66 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                     </div>
                 )}
 
-                {dataSourceMode !== 'tables' && brokenViews.size > 0 && (
-                    <div className="mt-4 p-3.5 bg-amber-950/40 border border-amber-800/80 rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-amber-200">
-                        <div className="flex items-center gap-3">
-                            <svg className="w-5 h-5 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                            </svg>
-                            <div>
-                                <p className="text-xs font-semibold text-white">
-                                    {brokenViews.size} BigQuery view{brokenViews.size > 1 ? 's have' : ' has'} schema errors in BigQuery
-                                </p>
-                                <p className="text-[11px] text-amber-300/80 mt-0.5">
-                                    Click repair to deploy updated view definitions with tool call argument extraction.
-                                </p>
+                {brokenViews.size > 0 && (
+                    <div
+                        role="alert"
+                        data-testid="operational-query-error-banner"
+                        className="mt-4 p-3.5 bg-rose-950/50 border border-rose-800/80 rounded-lg space-y-2.5 text-rose-100"
+                    >
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                            <div className="flex items-start gap-3">
+                                <svg className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                </svg>
+                                <div>
+                                    <p className="text-xs font-semibold text-white">
+                                        {dataSourceMode === 'tables'
+                                            ? `${brokenViews.size} BigQuery Main Table ${brokenViews.size > 1 ? 'queries' : 'query'} failed`
+                                            : `${brokenViews.size} BigQuery view${brokenViews.size > 1 ? 's' : ''} returned errors`}
+                                    </p>
+                                    <p className="text-[11px] text-rose-200/90 mt-0.5">
+                                        {showSamplePreview
+                                            ? 'Opt-in Sample Preview is active for failed feeds. Live BigQuery metrics are unavailable until errors are resolved.'
+                                            : 'Live BigQuery metrics could not be loaded. Simulated fallback data is suppressed so errors are never masked.'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => void retryFailedQueries()}
+                                    disabled={liveDataLoading || operatingViewId !== null}
+                                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-white text-xs font-semibold rounded border border-gray-600 transition-colors disabled:opacity-50"
+                                >
+                                    Retry Queries
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid="toggle-sample-preview-btn"
+                                    onClick={() => setShowSamplePreview((prev) => !prev)}
+                                    className="px-3 py-1.5 bg-gray-900 hover:bg-gray-800 text-amber-300 text-xs font-semibold rounded border border-amber-700/70 transition-colors"
+                                >
+                                    {showSamplePreview ? 'Hide Sample Preview' : 'Preview Sample Data'}
+                                </button>
+                                {dataSourceMode !== 'tables' && (
+                                    <button
+                                        type="button"
+                                        disabled={operatingViewId !== null}
+                                        onClick={handleRepairAllBrokenViews}
+                                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded shadow transition-colors disabled:opacity-50"
+                                    >
+                                        {operatingViewId === 'all' ? 'Repairing Views...' : 'Repair All Views'}
+                                    </button>
+                                )}
                             </div>
                         </div>
-                        <button
-                            type="button"
-                            disabled={operatingViewId !== null}
-                            onClick={handleRepairAllBrokenViews}
-                            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded shadow transition-colors shrink-0 disabled:opacity-50"
-                        >
-                            {operatingViewId === 'all' ? 'Repairing Views...' : 'Repair All Views'}
-                        </button>
+                        <ul className="space-y-1 text-[11px] font-mono bg-black/30 rounded p-2.5 border border-rose-900/60">
+                            {Array.from(brokenViews.entries()).map(([vId, msg]) => (
+                                <li key={vId} className="text-rose-200 break-all">
+                                    <strong className="text-white">{vId}:</strong> {msg}
+                                </li>
+                            ))}
+                        </ul>
                     </div>
                 )}
             </div>
@@ -691,9 +731,8 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                     <IndividualViewDetail
                         viewId={activeViewId}
                         data={
-                            brokenViews.has(activeViewId) &&
-                            (!viewRows[activeViewId] || viewRows[activeViewId].length === 0)
-                                ? FALLBACK_SNAPSHOT.rows[activeViewId] || []
+                            brokenViews.has(activeViewId)
+                                ? (showSamplePreview ? FALLBACK_SNAPSHOT.rows[activeViewId] || [] : [])
                                 : viewRows[activeViewId] ||
                                   (isViewLive(activeViewId)
                                       ? []

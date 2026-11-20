@@ -282,7 +282,7 @@ export function useOperationalDashboardState({
     const brokenViewsRef = useRef<Map<string, string>>(new Map());
     const [stubViews, setStubViews] = useState<Set<string>>(new Set());
     const stubViewsRef = useRef<Set<string>>(new Set());
-    const autoRepairedViewsRef = useRef<Set<string>>(new Set());
+    const [showSamplePreview, setShowSamplePreview] = useState<boolean>(false);
 
     const executeBigQueryWithPolling = useCallback(
         async (targetProject: string, query: string): Promise<BigQueryQueryResponse> => {
@@ -421,7 +421,7 @@ export function useOperationalDashboardState({
         brokenViewsRef.current = new Map();
         setStubViews(new Set());
         stubViewsRef.current = new Set();
-        autoRepairedViewsRef.current = new Set();
+        setShowSamplePreview(false);
         setSchemaValidationReport(null);
     }, [datasetId]);
 
@@ -502,6 +502,7 @@ export function useOperationalDashboardState({
         setViewRows({});
         brokenViewsRef.current = new Map();
         setBrokenViews(new Map());
+        setShowSamplePreview(false);
         setActionMessage((prev) =>
             prev?.text.startsWith('Demo / Unprovisioned') ? null : prev
         );
@@ -512,15 +513,6 @@ export function useOperationalDashboardState({
             const viewDef = OPERATIONAL_VIEWS[targetViewId];
             if (!viewDef || !projectId || !datasetId) {
                 return { usedEmptyFallback: false };
-            }
-
-            // Ensure upstream view exists when creating v_user_connector_usage_30d
-            if (
-                targetViewId === 'v_user_connector_usage_30d' &&
-                !installedViews.has('v_user_connector_usage') &&
-                !tableNames.has('v_user_connector_usage')
-            ) {
-                await executeCreateViewWithFallback('v_user_connector_usage');
             }
 
             const runDdlQuery = async (ddlSql: string) => {
@@ -592,32 +584,25 @@ export function useOperationalDashboardState({
         [projectId, datasetId, installedViews, tableNames]
     );
 
-    const queryViewWithAutoRepair = useCallback(
-        async (viewId: string, querySql: string, fallbackQuerySql?: string): Promise<BigQueryQueryResponse> => {
+    /**
+     * Executes a read-only BigQuery query against a view. Never silently mutates production
+     * BigQuery views via `CREATE OR REPLACE VIEW` during reads; if a view has schema drift,
+     * falls back only to a read-only legacy SELECT (if supplied) or surfaces the error in
+     * `brokenViews` so an administrator can explicitly trigger repair.
+     */
+    const queryViewReadOnly = useCallback(
+        async (_viewId: string, querySql: string, fallbackQuerySql?: string): Promise<BigQueryQueryResponse> => {
             try {
                 return await executeBigQueryWithPolling(projectId, querySql);
             } catch (initialErr) {
                 const initialMsg = toErrorMessage(initialErr);
-                if (isViewSchemaError(initialMsg) && !autoRepairedViewsRef.current.has(viewId)) {
-                    autoRepairedViewsRef.current.add(viewId);
-                    try {
-                        await executeCreateViewWithFallback(viewId);
-                        return await executeBigQueryWithPolling(projectId, querySql);
-                    } catch {
-                        // Auto-repair failed (e.g., read-only IAM permissions); try legacy fallbackQuerySql if available
-                        if (fallbackQuerySql && fallbackQuerySql !== querySql) {
-                            return await executeBigQueryWithPolling(projectId, fallbackQuerySql);
-                        }
-                        throw initialErr;
-                    }
-                }
                 if (isViewSchemaError(initialMsg) && fallbackQuerySql && fallbackQuerySql !== querySql) {
                     return await executeBigQueryWithPolling(projectId, fallbackQuerySql);
                 }
                 throw initialErr;
             }
         },
-        [projectId, executeBigQueryWithPolling, executeCreateViewWithFallback]
+        [projectId, executeBigQueryWithPolling]
     );
 
     const queryOperationalSource = useCallback(
@@ -645,7 +630,7 @@ export function useOperationalDashboardState({
                     throw directErr;
                 }
             }
-            return queryViewWithAutoRepair(viewId, querySql, fallbackQuerySql);
+            return queryViewReadOnly(viewId, querySql, fallbackQuerySql);
         },
         [
             dataSourceMode,
@@ -654,7 +639,7 @@ export function useOperationalDashboardState({
             projectId,
             tableNames,
             executeBigQueryWithPolling,
-            queryViewWithAutoRepair
+            queryViewReadOnly
         ]
     );
 
@@ -1397,6 +1382,15 @@ export function useOperationalDashboardState({
         }
     };
 
+    const retryFailedQueries = useCallback(async () => {
+        brokenViewsRef.current = new Map();
+        setBrokenViews(new Map());
+        await fetchLiveData();
+        if (activeViewId !== 'overview') {
+            await fetchViewRows(activeViewId);
+        }
+    }, [fetchLiveData, fetchViewRows, activeViewId]);
+
     const isViewLive = useCallback(
         (viewId: string): boolean => {
             if (brokenViews.has(viewId)) return false;
@@ -1415,31 +1409,65 @@ export function useOperationalDashboardState({
     const isAiChoicesLive = isViewLive('v_consolidated_ai_choices');
     const isFeedbackLive = isViewLive('v_agent_feedback');
 
+    const isUserActivityBroken = brokenViews.has('v_consolidated_user_activity');
+    const isGenAiTelemetryBroken = brokenViews.has('v_gemini_genai_telemetry');
+    const isConnectorUsageBroken =
+        brokenViews.has('v_user_connector_usage_30d') || brokenViews.has('v_user_connector_usage');
+    const isAiChoicesBroken = brokenViews.has('v_consolidated_ai_choices');
+    const isFeedbackBroken = brokenViews.has('v_agent_feedback');
+    const hasQueryErrors = brokenViews.size > 0;
+
+    const shouldShowMockForFeed = (isLive: boolean, isBroken: boolean): boolean => {
+        if (isLive) return false;
+        // Never silently substitute FALLBACK_SNAPSHOT mock metrics when BigQuery returns an error
+        // (403/429/SQL failure) unless the user explicitly clicked opt-in sample preview.
+        if (isBroken) return showSamplePreview;
+        return true;
+    };
+
     const unprovisionedOverviewFeeds = useMemo(() => {
         const missing: string[] = [];
-        if (!isUserActivityLive) missing.push('User Activity');
-        if (!isGenAiTelemetryLive) missing.push('GenAI Telemetry');
-        if (!isConnectorUsageLive) missing.push('Connector Usage');
-        if (!isAiChoicesLive) missing.push('AI Finish Reasons');
-        if (!isFeedbackLive) missing.push('Agent Feedback');
+        if (!isUserActivityLive && !isUserActivityBroken) missing.push('User Activity');
+        if (!isGenAiTelemetryLive && !isGenAiTelemetryBroken) missing.push('GenAI Telemetry');
+        if (!isConnectorUsageLive && !isConnectorUsageBroken) missing.push('Connector Usage');
+        if (!isAiChoicesLive && !isAiChoicesBroken) missing.push('AI Finish Reasons');
+        if (!isFeedbackLive && !isFeedbackBroken) missing.push('Agent Feedback');
         return missing;
-    }, [isUserActivityLive, isGenAiTelemetryLive, isConnectorUsageLive, isAiChoicesLive, isFeedbackLive]);
+    }, [
+        isUserActivityLive,
+        isUserActivityBroken,
+        isGenAiTelemetryLive,
+        isGenAiTelemetryBroken,
+        isConnectorUsageLive,
+        isConnectorUsageBroken,
+        isAiChoicesLive,
+        isAiChoicesBroken,
+        isFeedbackLive,
+        isFeedbackBroken
+    ]);
 
     const isUsingFallbackData =
         !datasetId ||
         unprovisionedOverviewFeeds.length > 0 ||
-        (activeViewId !== 'overview' && !isViewLive(activeViewId));
+        (showSamplePreview && hasQueryErrors) ||
+        (activeViewId !== 'overview' && !isViewLive(activeViewId) && !brokenViews.has(activeViewId));
 
     const fallbackDataNotice = useMemo<string | null>(() => {
         if (!isUsingFallbackData) return null;
         if (!datasetId) {
             return 'Demo / Unprovisioned Telemetry Notice: No BigQuery log sink dataset is configured. Displaying simulated FALLBACK_SNAPSHOT demo data — not live production telemetry.';
         }
-        if (activeViewId !== 'overview' && !isViewLive(activeViewId)) {
+        if (activeViewId !== 'overview' && !isViewLive(activeViewId) && !brokenViews.has(activeViewId)) {
             return `Demo / Unprovisioned Telemetry Notice: \`${datasetId}.${activeViewId}\` is not provisioned in BigQuery. Displaying simulated FALLBACK_SNAPSHOT demo data — not live production telemetry.`;
         }
-        return `Demo / Unprovisioned Telemetry Notice: Unprovisioned BigQuery feeds (${unprovisionedOverviewFeeds.join(', ')}) in \`${datasetId}\` are displaying simulated FALLBACK_SNAPSHOT demo data rather than live production telemetry.`;
-    }, [isUsingFallbackData, datasetId, activeViewId, isViewLive, unprovisionedOverviewFeeds]);
+        if (unprovisionedOverviewFeeds.length > 0) {
+            return `Demo / Unprovisioned Telemetry Notice: Unprovisioned BigQuery feeds (${unprovisionedOverviewFeeds.join(', ')}) in \`${datasetId}\` are displaying simulated FALLBACK_SNAPSHOT demo data rather than live production telemetry.`;
+        }
+        if (showSamplePreview && hasQueryErrors) {
+            return `Sample Preview Enabled: Displaying opt-in simulated FALLBACK_SNAPSHOT data for failed BigQuery queries in \`${datasetId}\` — not live production telemetry.`;
+        }
+        return null;
+    }, [isUsingFallbackData, datasetId, activeViewId, isViewLive, brokenViews, unprovisionedOverviewFeeds, showSamplePreview, hasQueryErrors]);
 
     const hasZeroLiveSources =
         !datasetId ||
@@ -1460,28 +1488,66 @@ export function useOperationalDashboardState({
         }
     }, [hasZeroLiveSources, fallbackDataNotice, isUsingFallbackData]);
 
-    const dailyActivityData = isUserActivityLive ? liveData.dailyActivity || [] : FALLBACK_SNAPSHOT.dailyActivity;
-    const agentPopularityData = isUserActivityLive ? liveData.agentPopularity || [] : FALLBACK_SNAPSHOT.agentPopularity;
-    const genaiTokensData = isGenAiTelemetryLive ? liveData.genaiTokens || [] : FALLBACK_SNAPSHOT.genaiTelemetryTokens;
-    const toolInvocationsData = isGenAiTelemetryLive ? liveData.toolInvocations || [] : FALLBACK_SNAPSHOT.toolInvocations;
-    const connectorUsageData = isConnectorUsageLive ? liveData.connectorUsage || [] : FALLBACK_SNAPSHOT.connectorUsage30d;
-    const topConnectorUsersData = isConnectorUsageLive ? liveData.topConnectorUsers || [] : FALLBACK_SNAPSHOT.topConnectorUsers;
-    const aiChoicesData = isAiChoicesLive ? liveData.aiChoices || [] : FALLBACK_SNAPSHOT.aiFinishReasons;
-    const agentFeedbackData = isFeedbackLive ? liveData.feedback || [] : FALLBACK_SNAPSHOT.agentFeedback;
+    const dailyActivityData = isUserActivityLive
+        ? liveData.dailyActivity || []
+        : shouldShowMockForFeed(isUserActivityLive, isUserActivityBroken)
+            ? FALLBACK_SNAPSHOT.dailyActivity
+            : [];
+    const agentPopularityData = isUserActivityLive
+        ? liveData.agentPopularity || []
+        : shouldShowMockForFeed(isUserActivityLive, isUserActivityBroken)
+            ? FALLBACK_SNAPSHOT.agentPopularity
+            : [];
+    const genaiTokensData = isGenAiTelemetryLive
+        ? liveData.genaiTokens || []
+        : shouldShowMockForFeed(isGenAiTelemetryLive, isGenAiTelemetryBroken)
+            ? FALLBACK_SNAPSHOT.genaiTelemetryTokens
+            : [];
+    const toolInvocationsData = isGenAiTelemetryLive
+        ? liveData.toolInvocations || []
+        : shouldShowMockForFeed(isGenAiTelemetryLive, isGenAiTelemetryBroken)
+            ? FALLBACK_SNAPSHOT.toolInvocations
+            : [];
+    const connectorUsageData = isConnectorUsageLive
+        ? liveData.connectorUsage || []
+        : shouldShowMockForFeed(isConnectorUsageLive, isConnectorUsageBroken)
+            ? FALLBACK_SNAPSHOT.connectorUsage30d
+            : [];
+    const topConnectorUsersData = isConnectorUsageLive
+        ? liveData.topConnectorUsers || []
+        : shouldShowMockForFeed(isConnectorUsageLive, isConnectorUsageBroken)
+            ? FALLBACK_SNAPSHOT.topConnectorUsers
+            : [];
+    const aiChoicesData = isAiChoicesLive
+        ? liveData.aiChoices || []
+        : shouldShowMockForFeed(isAiChoicesLive, isAiChoicesBroken)
+            ? FALLBACK_SNAPSHOT.aiFinishReasons
+            : [];
+    const agentFeedbackData = isFeedbackLive
+        ? liveData.feedback || []
+        : shouldShowMockForFeed(isFeedbackLive, isFeedbackBroken)
+            ? FALLBACK_SNAPSHOT.agentFeedback
+            : [];
 
     const totalInteractions = useMemo(() => {
         if (isUserActivityLive) {
             return (liveData.dailyActivity || []).reduce((acc, curr) => acc + (curr.count || 0), 0);
         }
+        if (isUserActivityBroken && !showSamplePreview) {
+            return 0;
+        }
         return FALLBACK_SNAPSHOT.overviewKpis.totalInteractions;
-    }, [isUserActivityLive, liveData.dailyActivity]);
+    }, [isUserActivityLive, isUserActivityBroken, showSamplePreview, liveData.dailyActivity]);
 
     const totalTelemetry = useMemo(() => {
         if (isGenAiTelemetryLive) {
             return (liveData.genaiTokens || []).reduce((acc, curr) => acc + (curr.inferenceCount || curr.calls || 0), 0);
         }
+        if (isGenAiTelemetryBroken && !showSamplePreview) {
+            return 0;
+        }
         return FALLBACK_SNAPSHOT.overviewKpis.totalTelemetry;
-    }, [isGenAiTelemetryLive, liveData.genaiTokens]);
+    }, [isGenAiTelemetryLive, isGenAiTelemetryBroken, showSamplePreview, liveData.genaiTokens]);
 
     const tokensTrackedStr = useMemo(() => {
         if (isGenAiTelemetryLive) {
@@ -1493,15 +1559,21 @@ export function useOperationalDashboardState({
             if (sum >= 1_000) return `${(sum / 1_000).toFixed(1)}K`;
             return sum.toLocaleString();
         }
+        if (isGenAiTelemetryBroken && !showSamplePreview) {
+            return 'Error';
+        }
         return '35.7M';
-    }, [isGenAiTelemetryLive, liveData.genaiTokens]);
+    }, [isGenAiTelemetryLive, isGenAiTelemetryBroken, showSamplePreview, liveData.genaiTokens]);
 
     const activeConnectorsCount = useMemo(() => {
         if (isConnectorUsageLive) {
             return (liveData.connectorUsage || []).length;
         }
+        if (isConnectorUsageBroken && !showSamplePreview) {
+            return 0;
+        }
         return FALLBACK_SNAPSHOT.overviewKpis.activeConnectors;
-    }, [isConnectorUsageLive, liveData.connectorUsage]);
+    }, [isConnectorUsageLive, isConnectorUsageBroken, showSamplePreview, liveData.connectorUsage]);
 
     return {
         activeViewId,
@@ -1521,6 +1593,8 @@ export function useOperationalDashboardState({
         schemaValidationReport,
         brokenViews,
         stubViews,
+        hasQueryErrors,
+        showSamplePreview,
         installedViews,
         installedViewsMap,
         tableNames,
@@ -1548,6 +1622,8 @@ export function useOperationalDashboardState({
         handleCreateView,
         handleDropView,
         handleRepairAllBrokenViews,
+        retryFailedQueries,
+        setShowSamplePreview,
         validateSchemasAndViews,
         setSchemaValidationReport,
         fetchViewRows,

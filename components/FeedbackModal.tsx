@@ -23,7 +23,7 @@ import { useToast } from '../context/ToastContext';
 export const GITHUB_ISSUES_NEW_URL =
   'https://github.com/wdufrin/Gemini-Enterprise-Manager/issues/new';
 
-export const APP_VERSION = 'v0.1002.355';
+export const APP_VERSION = 'v0.1120.405';
 
 export type FeedbackCategory = 'bug' | 'enhancement' | 'feedback';
 

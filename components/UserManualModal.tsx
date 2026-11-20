@@ -27,7 +27,7 @@ interface UserManualModalProps {
 
 /**
  * UserManualModal delegates directly to the comprehensive, searchable
- * UserGuideModal containing the complete 18-tab administrator manual.
+ * UserGuideModal containing the complete 17-module administrator manual.
  */
 const UserManualModal: React.FC<UserManualModalProps> = ({
   isOpen,

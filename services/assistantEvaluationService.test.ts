@@ -32,6 +32,7 @@ import {
   diagnoseSkillPerformanceAndMistakes,
   evaluateThirdPartyConnectorForSkill,
   detectSkillAndInstructionConflicts,
+  resolveVertexAiLocation,
 } from './assistantEvaluationService';
 import * as api from './apiService';
 import { AppEngine, Assistant, Agent, Config, DataStore, DataConnector } from '../types';
@@ -2705,6 +2706,154 @@ describe('assistantEvaluationService', () => {
         (f) => f.id === 'skills-conflict-with-assistant-instructions',
       );
       expect(conflict?.summary).toContain('confluence');
+    });
+  });
+
+  describe('DRZ Vertex AI Routing, Active Model Chain & Legacy Model Classification', () => {
+    it.each([
+      ['global', 'us-central1'],
+      ['us', 'us-central1'],
+      ['eu', 'europe-west4'],
+      ['ca', 'northamerica-northeast1'],
+      ['br', 'southamerica-east1'],
+      ['europe-west2', 'europe-west2'],
+      ['asia-northeast1', 'asia-northeast1'],
+      ['sg', 'asia-southeast1'],
+      ['in', 'asia-south1'],
+      ['au', 'australia-southeast1'],
+      ['', 'us-central1'],
+      [undefined, 'us-central1'],
+    ])('maps Discovery Engine location %s to Vertex AI region %s', (input, expected) => {
+      expect(resolveVertexAiLocation(input)).toBe(expected);
+    });
+
+    it('routes Vertex Gemini synthesis to v1 endpoint with gemini-3.8-flash and falls back to gemini-3.5-flash on DRZ region', async () => {
+      vi.mocked(api.gapiRequest)
+        .mockRejectedValueOnce(new Error('404 NOT_FOUND: gemini-3.8-flash unavailable'))
+        .mockResolvedValueOnce({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      displayName: 'Tailored Router Skill',
+                      description: 'Routes Jira and Confluence queries accurately.',
+                      instruction: '## Purpose\nRoute queries.',
+                      sampleQueries: ['Find P1 bugs in Jira'],
+                      rationale: 'Avoids fan-out.',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+
+      const template = {
+        id: 'skill-1',
+        skillIdSuggestion: 'tailored-router',
+        displayName: 'Router',
+        description: 'Base description',
+        instruction: 'Base instruction',
+        rationale: 'Base rationale',
+        targetSources: ['jira_prod'],
+        sampleQueries: ['Find bugs'],
+      };
+
+      const result = await synthesizeSkillWithGemini(
+        template,
+        [],
+        ['HR Policies & Benefits', 'IT Engineering Runbooks'],
+        { ...baseConfig, appLocation: 'ca' },
+      );
+
+      expect(result.displayName).toBe('Tailored Router Skill');
+      expect(api.gapiRequest).toHaveBeenCalledTimes(2);
+      const firstUrl = vi.mocked(api.gapiRequest).mock.calls[0][0] as string;
+      const secondUrl = vi.mocked(api.gapiRequest).mock.calls[1][0] as string;
+      expect(firstUrl).toBe(
+        'https://northamerica-northeast1-aiplatform.googleapis.com/v1/projects/123456/locations/northamerica-northeast1/publishers/google/models/gemini-3.8-flash:generateContent',
+      );
+      expect(secondUrl).toBe(
+        'https://northamerica-northeast1-aiplatform.googleapis.com/v1/projects/123456/locations/northamerica-northeast1/publishers/google/models/gemini-3.5-flash:generateContent',
+      );
+      expect(firstUrl).not.toContain('v1beta1');
+      expect(firstUrl).not.toContain('gemini-2.5');
+    });
+
+    it('rejects explicitly when all Vertex AI models fail during synthesis (negative case)', async () => {
+      vi.mocked(api.gapiRequest).mockRejectedValue(new Error('403 PERMISSION_DENIED'));
+      const template = {
+        id: 'skill-1',
+        skillIdSuggestion: 'tailored-router',
+        displayName: 'Router',
+        description: 'Base description',
+        instruction: 'Base instruction',
+        rationale: 'Base rationale',
+        targetSources: ['jira_prod'],
+        sampleQueries: ['Find bugs'],
+      };
+      await expect(
+        synthesizeSkillWithGemini(
+          template,
+          [],
+          ['HR Policies & Benefits'],
+          { ...baseConfig, appLocation: 'sg' },
+        ),
+      ).rejects.toThrow(/403 PERMISSION_DENIED/);
+      expect(vi.mocked(api.gapiRequest).mock.calls[0][0]).toContain(
+        'https://asia-southeast1-aiplatform.googleapis.com/v1/',
+      );
+    });
+
+    it('does NOT falsely flag active GA gemini-2.5-flash-image as legacy, while flagging retired gemini-2.5/2.0/1.5 text models', () => {
+      const reportWithActiveImage = evaluateAssistantData({
+        engine: {
+          ...baseEngine,
+          modelConfigs: {
+            'gemini-2.5-flash-image': 'MODEL_ENABLED',
+            'gemini-3.8-flash': 'MODEL_ENABLED',
+          },
+        },
+        assistant: baseAssistant,
+        agents: [healthyOrgSkill],
+        config: baseConfig,
+        dataStores: sampleDataStores,
+      });
+
+      expect(
+        reportWithActiveImage.findings.find((f) => f.id === 'config-legacy-preview-models'),
+      ).toBeUndefined();
+
+      const reportWithRetiredModels = evaluateAssistantData({
+        engine: {
+          ...baseEngine,
+          modelConfigs: {
+            'gemini-2.5-pro': 'MODEL_ENABLED',
+            'gemini-2.5-flash': 'MODEL_ENABLED',
+            'gemini-2.5-flash-lite': 'MODEL_ENABLED',
+            'gemini-2.0-flash': 'MODEL_ENABLED',
+            'gemini-1.5-pro': 'MODEL_ENABLED',
+            'gemini-2.5-flash-image': 'MODEL_ENABLED',
+          },
+        },
+        assistant: baseAssistant,
+        agents: [healthyOrgSkill],
+        config: baseConfig,
+        dataStores: sampleDataStores,
+      });
+
+      const legacyFinding = reportWithRetiredModels.findings.find(
+        (f) => f.id === 'config-legacy-preview-models',
+      );
+      expect(legacyFinding).toBeDefined();
+      expect(legacyFinding?.currentValue).toContain('gemini-2.5-pro');
+      expect(legacyFinding?.currentValue).toContain('gemini-2.5-flash');
+      expect(legacyFinding?.currentValue).toContain('gemini-2.5-flash-lite');
+      expect(legacyFinding?.currentValue).toContain('gemini-2.0-flash');
+      expect(legacyFinding?.currentValue).toContain('gemini-1.5-pro');
+      expect(legacyFinding?.currentValue).not.toContain('gemini-2.5-flash-image');
     });
   });
 });

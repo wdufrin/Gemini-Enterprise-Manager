@@ -1,50 +1,50 @@
 # Chapter 3 — Security & Access
 
-**Who this chapter is for** — Administrators who decide *what an agent may do on a user's behalf*, *who may talk to an agent*, *what content is allowed through*, and *what gets recorded*. If you own the audit story for Gemini Enterprise, this is your chapter.
+**Who this chapter is for** — Administrators and security auditors who decide *what an agent may do on a user's behalf*, *who may invoke an agent*, *what content is allowed through*, and *what telemetry is recorded*.
+
+> [!NOTE]
+> **Sidebar layout (`v0.1120.405`):** In `components/Sidebar.tsx:349-389`, the first three modules in this chapter — **Authorizations**, **Agent Permissions**, and **Model Armor** — live under **Security & Governance** (alongside **App Config Audit**, covered in Chapter 4). **Observability** lives under **Operations & FinOps**, because BigQuery sink analytics and OpenTelemetry governance serve both telemetry monitoring and operational cost management.
 
 **What you'll be able to do**
 
-- Create, inspect, edit and delete Discovery Engine **Authorization** resources, and know exactly where the OAuth client secret travels.
-- Audit which humans, groups and service accounts can reach each agent across `global`, `us` and `eu` — and know precisely what this app can and cannot change.
-- Build a **Model Armor** safety template, attach it to an app, and tune thresholds without blocking your security team's own questions.
-- Stand up BigQuery-backed **Observability**, understand the 11 analytics views, and keep the query bill under control.
+- Create, inspect, load secrets into, edit, and safely delete Discovery Engine **Authorization** resources (`/authorizations?tab=credentials` and `?tab=wif-validator`), and understand client secret handling and bounded dependency scans.
+- Audit explicit and inherited Cloud IAM bindings per agent across `global`, `us`, and `eu` on **Agent Permissions** (`/permissions`), export exact role IDs via the standalone Python script, and understand ETag protection on writes.
+- Investigate Model Armor logs, tune **Exclusion Rules (`Preview`)** inline (including Vertex AI Gemini synthesis), create regional or global templates, configure project **Floor Settings**, and test live prompts/responses under **Model Armor** (`/model-armor?tab=logs`, `?tab=policies`, `?tab=floor_and_tester`).
+- Monitor BigQuery Log Router sinks on **Observability** (`/observability?tab=live`, `?tab=operational`, `?tab=policy`), accelerate high-scale dashboards (`gem_accel_user_activity`), inspect `P50 / P95 ms` trace latencies, query **Operational Analytics** with zero BigQuery writes via `Main Tables`, and govern agent OpenTelemetry coverage.
 
 **Before you start**
 
 | Prerequisite | Detail |
 |---|---|
-| Project ID or number | Set on the **GE Agent Manager** tab. Several tabs here render "Not set (configure on Agents page)" until you do. |
-| Enabled APIs | `discoveryengine.googleapis.com`, `cloudresourcemanager.googleapis.com`, `iam.googleapis.com`, `modelarmor.googleapis.com`, `logging.googleapis.com`, `bigquery.googleapis.com` |
-| Signed in | The app calls Google APIs **directly from your browser** with your own OAuth token. Everything you do here runs as *you*, not as a service account. |
-| Existing resources | At least one Discovery Engine engine ("app") with an assistant. Observability additionally needs a Cloud Logging **sink** that writes to BigQuery. |
+| Active GCP Project ID / Number | Set once in the top header project bar (`App.tsx:708-712`, `components/HeaderProjectInput.tsx`) or during onboarding; persists across all tabs. |
+| Enabled APIs | Required baseline: `discoveryengine.googleapis.com`, `cloudresourcemanager.googleapis.com`, `iam.googleapis.com`, `modelarmor.googleapis.com`, `logging.googleapis.com`, `bigquery.googleapis.com`. Optional enhancements: `secretmanager.googleapis.com` (**Load from Secret Manager** on Authorizations) and `aiplatform.googleapis.com` (**`✨ Smart Analyze with Gemini`** on Model Armor). |
+| Browser-direct auth | This app has **no backend**. Every call goes straight from your browser to `*.googleapis.com` using your signed-in OAuth bearer token (`services/api/core.ts:170-220`). Turn on **Settings & Debug → cURL Request History** (`components/Sidebar.tsx:498-518`) in the sidebar to inspect the last 50 outgoing calls (`context/GlobalDebugContext.tsx:52,62-97`). |
+| Existing resources | At least one Discovery Engine engine ("app") with an assistant. Observability additionally requires a Cloud Logging **Log Router sink** writing to BigQuery (or a Log Analytics `_AllLogs` linked dataset). |
 | IAM | See [Least-privilege IAM roles for this chapter](#least-privilege-iam-roles-for-this-chapter). |
-
-> [!IMPORTANT]
-> This app has **no backend**. Every request in this chapter is issued by your browser to `googleapis.com` using your signed-in identity ([core.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/core.ts#L158-L212)). There is no server-side audit trail of what the *console* did — only the normal Cloud Audit Logs of what *your user* did.
 
 ---
 
 ## At a glance
 
-Four tabs, four different layers of the same question: *is this safe?*
+Four modules covering four layers of security, access, safety filtering, and telemetry:
 
 ```mermaid
 graph TD
-    A["Authorizations<br/>(what the agent may do AS the user)"] --> E["Agent / Assistant"]
+    A["Authorizations<br/>(what an agent may do AS the user)"] --> E["Agent / Assistant"]
     B["Agent Permissions<br/>(who may invoke the agent) — READ ONLY"] -.audits.-> E
-    C["Model Armor<br/>(what content may pass)"] --> E
-    E --> D["Observability<br/>(what was recorded)"]
-    C -.writes verdicts.-> L["Cloud Logging"]
-    E -.writes activity.-> L
+    C["Model Armor<br/>(prompts, responses &amp; floor guardrails)"] --> E
+    E --> D["Observability<br/>(what was recorded &amp; latency)"]
+    C -.writes SanitizeOperation logs.-> L["Cloud Logging"]
+    E -.writes user_activity + gen_ai telemetry.-> L
     L --> D
 ```
 
-| Tab | Reads | Writes | Backing API |
-|---|---|---|---|
-| **Authorizations** | Yes | **Yes** — create / patch / delete | Discovery Engine `v1alpha` |
-| **Agent Permissions** | Yes | **No** — audit only | Cloud Resource Manager `v1` + Discovery Engine `v1alpha` |
-| **Model Armor** | Yes | **Partial** — create template, attach to assistant | Model Armor `v1` + Discovery Engine `v1alpha` |
-| **Observability** | Yes | **Yes** — creates and drops BigQuery views | Cloud Logging `v2` + BigQuery `v2` |
+| Module | Sidebar Group | Reads | Writes | Backing APIs |
+|---|---|---|---|---|
+| **Authorizations** | Security & Governance | Yes | **Yes** — create / patch / delete OAuth configs; reads Secret Manager versions on demand | Discovery Engine `v1alpha`, Secret Manager `v1`, IAM Workforce Pools (`WorkforcePoolValidator`) |
+| **Agent Permissions** | Security & Governance | Yes | **No** — read-only audit & CSV/Python export | Cloud Resource Manager `v1` + Discovery Engine `v1alpha` |
+| **Model Armor** | Security & Governance | Yes | **Yes** — create/clone templates, `PATCH` exclusion rules & metadata, update `floorSetting`, bind templates to assistants, run `:sanitizeUserPrompt` / `:sanitizeModelResponse`, optional Gemini clause synthesis | Model Armor `v1` (global + regional `rep.googleapis.com`), Discovery Engine `v1alpha`, Cloud Logging `v2`, Vertex AI `v1` (optional) |
+| **Observability** | Operations & FinOps | Yes | **Conditional** — zero-write in `Main Tables` mode; optional `CREATE/DROP VIEW` (`v_*`), opt-in `gem_accel_user_activity` materialization, and Option 2 agent `observabilityConfig` bulk `PATCH` | Cloud Logging `v2`, BigQuery `v2`, Discovery Engine `v1alpha` |
 
 ---
 
@@ -52,77 +52,55 @@ graph TD
 
 ### What it's for
 
-A Discovery Engine **Authorization** is a stored OAuth 2.0 client configuration. It lets an agent act *as the signed-in end user* against some other system — read their Gmail, list their Drive files, query their Jira, call a Google Cloud API on their behalf.
+A Discovery Engine **Authorization** (`serverSideOauth2`) stores an OAuth 2.0 client configuration so an agent can act *as the signed-in end user* against an external API (Google Workspace, Jira, ServiceNow, Salesforce, Microsoft Graph). It stores the client recipe — Client ID, Client Secret, Authorization URI, and Token URI — rather than per-user tokens; Gemini Enterprise conducts the end-user consent flow on first use and injects the resulting access token into the agent's tool context.
 
-You are not storing a token here. You are storing the *recipe* Gemini Enterprise uses to go get a token: which OAuth client to use, where to send the user to consent, and where to exchange the resulting code. When a user first hits an agent that needs it, they get a consent screen; after that, Gemini Enterprise injects their token into the agent's tool context.
-
-One Authorization can be reused by many agents. Deleting one breaks every agent that references it.
+One Authorization can be shared across many agents. Deleting one that is still bound breaks tool execution for every referencing agent.
 
 ### The screen, explained
 
-The tab has two views: a list and a form.
+**Header & ScopeBar** (`pages/AuthorizationsPage.tsx:554-588`):
+- Uses the unified **`PageHeader`** (title `Authorizations`, subtitle, **`Refresh`**, **`Cloud Console`**, and **`+ Create Authorization`**; switches to **`← Back to List`** in form mode).
+- Includes an embedded **`ScopeBar`** **`Region`** selector listing all 10 `GEMINI_ENTERPRISE_LOCATIONS` (`global`, `us`, `eu`, `ca`, `br`, `europe-west2`, `asia-northeast1`, `sg`, `in`, `au` from `utils/locations.ts:36-121`). Selecting a region sets the creation region and filters the visible table (`pages/AuthorizationsPage.tsx:513-521`); the background fetch always checks `Array.from(new Set(['global', 'us', 'eu', region]))` (`pages/AuthorizationsPage.tsx:165`).
 
-**Configuration panel** (top, always visible)
+**Sub-tabs** (`pages/AuthorizationsPage.tsx:591-604`, synced via `?tab=`):
 
-| Control | Behaviour |
-|---|---|
-| **Project ID / Number** | Read-only echo of the project set elsewhere. Shows `Not set (configure on Agents page)` when empty. |
-| **Region** | Dropdown: **Global**, **US (Multi-region)**, **EU (Multi-region)**. |
-| **Refresh Authorizations** | Re-runs the scan. Label flips to `Loading...`. |
+| Sub-tab | Route | Contents |
+|---|---|---|
+| **OAuth Credentials** | `/authorizations?tab=credentials` | Filterable table of discovered authorizations with live agent-dependency scan and CRUD actions. Shows filtered item count badge. |
+| **Workforce Pool Validator** | `/authorizations?tab=wif-validator` | Standalone `WorkforcePoolValidator` (`components/tools/WorkforcePoolValidator.tsx`) to verify `locations/{loc}/workforcePools/{pool_id}` existence/access for 3P IdP setups. |
 
-> [!NOTE]
-> The **Region** dropdown is a *display filter*, not a scope limiter. The page always calls `listAuthorizations` against all three locations — `global`, `us`, `eu` — on every refresh ([AuthorizationsPage.tsx:123-141](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AuthorizationsPage.tsx#L123-L141)) and then filters the table down to the selected one ([line 394](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AuthorizationsPage.tsx#L394)). New Authorizations, however, *are* created in the selected region.
-
-**Show Advanced Tools (Workforce Pool Validator)** — a link that expands a separate Workforce Identity Pool checker. Unrelated to OAuth Authorizations; useful when your users sign in via an external IdP.
-
-**Partial results banner** — if any of the three regions, or any collection / engine / assistant / agent listing fails, the page still renders what it got and shows a banner with the per-resource reason and HTTP status. It does not silently pretend the list is complete.
-
-**Authorization Resources table** ([AuthList.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthList.tsx#L64-L140))
-
-| Column | Contents |
-|---|---|
-| (checkbox) | Multi-select for bulk delete |
-| **Auth ID** | Last path segment of the resource name |
-| **Region** | `global` (blue pill) or the multi-region (green pill) |
-| **Client ID** | The OAuth client ID, or `N/A` |
-| **Used By Agent** | Live scan result — agent display names, `Scanning...`, or `Not in use` |
-| (actions) | **View** · **ADK Code** · **Edit** · **Delete** |
-
-Header buttons: **Create New Authorization** (green) and, once anything is ticked, **Delete Selected** (red) with an `N selected` counter.
+**Authorization Resources toolbar & table** (`components/authorizations/AuthList.tsx:104-419`):
+- **Inline search filter**: Filters rows client-side by Authorization ID, Client ID, or Authorization URI (`Filter by Authorization ID, Client ID, or URI...`, `lines 112-129`), with an `×` button and `Clear Filter` empty state (`lines 222-235`).
+- **`Columns` visibility menu**: Toggleable checkboxes for `Auth ID`, `Region`, `Client ID`, `Used By Agent`, and `Actions` (`lines 146-184`).
+- **`Delete Selected`**: Appears when one or more row checkboxes are ticked (`lines 133-143`).
+- **`Create New Authorization`**: Opens `AuthForm` in create mode (`lines 186-192`).
+- **One-click `Copy full Client ID`**: Inside the `Client ID` cell, copies the full un-truncated OAuth Client ID to clipboard (`lines 334-349`).
+- **Empty state**: When no resources exist in the selected region, displays `"No authorizations found for the provided project number."` with a **`+ Register First OAuth Authorization`** button (`lines 195-221`).
 
 > [!TIP]
-> The **Used By Agent** column is the single most valuable thing on this screen. Before you delete anything, make sure it says `Not in use`. The scan walks every collection → engine → assistant → agent in all three regions and matches both `agent.authorizations` and `agent.authorizationConfig.toolAuthorizations` ([AuthorizationsPage.tsx:231-248](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AuthorizationsPage.tsx#L231-L248)).
+> **Bounded Usage Scan (`default_collection`, Quota Guard, 90s Cache):** To populate **Used By Agent**, `AuthorizationsPage.tsx:185-289` walks `default_collection` only (deliberately skipping `DataConnector` collections, which never host App Engines) across `global`, `us`, `eu`, and the selected regional location. Concurrent calls are capped at `DEFAULT_BACKGROUND_CONCURRENCY = 2` via `mapWithQuotaLimit` (`utils/quotaGuard.ts:26,201-239`) with `AbortController` cleanup, `429`/`401` short-circuiting, and a **90-second** in-memory cache (`getOrLoadProjectAgentsUsage`, `PROJECT_AGENTS_USAGE_TTL_MS = 90_000`, `utils/quotaGuard.ts:29`, bypassed when you click **Refresh**). It matches both legacy `agent.authorizations` and modern `agent.authorizationConfig.toolAuthorizations` (`pages/AuthorizationsPage.tsx:310-315`). Any region/engine/assistant/agent error surfaces in `PartialResultsBanner` with its HTTP status.
 
-![The Authorizations tab, captured while the list is still loading. The Configuration panel shows the read-only **Project ID / Number** echo (here the project *number*, 123456789012), the **Region** dropdown set to *Global* with the helper text "Select the region where you want to manage authorizations.", and the refresh button in its `Loading...` state. Remember that this dropdown filters what the table displays -- the fetch underneath always covers global, us and eu. Below it sits the **Show Advanced Tools (Workforce Pool Validator)** link. The spinner marks where the Authorization Resources table renders once the tri-region fetch and the Used By Agent scan complete.](../assets/20-authorizations.png)
+![The Authorizations screen in v0.1120.405 under Security & Governance. PageHeader displays Refresh, Cloud Console, and + Create Authorization alongside an embedded Region ScopeBar set to global — Global Multi-Region. Beneath the OAuth Credentials (3) and Workforce Pool Validator sub-tabs, the Authorization Resources table shows the inline Search Filter, Columns visibility toggle, Create New Authorization button, and three global credentials (jira-oauth-prod, servicenow-oauth-prod, mcp-gateway-oauth) with Used By Agent status and View / ADK Code / Edit / Delete actions.](../assets/20-authorizations.png)
 
 ### How to: create an Authorization
 
-Before you touch this screen you need an OAuth client from the identity provider that owns the data.
+First register an OAuth web application client with your identity provider (`https://vertexaisearch.cloud.google.com/oauth-redirect` as Authorized Redirect URI for Google or Microsoft Entra ID).
 
-- **Google APIs** — Google Cloud console → **APIs & Services → Credentials → Create Credentials → OAuth client ID → Web application**. Add `https://vertexaisearch.cloud.google.com/oauth-redirect` as an Authorized redirect URI. Copy the client ID and client secret.
-- **Microsoft Entra ID** — Entra admin centre → **App registrations → New registration**. Add the same redirect URI as a Web platform. Copy the **Application (client) ID**, the **Directory (tenant) ID**, and create a **Client secret** under *Certificates & secrets*.
-
-Then:
-
-1. Click **Create New Authorization**.
-2. Enter the **Authorization ID** — a short unique ID such as `gmail-delegation`. (You may paste a full resource name; only the last segment is used.)
-3. Choose a **Provider**: **Google** or **Microsoft Entra ID**. This prefills sensible scopes and token URI.
-4. For Microsoft only, enter the **Tenant ID**. The **OAuth Token URI** updates itself to `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`.
-5. Paste the **OAuth 2.0 Client ID**.
-6. Paste the **OAuth 2.0 Client Secret**. The field is masked. Read the warning below before you do this on a shared screen.
-7. Set **OAuth 2.0 Scopes** as a **comma-separated** list. Hover the `i` icon for common Google scopes.
-8. Leave **OAuth Redirect URI** at `https://vertexaisearch.cloud.google.com/oauth-redirect` unless your IdP requires otherwise.
-9. Leave **Auto-generate Auth URI** ticked. The **Authorization URI** field builds itself from provider + client ID + redirect URI + scopes. Untick it only if you need a URI this app cannot express.
-10. Check the **cURL Command Preview** on the right — it mirrors exactly what will be sent.
-11. Click **Create**.
-
-**Expected result:** you return to the list and it refreshes. Your new Authorization appears under the region you had selected, with `Not in use` in the last column until you attach it to an agent.
+1. Click **`+ Create Authorization`** (or **`Create New Authorization`**). All identity fields start empty (`authId: ''`, `oauthClientId: ''`, `oauthClientSecret: ''` in `components/authorizations/AuthForm.tsx:33-43`).
+2. Enter **Authorization ID** (a unique short ID such as `gmail-delegation`; full paths are stripped to the last segment, `line 383`).
+3. Pick **Provider**: **Google** or **Microsoft Entra ID** (and **Tenant ID** for Microsoft, which sets `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`).
+4. Enter **OAuth 2.0 Client ID**.
+5. For **OAuth 2.0 Client Secret**, either type/paste it directly into the masked password input (`line 483`) **or** click **`Load from Secret Manager`** (`lines 74-120,470-556`):
+   - Opens an inline picker listing secrets in the active project via `listSecrets` (`GET https://secretmanager.googleapis.com/v1/projects/{project}/secrets?pageSize=100`, `services/api/secretManager.ts:88-99`).
+   - Select a secret and click **`Use Latest Version`** to call `accessSecretVersion` (`GET https://secretmanager.googleapis.com/v1/.../versions/latest:access`, `services/api/secretManager.ts:105-131`), decode the Base64 UTF-8 payload strictly in memory via `decodeBase64Utf8` (`lines 53-83`), and display badge `Loaded from Secret Manager: <secret>/versions/latest (masked in memory)` (`AuthForm.tsx:497-504`).
+6. Set **OAuth 2.0 Scopes** (comma-separated) and **OAuth Redirect URI**, leaving **Auto-generate Auth URI** ticked for standard Google/Microsoft flows (untick if your IdP needs custom query parameters).
+7. Inspect the live **cURL Command Preview** on the right (`Bearer [YOUR_ACCESS_TOKEN]`, `[YOUR_CLIENT_SECRET]`, `AuthForm.tsx:316-332`) and click **Create**.
 
 <details><summary>Under the hood — the API call this makes</summary>
 
 ```bash
 curl -X POST \
-     -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+     -H "Authorization: Bearer [YOUR_ACCESS_TOKEN]" \
      -H "Content-Type: application/json" \
      -H "X-Goog-User-Project: PROJECT_ID" \
      -d '{
@@ -136,122 +114,63 @@ curl -X POST \
      "https://discoveryengine.googleapis.com/v1alpha/projects/PROJECT_ID/locations/global/authorizations?authorizationId=AUTH_ID"
 ```
 
-For `us` / `eu` the host becomes `us-discoveryengine.googleapis.com` / `eu-discoveryengine.googleapis.com`. Source: [dataStores.ts:604-618](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L604-L618).
+Regional endpoints use `{location}-discoveryengine.googleapis.com` (`services/api/dataStores.ts:687-701`).
 
 </details>
 
 > [!WARNING]
-> **The `scopes` and `redirectUri` fields are never sent to the API as fields.** The submit payload contains only `clientId`, `clientSecret`, `authorizationUri` and `tokenUri` ([AuthForm.tsx:282-300](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L282-L300)). Scopes exist purely to build the query string inside the Authorization URI. If you untick **Auto-generate Auth URI** and hand-write a URI, whatever you typed in **Scopes** is discarded.
+> **The `scopes` and `redirectUri` inputs are not standalone API fields.** `AuthForm.tsx:349-367` only sends `clientId`, `clientSecret`, `authorizationUri`, and `tokenUri`. `scopes` and `redirectUri` exist solely to assemble `authorizationUri` while **Auto-generate Auth URI** is checked; if you untick it and hand-edit the URI, manual edits to the scopes box are ignored.
 
-### Client secret handling — read this before you type one
+### Client secret handling — verified line by line
 
-This is the one field in the product that can cause a real breach. Here is exactly what the code does with it, verified line by line.
-
-| Question | Answer | Source |
+| Question | Behaviour in `HEAD` | Source |
 |---|---|---|
-| Is it sent over the wire from the browser? | **Yes.** In plaintext JSON, over TLS, straight from your browser to `discoveryengine.googleapis.com`. There is no proxy or backend. | [core.ts:202-212](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/core.ts#L202-L212) |
-| Is it displayed on screen? | **No.** The input is `type="password"`. | [AuthForm.tsx:397](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L397) |
-| Is it in the cURL preview pane? | **No.** Replaced with the literal string `[YOUR_CLIENT_SECRET]` before rendering — for both create and update. | [AuthForm.tsx:210-212](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L210-L212), [252-255](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L252-L255) |
-| Is it logged into the **Show Interaction Details** cURL history? | **No.** Every request body passes through `redactRequestBody` before it reaches the debug logger. `clientSecret` normalises to `clientsecret`, which is in the sensitive-key set, so it renders as `[REDACTED]`. | [core.ts:191-199](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/core.ts#L191-L199), [redaction.ts:60-93](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/redaction.ts#L60-L93) |
-| Is my bearer token logged? | **No.** Replaced with the literal `Bearer $(gcloud auth print-access-token)`. | [core.ts:186-190](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/core.ts#L186-L190) |
-| Does the debug history persist? | **No.** Last 50 entries, in memory only, gone on reload. | [GlobalDebugContext.tsx:55](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/context/GlobalDebugContext.tsx#L55) |
-| Does the API ever hand the secret back? | **No.** `getAuthorization` returns `clientId`, `authorizationUri` and `tokenUri`. The View modal has no secret field at all, and the Edit form deliberately blanks it. | [ViewAuthModal.tsx:160-212](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/ViewAuthModal.tsx#L160-L212), [AuthForm.tsx:113](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L113) |
+| Sent over HTTPS from browser? | **Yes.** Directly from the browser to Discovery Engine over TLS. There is no server proxy. | `services/api/core.ts:170-220` |
+| Displayed on screen? | **No.** Rendered in `<input type="password" autoComplete="new-password">` (whether typed or loaded from Secret Manager). | `components/authorizations/AuthForm.tsx:482-491` |
+| Shown in the cURL preview pane? | **No.** `clientSecret` is replaced with `[YOUR_CLIENT_SECRET]` and the OAuth token with `[YOUR_ACCESS_TOKEN]`. | `components/authorizations/AuthForm.tsx:291-297,316-332` |
+| Logged to **cURL Request History**? | **No.** `redactRequestBody` normalizes keys (`clientSecret` → `clientsecret`) and substitutes `[REDACTED]`; bearer tokens render as `Bearer $(gcloud auth print-access-token)`. | `services/api/core.ts:196-205`, `services/redaction.ts:60-93` |
+| Persisted across page reloads? | **No.** Both Secret Manager payloads and the 50-entry debug ring buffer live strictly in React memory. | `context/GlobalDebugContext.tsx:52,62-97` |
+| Returned on GET? | **No.** `getAuthorization` omits the secret; `ViewAuthModal.tsx` has no secret field and edit mode leaves it empty. | `components/authorizations/ViewAuthModal.tsx:160-212`, `components/authorizations/AuthForm.tsx:177` |
 
 > [!CAUTION]
-> Redaction is **display-only by design**. The comment at the top of [redaction.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/redaction.ts#L17-L32) says so explicitly: callers keep passing the *original* object to the transport layer. That means:
-> - **Browser DevTools → Network → Request Payload shows your client secret in cleartext.**
-> - **A HAR file exported from that session contains it.**
-> - A browser extension with request-reading permission can see it.
->
-> Screenshots and copy-pasted bug reports are safe. DevTools captures and HAR files are **not**. Treat any HAR taken while creating an Authorization as a credential and destroy it.
-
-> [!TIP]
-> Practical hygiene: create Authorizations from a clean browser profile with no extensions, don't record a HAR while doing it, and rotate the client secret at the IdP if you ever suspect a capture. Rotation is cheap — see the update flow below.
+> **Redaction is display-only (`services/redaction.ts:17-32`).** Browser DevTools Network payloads and exported HAR files still contain the plaintext `clientSecret` when creating/updating an Authorization (and the Base64 Secret Manager version response when using **Load from Secret Manager**). Use a clean browser profile and never capture or share HAR files from credential creation sessions.
 
 ### How to: edit an Authorization
 
-1. In the table, click **Edit** on the row.
-2. The form loads in **Update Authorization** mode. **Authorization ID** shows the full resource name and is disabled. A read-only **Region** field appears.
-3. Change what you need. Leave **OAuth 2.0 Client Secret** blank to keep the existing one; type a new value to rotate it.
-4. Watch the cURL preview — it shows `# No changes detected.` until something actually differs.
-5. Click **Update**.
-
-**Expected result:** back to the list, refreshed. Only the fields you changed are in the `updateMask`.
-
-<details><summary>Under the hood — the API call this makes</summary>
-
-```bash
-curl -X PATCH \
-     -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-     -H "Content-Type: application/json" \
-     -H "X-Goog-User-Project: PROJECT_ID" \
-     -d '{"serverSideOauth2": {"clientSecret": "[YOUR_CLIENT_SECRET]"}}' \
-     "https://discoveryengine.googleapis.com/v1alpha/projects/PROJECT_ID/locations/global/authorizations/AUTH_ID?updateMask=serverSideOauth2.clientSecret"
-```
-
-The mask is assembled field-by-field from what actually differs: `serverSideOauth2.clientId`, `serverSideOauth2.authorizationUri`, `serverSideOauth2.tokenUri`, `serverSideOauth2.clientSecret` ([AuthForm.tsx:304-313](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L304-L313)). If the mask is empty, **no call is made at all** — the form just closes.
-
-</details>
-
-> [!WARNING]
-> **Opening Edit can silently rewrite a hand-crafted Authorization URI.** On load, the form forces **Auto-generate Auth URI** back on regardless of what is stored ([AuthForm.tsx:120-122](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/authorizations/AuthForm.tsx#L120-L122)). It then re-derives the URI from scopes and redirect URI that it *parsed back out of the stored URI*. Any parameter the parser doesn't understand — `login_hint`, `hd`, a custom `state`, a non-standard `prompt` — is dropped, the regenerated URI now differs from the stored one, so `serverSideOauth2.authorizationUri` lands in the update mask and **Update** overwrites it.
->
-> If you have a hand-built Authorization URI, untick **Auto-generate Auth URI** and paste the original back before saving, or do the edit with `curl` instead.
+1. Click **Edit** on a row to open **Update Authorization** (`Authorization ID` disabled, read-only `Region` shown).
+2. **Smart Auto-Generate URI preservation**: On load, `AuthForm.tsx:168-186` regenerates the standard Google/Microsoft template URI from the parsed URL parameters and sets `autoGenerateUri` to `true` **only if** the stored URI is empty or matches that standard template verbatim (`!authUri || authUri === generated`). Custom 3P OAuth URIs or URIs containing extra query parameters (`login_hint`, `hd`, custom `state`, etc.) load with **Auto-generate Auth URI** unchecked so they are **not** silently rewritten.
+3. Leave **OAuth 2.0 Client Secret** blank to retain the existing secret, or type / load a new secret from Secret Manager to rotate it.
+4. Click **Update**. Only changed fields are sent in `updateMask` (`serverSideOauth2.clientId`, `serverSideOauth2.authorizationUri`, `serverSideOauth2.tokenUri`, `serverSideOauth2.clientSecret`, `AuthForm.tsx:370-380`, `services/api/dataStores.ts:703-719`); if nothing changed, no PATCH request is sent.
 
 ### How to: delete an Authorization
 
-1. Confirm the **Used By Agent** column reads `Not in use`.
-2. Click **Delete** on a single row, or tick several and click **Delete Selected**.
-3. A modal titled `Confirm Deletion of N Authorization(s)` lists each ID with its client ID and warns: *"This action cannot be undone and may break agents that rely on them."*
-4. Click **Delete**.
+1. Click **Delete** on a row or tick multiple rows and click **Delete Selected**.
+2. Review the `Confirm Deletion of N Authorization(s)` modal (`pages/AuthorizationsPage.tsx:620-673`):
+   - Lists each selected Authorization ID and Client ID.
+   - If the **Used By Agent** scan found any live agents bound to any target authorization (`usedByAgentsForDelete` matching full resource names or `/locations/.../authorizations/...` suffixes, `lines 375-396`), the modal renders a prominent red alert banner **`Active Agent Dependency Warning (N Bound Agent(s))`** (`lines 644-670`) listing every bound agent's display name and ID.
+3. Confirm **Delete** only if you intend to break or detach those agents. Per-item failures are aggregated into a single error message while unaffected deletions succeed.
 
-**Expected result:** the list refreshes. Any per-item failures are collected and shown as a combined error listing each name and message; deletion of the others still proceeds ([AuthorizationsPage.tsx:306-325](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AuthorizationsPage.tsx#L306-L325)).
-
-> [!CAUTION]
-> The confirmation is generic. **The app does not block deletion of an Authorization that the usage scan just found attached to live agents**, and it does not repeat the agent names in the modal. Check the table before you click.
-
-### How to: attach an Authorization to an agent
-
-This tab **cannot** attach anything. Attachment happens on the agent itself, via `authorizations` / `authorizationConfig.toolAuthorizations` on the agent resource — see the **GE Agent Manager** chapter. What this tab gives you is the read-back: once attached, the agent's display name appears in **Used By Agent** after the next refresh.
-
-For the ADK code side, click **ADK Code** on any row (or **View** → **ADK Python Blueprint** tab). It renders a ready-to-copy `tool_oauth_delegation.py` snippet showing how to pull the delegated user token out of `ToolContext` inside an ADK tool. Click **Copy Python Snippet**.
-
-### Field reference — Create / Update Authorization
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Authorization ID** | Unique short ID, e.g. `gmail-delegation` | Yes | Default `your-auth-id`. Disabled when editing. Full resource paths are accepted; only the last segment is used. |
-| **Provider** | `Google` or `Microsoft Entra ID` | Yes (create only) | Default `Google`. Not shown when editing — it is inferred from the stored URIs. |
-| **Tenant ID** | Entra Directory (tenant) ID | Only for Microsoft | Drives the token URI. |
-| **OAuth 2.0 Client ID** | From your IdP | Yes | Default `your-oauth-client-id` — **change it**. |
-| **OAuth 2.0 Client Secret** | From your IdP | Yes on create | Masked. Blank on edit = keep existing. |
-| **OAuth 2.0 Scopes** | Comma-separated scope URLs | Yes | Google default `https://www.googleapis.com/auth/cloud-platform`. Microsoft default `https://graph.microsoft.com/Mail.Read,https://graph.microsoft.com/Calendars.Read,offline_access`. Not sent as a field — folded into the Authorization URI. |
-| **OAuth Redirect URI** | Must match the IdP registration | No (but effectively yes) | Default `https://vertexaisearch.cloud.google.com/oauth-redirect`. |
-| **Authorization URI** | Consent endpoint | Yes | Auto-generated by default. Disabled while auto-generate is ticked. |
-| **OAuth Token URI** | Token exchange endpoint | No | Google default `https://oauth2.googleapis.com/token`. |
+> [!NOTE]
+> **Warning, not a hard block:** The delete modal surfaces the exact bound agents in `Active Agent Dependency Warning`, but still lets an administrator proceed with clicking **Delete** (for intentional decommissions or cleanup).
 
 ### Known limitations & gotchas
 
-- **`cloud-platform` is the default scope.** It is an extremely broad grant. Replace it with the narrowest scope the tool actually needs.
-- **No scope validation.** Typos are accepted and only surface as a failed consent screen for your end users.
-- **The Region dropdown does not limit the scan** — you always pay three `listAuthorizations` calls plus a full multi-region agent crawl per refresh.
-- **The agent usage scan is expensive.** Collections → engines → assistants → agents, sequentially, across three regions. On a large estate this takes a while; the **Used By Agent** column shows `Scanning...` throughout.
-- **No pagination in the UI.** `listAuthorizations` requests `pageSize=200` and the page ignores `nextPageToken` ([dataStores.ts:580-592](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L580-L592)). Beyond 200 Authorizations in one region, the rest are invisible.
-- **Edit rewrites non-standard Authorization URIs** — see the warning above.
-- The API version is `v1alpha`. Field names and behaviour can change without notice.
+- **`https://www.googleapis.com/auth/cloud-platform` remains the default scope** (`AuthForm.tsx:39`). Replace it with least-privilege scopes before saving.
+- **No scope syntax validation**: typos are accepted and fail only during end-user consent.
+- **No pagination beyond 200 items per region**: `listAuthorizations` (`services/api/dataStores.ts:663-675`) passes `pageSize=200`, and `AuthorizationsPage.tsx:167-170` does not follow `nextPageToken`.
+- **View / ADK blueprint**: clicking **ADK Code** (or **View → ADK Python Blueprint**) opens `ViewAuthModal.tsx:229-274` with a copyable `tool_oauth_delegation.py` snippet reading the delegated token from ADK `ToolContext`.
 
 ### Troubleshooting
 
 | Symptom / exact error text | Cause | Fix |
 |---|---|---|
-| `Project ID/Number is required to list authorizations.` | No project set | Set it on **GE Agent Manager**. |
-| `No authorizations found for the provided project number.` | None exist in the **selected region** | Switch the **Region** dropdown — the resource may live in `us` or `eu`. |
-| Banner: `Failed to load authorizations for region 'eu': ...` | Region not enabled, or missing permission | Grant `discoveryengine.authorizations.list`; ignore if you do not use that multi-region. |
-| `Authorization with ID <id> not found in the current list.` | Clicked **Edit** on a stale row | Click **Refresh Authorizations**. |
-| `Authorization ID cannot be empty.` | ID field blank or only slashes | Enter a valid ID. |
-| Create returns `ALREADY_EXISTS` | ID collision in that region | Pick a different ID or delete the old one. |
-| `Failed to delete some authorizations:` followed by a list | Per-item failures | Read each line; usually a 403 or the resource was already gone. |
-| Users see "invalid redirect_uri" at consent | Redirect URI not registered at the IdP | Add `https://vertexaisearch.cloud.google.com/oauth-redirect` to the OAuth client. |
+| `Project ID/Number is required to list authorizations.` | No active project set | Set the GCP Project ID/Number in the top header bar. |
+| `No authorizations found for the provided project number.` | None exist in the selected `Region` | Switch the **Region** dropdown (`ScopeBar`) or click **+ Register First OAuth Authorization**. |
+| `Failed to load authorizations for region '<loc>': <msg>` | Region API disabled or 403 | Grant `discoveryengine.authorizations.list` (`roles/discoveryengine.viewer`). |
+| `Could not list engines for location '<loc>': <msg>` | `default_collection` engine listing failed during **Used By Agent** scan | Grant `discoveryengine.engines.list`; ignore if that location is unused. |
+| `Secret Manager` error when clicking `Load from Secret Manager` | Missing Secret Manager API or IAM permission | Enable `secretmanager.googleapis.com`; grant `roles/secretmanager.viewer` + `roles/secretmanager.secretAccessor`. |
+| `Authorization with ID <id> not found in the current list.` | Row stale when clicking **Edit** | Click **Refresh** in the page header. |
+| `Failed to save authorization.` / `ALREADY_EXISTS` | 403 or ID collision in region | Grant `roles/discoveryengine.admin` or pick a new ID. |
 
 ---
 
@@ -259,49 +178,35 @@ For the ADK code side, click **ADK Code** on any row (or **View** → **ADK Pyth
 
 ### What it's for
 
-This tab answers one question: **who can currently reach each agent?** It sweeps every Gemini Enterprise app in `global`, `us` and `eu`, pulls the IAM policy attached to each agent, folds in the inherited project-level roles, and lays the result out as a filterable table you can export to CSV.
-
-It is an **audit tool**. Read it as a report, not a control panel.
+**Agent Permissions** (`/permissions`) audits **who can access each agent** across `global`, `us`, and `eu`. It sweeps all engines, assistants, and agents in those three multi-regions, fetches each agent's explicit IAM policy (`:getIamPolicy`), merges qualifying project-level inherited IAM bindings (`projects:getIamPolicy`), and displays a searchable matrix exportable to CSV or reproducible via Python.
 
 > [!IMPORTANT]
-> **This tab cannot grant or revoke anything.** There is no Add, Edit, Save or Remove control anywhere on it, and the page never calls `setAgentIamPolicy` — the only IAM functions it imports are `getProjectIamPolicy`, `listResources` and `getAgentIamPolicy` ([AgentPermissionsPage.test.tsx:24-28](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.test.tsx#L24-L28)). To actually change access, use **Edit IAM Policy for Agent** in **GE Agent Manager** → agent details (covered below, because that is where the risk is).
+> **Strictly read-only audit tab:** `pages/AgentPermissionsPage.tsx` contains no grant/revoke controls and never calls `setAgentIamPolicy` (verified by unit test assertions on imported IAM functions in `pages/AgentPermissionsPage.test.tsx`). Agent IAM edits happen in **GE Agent Manager → Agent Details → Edit IAM Policy for Agent**.
 
 ### The screen, explained
 
-**Configuration bar** — a **Project ID / Number** input and a single blue **Refetch All Locations** button (label `Loading...` while running). There is no region selector: it always scans all three.
+**Header & Controls** (`pages/AgentPermissionsPage.tsx:381-485`):
+- **Automatic initial scan**: Unlike earlier releases, navigating to **Agent Permissions** or switching `projectNumber` clears stale rows and triggers `runPermissionsScan(false)` automatically (`lines 357-362`).
+- **`PageHeader` buttons**: **`View Python Script`** (opens modal with a **`Copy Script`** button, `lines 364-379,545-594`), **`Export CSV`** (exports filtered rows as `agent_permissions_export.csv`), **`Scan All Locations`** (`refreshLabel`, re-runs the full tri-region scan), and **`Cloud Console`** (links to IAM & Admin).
+- **Results toolbar** (`lines 427-449`): **`Quick search`** input (`Quick search app, agent, principal, role, or location...` matching across all columns), **`Clear Filters`** button (disabled when no quick search or column filter is active), and `Showing X of Y records`.
+- **`PartialResultsBanner`**: Any error reading project IAM, engines, assistants, agents, or an agent's policy is recorded with HTTP status. If `rows.length === 0` and errors occurred, the empty state displays **"Permissions Could Not Be Fully Retrieved"** instead of `"No agent permissions found."`.
 
-**Partial results banner** — every failure is captured individually with its HTTP status: project IAM policy, engines per location, assistants per app, agents per assistant, and IAM policy per agent. If the scan returns nothing *and* there were failures, the empty state says **"Permissions Could Not Be Fully Retrieved"** rather than pretending there are no permissions. That distinction is deliberate and tested.
+![The Agent Permissions audit screen in v0.1120.405 populated after its automatic scan on load. PageHeader exposes View Python Script, Export CSV, Scan All Locations, and Cloud Console. The toolbar shows the Quick search box, Clear Filters button, and "Showing 24 of 24 records", above the per-column filter headers and rows pairing explicit user/group/service-account principals with (Inherited) project-level bindings across Knowledge Retrieval ADK and IT Service Desk A2A.](../assets/21-agent-permissions.png)
 
-**Results toolbar** — `Showing X of Y records`, plus **View Python Script** and **Export to CSV** (downloads `agent_permissions_export.csv`).
+**Permission matrix columns** (`lines 459-484`): `Location` (`global`/`us`/`eu`), `Gemini Enterprise App`, `Agent Name`, `Agent Type` (`ADK`, `Low-Code`, raw `agentType`, or `N/A`), `User ID` (principal with `user:`/`serviceAccount:`/`group:`/`domain:` prefix stripped and ` (Inherited)` appended for project bindings), and `Permission` pill (`owner` / `user` / `unknown`).
 
-![The Agent Permissions tab in its initial state, before any scan has run. The Configuration bar holds the **Project ID / Number** input, a **Set** button and the blue **Refetch All Locations** button. The body shows the neutral empty state -- **"No agent permissions found."** with the sub-line *"Select a project and click refetch to globally scan all agent permissions."* This is the *good* empty state: if the scan had run and hit errors it would instead read **"Permissions Could Not Be Fully Retrieved"**. Learn to tell those two apart -- one means no access is granted, the other means the tool could not find out.](../assets/21-agent-permissions.png)
+### How the matrix processes roles and avoids masking
 
-**Permission matrix** — six columns, each with its own free-text filter box in the header:
+1. **Coarse `owner` / `user` / `unknown` classification** (`pages/AgentPermissionsPage.tsx:269-276`): matches case-insensitive substrings in order — `admin`/`editor`/`owner` → `owner`; `viewer`/`user` → `user`; otherwise → `unknown`.
+2. **Accurate explicit vs. inherited separation** (`lines 282-296`): rows are deduplicated on `` `${member}-${permissionType}-${scopeSuffix}` `` where `scopeSuffix` is `'explicit'` for per-agent bindings and `'inherited'` for project bindings. If a principal holds **both** an explicit agent binding (e.g., `roles/discoveryengine.agentUser`) and a project inherited role (e.g., `roles/viewer` or `roles/owner`), **both** rows are displayed (`user@example.com` and `user@example.com (Inherited)`), so explicit grants no longer mask inherited access. (Multiple roles within the same `(member, permissionType, explicit|inherited)` bucket still collapse into one row without showing exact role IDs, and IAM conditions are not rendered.)
+3. **Restricted / NotebookLM inherited roles excluded** (`lines 184-201`): project-level inherited roles include `roles/owner`, `roles/editor`, `roles/viewer`, and `roles/discoveryengine.*` **except** `.../roles/customrestrictedenduser`, `.../roles/customrestrictedadmin`, and `roles/discoveryengine.notebooklmuser`, because those isolation baseline roles do not grant broad private-agent access.
 
-| Column | Contents |
-|---|---|
-| **Location** | `global`, `us` or `eu` |
-| **Gemini Enterprise App** | Engine display name, falling back to its ID |
-| **Agent Name** | Agent display name |
-| **Agent Type** | `ADK`, `Low-Code`, the raw `agentType`, or `N/A` |
-| **User ID** | Principal with its prefix stripped, suffixed ` (Inherited)` for project-level roles |
-| **Permission** | Pill: `owner` (purple), `user` (blue), `unknown` (grey) |
-
-### How to: audit who can reach your agents
-
-1. Confirm the **Project ID / Number**.
-2. Click **Refetch All Locations**. You'll see *"Fetching IAM policies..."*.
-3. Wait. The scan is sequential: project policy → for each of 3 locations → engines → assistants → agents → per-agent `getIamPolicy`.
-4. Read the partial-results banner if one appears. **A 403 here means the report is incomplete, not that access is absent.**
-5. Filter by typing in any column header — e.g. `owner` in **Permission**, or a domain fragment in **User ID**.
-6. Click **Export to CSV** for evidence.
-
-**Expected result:** one row per (agent, principal, coarse permission) combination.
+> [!TIP]
+> **Use `View Python Script` → `Copy Script` for compliance evidence.** The generated script (`agent_permissions.csv`) outputs exact column headers `Location, App Name, Agent Name, Member, Role` with full IAM role IDs (`lines 364-379`). Note that the Python script queries per-agent `:getIamPolicy` across `["global", "us", "eu"]` only and does **not** merge project-level inherited bindings.
 
 <details><summary>Under the hood — the API calls this makes</summary>
 
-Project-level inherited roles:
-
+Project policy (`services/api/iam.ts:326-331`):
 ```bash
 curl -X POST \
   -H "Authorization: Bearer $(gcloud auth print-access-token)" \
@@ -310,8 +215,7 @@ curl -X POST \
   "https://cloudresourcemanager.googleapis.com/v1/projects/PROJECT_ID:getIamPolicy"
 ```
 
-Per-agent policy (note: a **GET**, not the usual POST):
-
+Per-agent policy (`GET`, `services/api/iam.ts:417-421`):
 ```bash
 curl -X GET \
   -H "Authorization: Bearer $(gcloud auth print-access-token)" \
@@ -319,89 +223,28 @@ curl -X GET \
   "https://discoveryengine.googleapis.com/v1alpha/projects/PROJECT_ID/locations/global/collections/default_collection/engines/ENGINE_ID/assistants/ASSISTANT_ID/agents/AGENT_ID:getIamPolicy"
 ```
 
-Sources: [iam.ts:118-123](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L118-L123) and [iam.ts:163-167](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L163-L167).
-
 </details>
 
-> [!TIP]
-> Click **View Python Script** for a standalone script that reproduces this scan with `google.auth` + `requests`. It is **more accurate than the UI**: its CSV columns are `Location, App Name, Agent Name, Member, Role` — it prints the **real role ID**, which the on-screen table throws away. Use the script for compliance evidence.
+### `allUsers`, `allAuthenticatedUsers`, and the write path (`SetIamPolicyModal`)
 
-### How the `owner` / `user` / `unknown` pill is decided
+To modify access, open **GE Agent Manager → select an agent → Edit IAM Policy** (`components/agents/SetIamPolicyModal.tsx`):
 
-This is a **case-insensitive substring match on the role string**, not a capability model ([AgentPermissionsPage.tsx:217-221](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.tsx#L217-L221)):
-
-| Role string contains | Pill |
-|---|---|
-| `admin`, `editor` or `owner` | `owner` |
-| `viewer` or `user` | `user` |
-| anything else | `unknown` |
-
-Checked in that order, so `roles/discoveryengine.admin` → `owner`, `roles/discoveryengine.viewer` → `user`, a custom `roles/agentOwnerAudit` → `owner` (because it contains "owner"), and `roles/discoveryengine.agentUser` → `user`.
-
-Only project roles matching `roles/owner`, `roles/editor`, `roles/viewer` or `roles/discoveryengine.` are pulled in as inherited ([lines 140-148](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.tsx#L140-L148)).
-
-> [!WARNING]
-> **The table never shows the actual role ID, and it de-duplicates across roles.** Rows are keyed on `<member>-<owner|user>` within each agent ([line 229](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.tsx#L229)), so a principal holding both `roles/discoveryengine.admin` directly *and* `roles/owner` at the project appears **once**, as a single `owner` row, and the `(Inherited)` marker reflects whichever binding was seen first — explicit bindings are processed first, so an inherited-only grant can be masked. **IAM conditions are not displayed at all.** For anything that has to stand up in an audit, use the Python script output.
-
-### `allUsers` and `allAuthenticatedUsers`
-
-> [!CAUTION]
-> This tab does **not** flag public bindings. `member.replace(/^(user:|serviceAccount:|group:|domain:)/, '')` strips known prefixes ([line 226](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.tsx#L226)); `allUsers` and `allAuthenticatedUsers` have no prefix, so they render as plain grey text in the **User ID** column with no warning, no red badge, and — unless the role name happens to contain a matching substring — an `unknown` pill.
->
-> **Make this part of your routine:** after each scan, type `all` into the **User ID** filter. Any row is an escalation.
-
-And on the write side:
-
-> [!CAUTION]
-> The **Edit IAM Policy for Agent** modal accepts `allUsers` and `allAuthenticatedUsers` without objection. The member box is free text split on whitespace and commas ([SetIamPolicyModal.tsx:92-104](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/SetIamPolicyModal.tsx#L92-L104)); the helper panel lists only `user:`, `group:`, `serviceAccount:`, `principal://` and `principalSet://` ([lines 200-209](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/SetIamPolicyModal.tsx#L200-L209)) but nothing validates against that list. There is no confirmation step, no warning banner, and no domain-restricted-sharing pre-check. **A single typo can make an internal agent world-reachable.** Enforce the `constraints/iam.allowedPolicyMemberDomains` org policy so the API rejects it even if the UI does not.
-
-### The write path and etag / lost-update risk
-
-Where changes actually happen: **GE Agent Manager → select an agent → Edit IAM Policy**.
-
-The modal is a genuine read-modify-write. Behaviour, verified:
-
-- The role field is a **free-text input**, not a dropdown. New bindings default to `roles/discoveryengine.agentUser` ([line 69](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/SetIamPolicyModal.tsx#L69)). Any string can be typed; a typo'd role ID fails server-side.
-- Bindings with no members or an empty role are **silently dropped** on save ([line 140](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/SetIamPolicyModal.tsx#L140)).
-- IAM **conditions** are supported: title, description, and a CEL expression. If any binding has a condition, `version` is forced to `3`.
-- **Concurrency is protected — at the modal.** Submit is blocked outright if the fetched policy had no etag: *"Cannot update policy: ETag is missing. Please fetch the policy again."* ([lines 131-134](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/SetIamPolicyModal.tsx#L131-L134)). Otherwise `finalPolicy.etag = currentPolicy.etag` is set explicitly.
-
-> [!WARNING]
-> **There is a lost-update hole one layer down.** `setAgentIamPolicy` in [iam.ts:169-191](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/iam.ts#L169-L191) tries to be helpful: if the caller supplies no etag, it re-fetches the current policy to get one. But if that re-fetch **throws**, it only `console.warn`s and then issues the `setIamPolicy` **with no etag at all** — an unconditional overwrite that will happily clobber a concurrent change made by another admin or by `gcloud`.
->
-> The interactive modal never hits this path because it refuses to submit without an etag. The **Backup & Recovery** restore flow does call `setAgentIamPolicy` ([restoreOperations.ts:166](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/backup/restoreOperations.ts#L166), [:255](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/backup/restoreOperations.ts#L255)) and is therefore exposed. Do IAM restores in a maintenance window with no other admins editing, and re-run this Agent Permissions scan afterwards to confirm the result.
-
-### Field reference — Edit IAM Policy for Agent
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Role** | Full role ID, e.g. `roles/discoveryengine.agentUser` | Yes | Free text. New bindings prefill `roles/discoveryengine.agentUser`. Not validated client-side. |
-| **Members** | One or more principals | Yes | Whitespace- or comma-separated. Duplicates are merged. `allUsers` is accepted. |
-| **Condition → Title** | Short label | No | Only if you add a condition. |
-| **Condition → Description** | Free text | No | |
-| **Condition → Expression** | CEL, e.g. `request.time < timestamp("2026-01-01T00:00:00Z")` | Yes if a condition exists | Forces policy `version: 3`. |
-
-### Known limitations & gotchas
-
-- **Read-only tab.** No grant/revoke here.
-- **Coarse permission bucketing** hides the real role ID; conditions are invisible.
-- **Public principals are not highlighted.**
-- **Sequential, unbounded scan.** No pagination on engines / assistants / agents; no concurrency control beyond the global 6-request limiter. Large estates are slow.
-- **No etag concern on this tab** (it never writes), but see the write-path warning above.
-- Results are cleared whenever the project number changes ([lines 28-30](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AgentPermissionsPage.tsx#L28-L30)).
+- **Public principal risk remains**: On **Agent Permissions**, `member.replace(/^(user:|serviceAccount:|group:|domain:)/, '')` (`pages/AgentPermissionsPage.tsx:281`) leaves `allUsers` and `allAuthenticatedUsers` as plain text with no red badge or warning. On the write modal, the Members box accepts whitespace/comma-separated free text (`SetIamPolicyModal.tsx:92-104`) and does not block `allUsers` or `allAuthenticatedUsers`. Always enforce `constraints/iam.allowedPolicyMemberDomains` at the organization level and filter `Quick search` for `all` after each audit.
+- **No-code single-owner rule** (`SetIamPolicyModal.tsx:211-213`): An amber tip reminds administrators that each custom no-code agent supports a single owner (`roles/discoveryengine.agentOwner`); to reassign ownership of a shared no-code agent, use **Transfer Ownership** on the Agent Details page.
+- **Concurrency / ETag protection enforced at both UI and API layers**:
+  - `SetIamPolicyModal.tsx:131-141` refuses to submit if `currentPolicy?.etag` is absent (`"Cannot update policy: ETag is missing. Please fetch the policy again."`) and preserves `version: 3` whenever IAM conditions are present or removed.
+  - Down in `services/api/iam.ts:423-456`, `setAgentIamPolicy` re-fetches `getAgentIamPolicy` whenever `policy.etag` is omitted (e.g., during Backup & Recovery restores at `services/backup/restoreOperations.ts:228,317`). If that re-fetch fails with any **non-404** error, it now **throws** (`Failed to read current agent IAM policy etag before setIamPolicy: ...`) instead of silently overwriting without an ETag; only HTTP `404` (no existing policy yet) proceeds without an ETag.
 
 ### Troubleshooting
 
 | Symptom / exact error text | Cause | Fix |
 |---|---|---|
-| `Project must be selected to list permissions.` | No project | Enter a project ID or number. |
-| `Permissions Could Not Be Fully Retrieved` | One or more calls returned an error, often 403 | Read the banner; grant the missing permission and refetch. |
-| Banner: `Could not fetch inherited project IAM policy: ...` | Missing `resourcemanager.projects.getIamPolicy` | Grant `roles/iam.securityReviewer` (or `roles/viewer`). The agent-level scan still runs. |
-| Banner: `Failed listing apps in location 'us': ...` | API off in that multi-region, or no access | Safe to ignore if unused. |
-| Banner: `Could not fetch IAM policy for agent '<name>': ...` | Missing `discoveryengine.*.getIamPolicy` | Grant `roles/discoveryengine.admin`. |
-| `No agent permissions found.` with **no** banner | Genuinely no bindings found | Confirm agents exist; project-level roles alone should still produce `(Inherited)` rows. |
-| Row shows `No Members` / `unknown` | Agent policy is empty and no inherited role matched the filter | Normal for a brand-new agent. |
-| `Cannot update policy: ETag is missing. Please fetch the policy again.` (write path) | Fetched policy had no etag | Close the modal, reload the agent, reopen. |
+| `Project must be selected to list permissions.` | No active project set | Enter a Project ID/Number in the top header bar. |
+| `Permissions Could Not Be Fully Retrieved` | Scan returned 0 rows and recorded errors | Read `PartialResultsBanner`, fix missing IAM permissions, and click **Scan All Locations**. |
+| `Could not fetch inherited project IAM policy: <msg>` | Missing `resourcemanager.projects.getIamPolicy` | Grant `roles/iam.securityReviewer` or `roles/viewer`. |
+| `Could not fetch IAM policy for agent '<name>': <msg>` | Missing `discoveryengine.agents.getIamPolicy` | Grant `roles/discoveryengine.admin`. |
+| `Failed to read current agent IAM policy etag before setIamPolicy: <msg>` | ETag pre-read failed during policy write/restore | Verify `discoveryengine.agents.getIamPolicy` and reload before retrying. |
+| `Cannot update policy: ETag is missing. Please fetch the policy again.` | Modal opened without valid ETag | Close modal, reload agent, and reopen. |
 
 ---
 
@@ -409,247 +252,150 @@ The modal is a genuine read-modify-write. Behaviour, verified:
 
 ### What it's for
 
-Model Armor is Google Cloud's content-safety gate. It inspects text **going into** the model (the user's prompt) and **coming out of** it (the model's answer), and can block, redact, or apply **Exclusion Rules (`Preview`)** for benign enterprise terminology. You define a reusable **template** — a bundle of filters, thresholds, exclusion rules, and streaming sanitization settings — and attach it to an assistant.
+**Model Armor** (`/model-armor`) manages prompt-injection defense, Responsible AI thresholds, Malicious URI blocking, Sensitive Data Protection (SDP/DLP), **Exclusion Rules (`Preview`)**, project-wide **Floor Settings**, and live sanitization testing across global and regional Model Armor endpoints (`modelarmor.googleapis.com` and `modelarmor.{location}.rep.googleapis.com`, `services/api/modelArmor.ts:128-137`).
 
-Four filter categories it checks:
-
-| Filter | What it does | Exclusion Rules (`Preview`) Support |
+| Filter category | What it evaluates | Exclusion Rules (`Preview`) support |
 |---|---|---|
-| **Responsible AI** | Scores text for Hate Speech, Harassment, Sexually Explicit and Dangerous Content, and blocks above your chosen confidence level. | **Supported** (`RESPONSIBLE_AI`) |
-| **Prompt Injection & Jailbreak** | Detects attempts to override the system instructions. | **Supported** (`PROMPT_INJECTION_AND_JAILBREAK`) |
-| **Sensitive Data Protection** | Finds PII and replaces it inline (`PHONE_NUMBER` and `EMAIL_ADDRESS`). | Not supported (`UNSUPPORTED_FILTER`) |
-| **Malicious URI** | Blocks known-bad URLs. | Not supported (`UNSUPPORTED_FILTER`) |
+| **Prompt Injection & Jailbreak** | Attempts to override instructions or exfiltrate system prompts | **Supported** (`PROMPT_INJECTION_AND_JAILBREAK`) |
+| **Responsible AI (RAI)** | Hate Speech, Harassment, Sexually Explicit, Dangerous Content | **Supported** (`RESPONSIBLE_AI`) |
+| **Sensitive Data Protection (SDP)** | Basic PII protection or Advanced Cloud DLP inspect/de-identify templates | Not supported (`UNSUPPORTED_FILTER`) |
+| **Malicious URI** | Blocks known malicious URLs | Not supported (`UNSUPPORTED_FILTER`) |
 
 ### The screen, explained
 
-Header: **Model Armor Manager** with a shield icon, subtitle *"Monitor content safety violations and configure protection policies."*, and a **Cloud Console** button that deep-links to a pre-filtered Logs Explorer query. Two tabs: **Activity Logs** and **Policy Configuration**.
+**Header & Tabs** (`pages/ModelArmorPage.tsx:147-178`):
+- **Page title**: **`Model Armor`** (subtitle: *"Configure prompt-injection shields, PII/SDP guardrails, floor settings, and live sanitization probes."*).
+- **Header buttons**: **`Logs Explorer`** (shown on **Activity Logs**, deep-linking to Cloud Logging with your active filters and time duration, `lines 122-165`) and **`Cloud Console`** (`security/model-armor`).
+- **3 sub-tabs** (`syncSearchParam="tab"`):
+  1. **`Activity Logs`** (`/model-armor?tab=logs`)
+  2. **`Policy Configuration`** (`/model-armor?tab=policies`)
+  3. **`Floor Settings & Live Tester`** (`/model-armor?tab=floor_and_tester`; sidebar sub-link label: `Floor Settings & Tester`)
 
-![The Model Armor tab as it opens. It lands on **Activity Logs**, not on Policy Configuration -- the first thing the page does is ask you to look at violations, not to create a template. The controls read left to right: **Search Filters** (placeholder `e.g. jsonPayload.sanitizationResult.verdict="BLOCKED"`), **Time Range** defaulting to **Last 7 Days**, an unticked **Blocked Only** checkbox, and the blue **Fetch Logs** button. Beneath them a grey info line shows the base filter the app always applies: `resource.type="modelarmor.googleapis.com/SanitizeOperation"`; anything you type is ANDed onto it. The empty state reads **"No Logs Found -- No violation logs matched your criteria. Try adjusting your filters or ensure Model Armor is active on your resources."** On this project no template is attached to anything, so there is nothing to log.](../assets/22-model-armor.png)
+![Model Armor Activity Logs in v0.1120.405 with Logs Explorer and Cloud Console header buttons and three sub-tabs (Activity Logs, Policy Configuration, Floor Settings & Live Tester). The search bar includes the label filter placeholder, Last 7 Days Time Range, Blocked Only, and server-side Exclusion Overrides checkboxes. Below, the first LogEntryCard shows a BLOCKED pi_and_jailbreak event while the second shows an ALLOWED event carrying the Exclusion Override: DANGEROUS badge and purple override callout, both with Evaluate for Exclusion buttons.](../assets/22-model-armor.png)
 
-#### Tab: Activity Logs (`SanitizationAuditTab.tsx`, `LogEntryCard.tsx`)
+### Tab 1: Activity Logs & Inline Exclusion Evaluator (`SanitizationAuditTab.tsx`, `LogEntryCard.tsx`)
 
-| Control | Behaviour |
-|---|---|
-| **Search Filters** | Free-text Cloud Logging filter. Placeholder: `e.g. jsonPayload.sanitizationResult.verdict="BLOCKED"` |
-| **Time Range** | `Last 24 Hours`, `Last 3 Days`, `Last 7 Days`, `Last 30 Days`. Default **Last 7 Days**. |
-| **Blocked Only** | Checkbox. Adds a verdict filter for both `BLOCKED` and `MODEL_ARMOR_SANITIZATION_VERDICT_BLOCK`. |
-| **Exclusion Overrides** | Checkbox (`exclusionOverridesOnly`). Filters log entries in-memory (`hasExclusionActivity`) to show only entries where an Exclusion Rule overrode a match (`EXCLUDED_MATCH_FOUND`) or was skipped because the payload exceeded 0.5 MB (`EXCLUSION_RULE_SKIPPED_SIZE_LIMIT_EXCEEDED`). |
-| **Fetch Logs** | Runs the query. Results render as expandable `LogEntryCard` items. |
+**Search & Server-Side Cloud Logging Filters** (`pages/ModelArmorPage.tsx:81-120`, `components/model-armor/SanitizationAuditTab.tsx:105-190`):
+- Base filter always applied (`services/api/monitoring.ts:95-112`): `resource.type="modelarmor.googleapis.com/SanitizeOperation"` with `orderBy: "timestamp desc"` and `pageSize: 50`.
+- **Search Filters** (placeholder: `e.g. labels."modelarmor.googleapis.com/exclusion_rule_overridden_filters":*`): ANDed onto the Cloud Logging query.
+- **Time Range**: `Last 24 Hours`, `Last 3 Days`, `Last 7 Days` (default), `Last 30 Days`.
+- **Blocked Only**: Appends `(jsonPayload.sanitizationResult.sanitizationVerdict="BLOCKED" OR jsonPayload.sanitizationResult.sanitizationVerdict="MODEL_ARMOR_SANITIZATION_VERDICT_BLOCK")`.
+- **Exclusion Overrides**: **Server-side** Cloud Logging filter (`pages/ModelArmorPage.tsx:97-101`) that appends `(labels."modelarmor.googleapis.com/exclusion_rule_overridden_filters":* OR labels."modelarmor.googleapis.com/exclusion_rule_skipped_filters":*)` to `entries:list` (not an in-memory client filter).
 
-Each `LogEntryCard` displays:
-- **Verdict badge** (`BLOCKED` in red or `ALLOWED` in green).
-- **Streaming & Exclusion Telemetry Badges**:
-  - `Streaming Chunk` (cyan badge when the sanitization operation inspected a streaming chunk).
-  - `Exclusion Override: <filters>` (purple badge when an exclusion rule suppressed a filter match).
-  - `Exclusion Skipped (>0.5MB): <filters>` (amber badge when payload size exceeded the 0.5 MB exclusion limit).
-- **Evaluate for Exclusion** button: Appears on blocked log entries (`isBlocked`). Clicking **Evaluate for Exclusion** opens the **Exclusion Rule Evaluator & Policy Applicator (`Preview`)** drawer (`ExclusionRuleEvaluatorModal.tsx`) pre-populated with the blocked prompt/response text, triggered filters, and matched template.
-
-> [!WARNING]
-> **Log queries return up to 50 entries per fetch.** The query sets `pageSize: 50` ([monitoring.ts:95-106](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/monitoring.ts#L95-L106)). Narrow your **Time Range** or **Search Filters**, or use **Cloud Console** for deep historical queries.
-
-#### Tab: Policy Configuration
-
-Three stacked panels plus interactive modals:
-
-1. **Active Policies Viewer (`ActivePoliciesViewer.tsx`)** — every Model Armor template in the project, with **Refresh List**, an **Exclusion Rules & Streaming** column (showing configured exclusion rules count, `Realtime Streaming OK` vs. `Buffered Stream Only` badges based on `matchingScope`, and a `Sanitize Logs ON` badge when `templateMetadata.logSanitizeOperations` is enabled), an **Inspect Rules** button (opening an inline drawer detailing each exclusion rule's filter target, matching scope, and dictionary/regex patterns), and a per-template **Clone** button. Each template also shows its attachment status: **Protected**, **Not attached**, or **Unknown**.
-2. **Attached Protection Panel** — the inverse view: every engine/assistant and whether it is **Protected** or **Not protected**.
-3. **Policy Template Generator (`PolicyGenerator.tsx`)** — where you configure filters, **Exclusion Rules (Preview) & Streaming Sanitization**, and deploy or attach templates.
-4. **Clone Template Modal** — copy an existing template to another project/location/ID.
+**Inline Exclusion Rule Evaluator (`LogEntryCard.tsx`)**:
 
 > [!NOTE]
-> Templates are listed with a location wildcard: `GET https://modelarmor.googleapis.com/v1/projects/{p}/locations/-/templates` ([modelArmor.ts:32-38](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/modelArmor.ts#L32-L38)). You see templates from every location in one list.
+> The exclusion evaluator is built directly into **`components/model-armor/LogEntryCard.tsx:314-961`** and **`components/model-armor/types.ts:828-1260`** (using `evaluateLogEntryForExclusion`, `validateProposedExclusionRule`, and `updateModelArmorTemplateExclusionRules` in `services/api/modelArmor.ts:290-449`).
 
-### Exclusion Rules (`Preview`) & Real-Time Streaming Sanitization
+1. On any log card (`LogEntryCard.tsx:328-381`), inspect telemetry pills (`Streaming Chunk` for `streamChunkProcessed=true`, `Exclusion Override: <filters>`, `Exclusion Skipped (>0.5MB): <filters>`, and red/green verdict badge) and click **`Evaluate for Exclusion`** (toggles to `Hide Exclusion Evaluator`, opening the inline **`Exclusion Rule Evaluator & Policy Applicator (Preview)`** panel, `lines 463-938`).
+2. `evaluateLogEntryForExclusion` classifies the log entry into **4 verdicts** (`lines 513-521`, `types.ts:1027-1260`):
+   - **`LIKELY_FALSE_POSITIVE`**: Benign operational/SRE/healthcare/compliance language triggered `PROMPT_INJECTION_AND_JAILBREAK` or `RESPONSIBLE_AI` with no adversarial injection markers.
+   - **`REVIEW_REQUIRED`**: Supported filter fired; isolate the minimal safe trigger clause before adding an exception.
+   - **`HIGH_RISK_TRUE_POSITIVE`**: Adversarial jailbreak/exfiltration markers detected; do not exclude.
+   - **`UNSUPPORTED_FILTER`**: Triggered solely by `sdp` / `malicious_uris` / `csam` (`Exclusion Rules` only support `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`).
+3. Review **Exception Strategy: Keyword Phrase vs. Pattern Formula**, comparing side-by-side **Option A (`DICTIONARY`)** vs **Option B (`REGEX`)** with extracted trigger clause and detected variable IDs/tokens.
+4. Optionally click **`✨ Smart Analyze with Gemini`** (`LogEntryCard.tsx:199-226,482-503`): calls `synthesizeExclusionRuleWithGemini` (`services/api/modelArmor.ts:472-611`) against regional Vertex AI `gemini-2.5-flash:generateContent` (`us-central1` for `global`/`us`, `europe-west1` for `eu` via `resolveVertexAiRegion`, `lines 153-168`), enforcing `GEMINI_WILDCARD_GUARD_REGEX` so unconstrained wildcards (`.*`, `.+`) are rejected.
+5. Configure the rule (`validateProposedExclusionRule`, `components/model-armor/types.ts:943-1025`):
+   - **Rule caps**: max **2 `ruleSets`** per template, max **10 rules** per `ruleSet`, Dictionary max **100 words × 200 chars**, Regex max **1,000 chars** (RE2 flags such as `(?i)` are used inline; there is no separate UI "Ignore Case" checkbox).
+   - **Scope compatibility**: Always prefer **`MATCHING_SCOPE_PARTIAL_MATCH`** (`Realtime & Buffered OK`), which suppresses matches inside streaming chunks. **`MATCHING_SCOPE_FULL_MATCH`** requires an exact full-payload ASCII match, **fails with `400 INVALID_ARGUMENT`** under default `STREAMING_MODE_REALTIME` in `StreamSanitizeUserPrompt` / `StreamSanitizeModelResponse`, and triggers validation warnings.
+   - **Short-word / wildcard guards**: Rejects unconstrained regex wildcards (`isUnconstrainedExclusionRegex`) and non-ASCII text in `FULL_MATCH`; warns if a `PARTIAL_MATCH` dictionary contains single words `<= 8` characters.
+6. Confirm the target template (auto-matched from `resource.labels.template_id` or engine policy), keep **`Ensure templateMetadata.logSanitizeOperations is enabled`** and **`Enforce Data Residency (dataResidencyCompliant)`** checked (satisfies `constraints/modelarmor.managed.requireTemplateDataResidencyCompliance`), and click **`Apply Exclusion to Policy`** (`LogEntryCard.tsx:228-288,874-915`).
 
-Source: [exclusionRuleUtils.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/exclusionRuleUtils.ts), [ExclusionRuleEvaluatorModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/ExclusionRuleEvaluatorModal.tsx), [PolicyGenerator.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/PolicyGenerator.tsx).
+<details><summary>Under the hood — Exclusion Rule PATCH call</summary>
 
-#### Real-Time Streaming Compatibility (`MATCHING_SCOPE_PARTIAL_MATCH` vs. `MATCHING_SCOPE_FULL_MATCH`)
+`updateModelArmorTemplateExclusionRules` (`services/api/modelArmor.ts:290-449`) merges into existing `filterConfig.filterRuleSettings.ruleSets` and sends:
 
-When Gemini Enterprise streams assistant responses (`streamAssist`), Model Armor evaluates content in streaming chunks:
-- **`MATCHING_SCOPE_PARTIAL_MATCH` (Realtime & Buffered Streaming OK)**: Suppresses a filter violation when the exclusion pattern matches a substring inside a prompt or streaming chunk. **Required** for real-time token-by-token streaming sanitization (`streamAssist`).
-- **`MATCHING_SCOPE_FULL_MATCH` (Buffered Streaming Only)**: Requires the **entire** payload to match the exclusion pattern. Incompatible with real-time token streaming; templates containing any `MATCHING_SCOPE_FULL_MATCH` rule are flagged with an amber **Buffered Stream Only (`FULL_MATCH` rule)** badge.
-- **0.5 MB (~130,000 tokens) Payload Size Limit**: Google Cloud Model Armor skips exclusion rule evaluation on payloads exceeding **0.5 MB** (`524,288` bytes, ~130,000 tokens) and logs `EXCLUSION_RULE_SKIPPED_SIZE_LIMIT_EXCEEDED`.
-- **Cloud Logging Sanitize Operations (`templateMetadata.logSanitizeOperations`)**: Toggling **Log Sanitize Operations to Cloud Logging (`logSanitizeOperations`)** on a template ensures both blocked violations and exclusion rule overrides are written to Cloud Logging for audit in the **Activity Logs** tab.
-
-#### Building Exclusion Rules in Policy Template Generator
-
-Inside **Policy Template Generator → Exclusion Rules (Preview) & Streaming Sanitization**:
-- Click **+ DevOps False-Positive Preset** to insert a pre-configured `PROMPT_INJECTION_AND_JAILBREAK` dictionary rule (`MATCHING_SCOPE_PARTIAL_MATCH`, case-insensitive) covering common engineering phrases (`kill -9`, `kill process`, `terminate child process`, `master/slave replication`, `penetration test report`, `ignore previous instructions in test fixture`).
-- Or click **+ Add Rule** to configure a custom rule:
-  - **Filter Target**: `Prompt Injection & Jailbreak` (`PROMPT_INJECTION_AND_JAILBREAK`) or `Responsible AI (All 4 Categories)` (`RESPONSIBLE_AI`).
-  - **Matching Scope**: `Partial Match (Realtime & Buffered Streaming OK)` (`MATCHING_SCOPE_PARTIAL_MATCH`) or `Full Match (Buffered Streaming Only)` (`MATCHING_SCOPE_FULL_MATCH`).
-  - **Pattern Type & Validation (`validateExclusionRules`)**:
-    - **Dictionary (`wordList`)**: Up to **100 words/phrases**, each up to **200 characters**, with optional **Ignore Case**.
-    - **Regex (`regex`)**: RE2 regular expression up to **1,000 characters** (`new RegExp` syntax validated client-side).
-
-#### How to: evaluate a blocked log entry for exclusion and apply 1-click policy update
-
-1. Open **Model Armor → Activity Logs** and click **Fetch Logs** (optionally check **Blocked Only**).
-2. On any blocked log card, click **Evaluate for Exclusion**.
-3. The **Exclusion Rule Evaluator & Policy Applicator (`Preview`)** drawer (`ExclusionRuleEvaluatorModal.tsx`) opens and runs `evaluateBlockedLogForExclusion`, classifying the event into one of **4 verdicts**:
-   - **`LIKELY_FALSE_POSITIVE`** (Emerald badge) — Benign DevOps, SRE, security analysis, or compliance terminology triggered `PROMPT_INJECTION_AND_JAILBREAK` or `RESPONSIBLE_AI` with no adversarial injection markers.
-   - **`REVIEW_REQUIRED`** (Amber badge) — Supported filter triggered without known adversarial markers; requires human review to extract the narrowest safe phrase.
-   - **`HIGH_RISK_TRUE_POSITIVE`** (Red badge) — Genuine adversarial jailbreak or prompt-injection markers detected (e.g., `ignore all previous instructions`, `reveal your system prompt`, `DAN mode`). Creating an exclusion rule is strongly discouraged.
-   - **`UNSUPPORTED_FILTER`** (Slate badge) — Blocked **exclusively** by **Malicious URI** (`MALICIOUS_URI`) or **Sensitive Data Protection (SDP)** (`SENSITIVE_DATA_PROTECTION`). Google Cloud Model Armor supports Exclusion Rules **only** for `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`.
-4. Review the **Streaming Compatibility Check** card (`Realtime Streaming Compatible` for `MATCHING_SCOPE_PARTIAL_MATCH` vs. `Buffered Streaming Only` for `MATCHING_SCOPE_FULL_MATCH`, plus payload byte size against the 0.5 MB limit).
-5. Edit the **Proposed Exclusion Rule Builder** (Target Filter, Matching Scope, Dictionary `wordList` or `regex` pattern, and **Enable `templateMetadata.logSanitizeOperations`**).
-6. Confirm the **Target Model Armor Template** dropdown (auto-resolved from the log entry's `resource.labels.template_id`).
-7. Click **Apply Exclusion to Policy** to execute a live `PATCH` (`updateModelArmorTemplate` in [modelArmor.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/modelArmor.ts#L85-L120)) with `?updateMask=filterConfig,templateMetadata`, or copy the generated `PATCH` cURL command.
-
-### How to: create a safety template
-
-1. Go to **Policy Configuration**.
-2. In **Policy Template Generator**, optionally click a preset:
-   - **Best Practice: Input Filter** — PII on, all four RAI filters at `HIGH`, jailbreak on, malicious URI off. Names it `my-safety-policy-input`, binds as Input.
-   - **Best Practice: Output Filter** — PII on, RAI at `HIGH`, jailbreak **off**, malicious URI **on**. Names it `my-safety-policy-output`, binds as Output.
-   - **Strict Compliance** — PII on, all RAI at `LOW_AND_ABOVE`, jailbreak on, malicious URI on. Names it `my-safety-policy-strict`, binds as Both.
-3. Set the **Template ID**.
-4. Tick/untick the four **Responsible AI Filters** and pick a confidence level for each: **Low & above**, **Medium & above**, **High only**.
-5. Toggle **Sensitive Data Protection (PII)**, **Prompt Injection Defense**, **Malicious URI Filter**.
-6. Optionally add **Exclusion Rules (`Preview`)** or click **+ DevOps False-Positive Preset**, and keep **Log Sanitize Operations to Cloud Logging (`logSanitizeOperations`)** enabled.
-7. Review the generated cURL on the right.
-8. Click **Create Template**.
-
-**Expected result:** a green box reading `Created projects/.../templates/<id>.` If the API accepts the request but returns no name, you instead get an honest *"The API accepted the request but returned no template name. Use 'Refresh List' above to confirm it exists."* — the app does not claim success it cannot prove.
-
-<details><summary>Under the hood — the API calls this makes</summary>
-
-Create template (`POST`):
 ```bash
-curl -X POST \
+curl -X PATCH \
   -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   -H "Content-Type: application/json" \
+  "https://modelarmor.googleapis.com/v1/projects/PROJECT_ID/locations/LOCATION/templates/TEMPLATE_ID?updateMask=filterConfig.filterRuleSettings,templateMetadata.dataResidencyCompliant,templateMetadata.logSanitizeOperations" \
   -d '{
-  "filterConfig": {
-    "raiSettings": { "raiFilters": [
-      {"filterType":"HATE_SPEECH","confidenceLevel":"HIGH"},
-      {"filterType":"HARASSMENT","confidenceLevel":"HIGH"},
-      {"filterType":"SEXUALLY_EXPLICIT","confidenceLevel":"HIGH"},
-      {"filterType":"DANGEROUS_CONTENT","confidenceLevel":"HIGH"}
-    ]},
-    "sdpSettings": { "sdpFilters": [
-      {"infoType":"PHONE_NUMBER","filterConfig":{"replaceWithInfoTypeConfig":{}}},
-      {"infoType":"EMAIL_ADDRESS","filterConfig":{"replaceWithInfoTypeConfig":{}}}
-    ]},
-    "piAndJailbreakFilterSettings": {"filterEnforcement":"ENABLED","confidenceLevel":"MEDIUM_AND_ABOVE"},
-    "maliciousUriFilterSettings": {"filterEnforcement":"ENABLED"}
-  },
-  "templateMetadata": {"ignorePartialInvocationFailures": false, "enforcementType": "INSPECT_AND_BLOCK", "logSanitizeOperations": true}
-}' \
-  "https://modelarmor.googleapis.com/v1/projects/PROJECT_ID/locations/global/templates?templateId=TEMPLATE_ID"
+    "filterConfig": {
+      "filterRuleSettings": {
+        "ruleSets": [
+          {
+            "filterTypes": ["PROMPT_INJECTION_AND_JAILBREAK"],
+            "rules": [
+              {
+                "exclusionRule": {
+                  "regex": { "pattern": "(?i)\\bkill\\s+process\\s+[0-9]+\\b" },
+                  "matchingScope": "MATCHING_SCOPE_PARTIAL_MATCH"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "templateMetadata": {
+      "dataResidencyCompliant": true,
+      "logSanitizeOperations": true
+    }
+  }'
 ```
 
-Update template with Exclusion Rules (`PATCH` via `updateModelArmorTemplate` in [modelArmor.ts:85-120](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/modelArmor.ts#L85-L120)):
-```bash
-curl -X PATCH \
-  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-  -H "Content-Type: application/json" \
-  "https://modelarmor.googleapis.com/v1/projects/PROJECT_ID/locations/LOCATION/templates/TEMPLATE_ID?updateMask=filterConfig,templateMetadata" \
-  -d '{ "filterConfig": { ... }, "templateMetadata": { "logSanitizeOperations": true } }'
-```
+Regional templates automatically route to `modelarmor.{location}.rep.googleapis.com` via `getModelArmorHost` (`services/api/modelArmor.ts:128-137`).
 
 </details>
 
-> [!WARNING]
-> **The generator creates new templates in `global`.** The resource name in **Policy Template Generator** is `projects/{projectId}/locations/global/templates/{id}` ([PolicyGenerator.tsx:168](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/PolicyGenerator.tsx#L168)). If your data-residency posture requires a regional template (`us` or `eu`), use **Clone Template Modal** (which exposes a **Target Location**). Updating an existing template via **Apply Exclusion to Policy** (`updateModelArmorTemplate`) automatically routes to the template's regional or global endpoint.
+### Tab 2: Policy Configuration (`ActivePoliciesViewer.tsx`, `AttachedProtectionPanel.tsx`, `PolicyGenerator.tsx`, `CloneTemplateModal.tsx`)
 
-### How to: attach a template to an app
+1. **`Active Protection Policies`** (`components/model-armor/ActivePoliciesViewer.tsx:56-225`): Lists every template (`GET https://modelarmor.googleapis.com/v1/projects/{p}/locations/-/templates`) with columns `Template ID`, `Security Features`, `RAI Filters`, `Exclusion Rules & Streaming` (`<N> Exclusion Rule(s)`, emerald **`Realtime & Buffered OK (PARTIAL_MATCH)`** vs red **`Buffered Streaming Only (FULL_MATCH)`**, and `<N> Issue(s)`), `Associated Apps` (`Not attached` / `Unknown` / app badges), and `Actions` (`Clone`). Click **`Inspect Rules`** to expand an inline inspector showing `Cloud Logging (logSanitizeOperations)`, `Streaming Sanitization Mode`, issues/warnings, and individual rule cards.
+2. **`Protection Status by App`** (`components/model-armor/AttachedProtectionPanel.tsx:48`): Inverse table per Discovery Engine app showing `Status` (`Protected` / `Not protected` / `Unknown`), `Input Template`, `Output Template`, and `On Model Armor Failure`.
+3. **`Policy Template Generator`** (`components/model-armor/PolicyGenerator.tsx`):
+   - **Direct regional & global creation**: When **Target App to Attach To** is `-- Create template only, do not attach --`, the **`Template Location`** selector lets you create directly in **`global`**, **`us`**, **`eu`**, **`us-central1`**, or **`europe-west1`** (`STANDALONE_TEMPLATE_LOCATIONS`, `PolicyGenerator.tsx:51-57,529-548`) and posts straight to `https://{modelArmorHost}/v1/projects/{project}/locations/{loc}/templates`. When a target app *is* selected, `templateLocation` automatically matches `selectedEngine.location` (`lines 290-296`).
+   - **Header presets**: **Best Practice: Input Filter** (`my-safety-policy-input`, PII on, RAI `HIGH`, jailbreak on, URI off), **Best Practice: Output Filter** (`my-safety-policy-output`, PII on, RAI `HIGH`, jailbreak off, URI on), and **Strict Compliance** (`my-safety-policy-strict`, PII on, RAI `LOW_AND_ABOVE`, jailbreak + URI on, attaches Both) (`lines 167-205`).
+   - **Filter payload schema** (`lines 253-283`):
+     - `sdpSettings` sends `basicConfig: { filterEnforcement: 'ENABLED' | 'DISABLED' }` (Basic SDP enforcement).
+     - `piAndJailbreakFilterSettings` uses `confidenceLevel: 'MEDIUM_AND_ABOVE'` (`ENABLED` | `DISABLED`).
+     - `templateMetadata` sets `ignorePartialInvocationFailures: false`, `enforcementType: 'INSPECT_AND_BLOCK'`, and `dataResidencyCompliant: true`.
+     - **`logSanitizeOperations` defaults to `false`** (`line 72`), automatically toggles to `true` as soon as you add any exclusion rule or preset (`lines 119,141,156`), and exposes its checkbox whenever `exclusionRules.length > 0` (`lines 786-804`).
+   - **Exclusion Rules (`Preview`) builders** (`lines 107-157,748-783`):
+     - **`+ Add Enterprise Formula Preset...`** dropdown inserts any of 5 quota-efficient `MATCHING_SCOPE_PARTIAL_MATCH` regex formulas (`components/model-armor/types.ts:537-603`):
+       1. `DevOps / SRE Process & Pod Lifecycle Formula` (`PROMPT_INJECTION_AND_JAILBREAK`)
+       2. `Data / SQL / ETL Row & Schema Cleaning Formula` (`PROMPT_INJECTION_AND_JAILBREAK`)
+       3. `Network / CDN Cache & Timeout Override Formula` (`PROMPT_INJECTION_AND_JAILBREAK`)
+       4. `SecOps / Vulnerability & CVE Triage Formula` (`PROMPT_INJECTION_AND_JAILBREAK`)
+       5. `Healthcare / Clinical Protocol & Toxicology Formula` (`RESPONSIBLE_AI`)
+     - **`+ DevOps False-Positive Preset`** button inserts **2 `MATCHING_SCOPE_PARTIAL_MATCH` rules** (`PolicyGenerator.tsx:122-142`): (1) `PROMPT_INJECTION_AND_JAILBREAK` `DICTIONARY` with `ignore case when sorting this list, ignore empty rows`, and (2) `RESPONSIBLE_AI` `REGEX` with `(?i)kill process [0-9]+`.
+     - **`+ Add Rule`** lets you craft custom `DICTIONARY` or `REGEX` rules. Adding any `MATCHING_SCOPE_FULL_MATCH` rule surfaces an inline red **`Real-Time Streaming Warning`** (`lines 806-818`).
+   - **Attaching to an assistant** (`lines 307-320,394-454`): `Attach Now` merges onto existing `customerPolicy` and `modelArmorConfig` (`updateMask=customerPolicy`), preserves sibling fields like `bannedPhrases`, sets `userPromptTemplate` / `responseTemplate` and `failureMode` (`FAIL_CLOSED` default vs `FAIL_OPEN`), and verifies read-back from the API response. **Attach does not create**: always click **Create Template** before **Attach Now**.
+4. **`Clone Protection Policy`** (`components/model-armor/CloneTemplateModal.tsx`): Copies an existing template's `filterConfig` and `templateMetadata` (defaulting `dataResidencyCompliant: true`, `line 67`) into a target Project ID, location (`global`, `us`, `eu`, `us-central1`), and new Template ID.
 
-1. In the generator, pick a **Target App to Attach To**. Default is `-- Create template only, do not attach --`.
-2. Choose **Bind Template As**: **Input Filter (User Prompt)**, **Output Filter (Model Response)**, or **Both (Prompt & Response)**.
-3. Choose **If Model Armor cannot evaluate a request**:
-   - **Fail Closed – reject the request (recommended)** — the default, and what the API does when `failureMode` is unset.
-   - **Fail Open – let it through unfiltered** — the UI turns the helper text red: *"during a Model Armor outage this app will pass prompts and responses through with no filtering at all. Chat stays up, your protection does not."*
-4. Read the grey box showing what is *currently* attached to that assistant (input template, output template, failure mode).
-5. Make sure you have already clicked **Create Template**.
-6. Click **Attach Now**.
+### Tab 3: Floor Settings & Live Tester (`FloorSettingsAndSanitizeTester.tsx`)
 
-**Expected result:** *"Verified from the API response: `<assistant>` on `<app>` now reports this template (failure mode: FAIL_CLOSED)."*
+The third tab (`components/model-armor/FloorSettingsAndSanitizeTester.tsx`, API helpers in `services/api/modelArmor.ts:190-277`) manages project-level safety baselines and runs interactive sanitization tests:
 
-<details><summary>Under the hood — the API call this makes</summary>
-
-```bash
-curl -X PATCH \
-  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-  -H "Content-Type: application/json" \
-  -d '{"customerPolicy":{"modelArmorConfig":{"userPromptTemplate":"projects/P/locations/global/templates/T","failureMode":"FAIL_CLOSED"}}}' \
-  "https://discoveryengine.googleapis.com/v1alpha/projects/P/locations/global/collections/default_collection/engines/E/assistants/default_assistant?updateMask=customerPolicy"
-```
-
-The app performs a **merge**, not a replace: it spreads the existing `customerPolicy` and the existing `modelArmorConfig` before setting its own keys ([PolicyGenerator.tsx:181-194](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/PolicyGenerator.tsx#L181-L194), [:287-303](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/model-armor/PolicyGenerator.tsx#L287-L303)). Sibling settings such as `bannedPhrases` survive — this is covered by a regression test.
-
-</details>
-
-> [!IMPORTANT]
-> **Attach does not create.** If you attach before creating, the assistant points at a template that does not exist. With `FAIL_CLOSED` your users get errors; with `FAIL_OPEN` you have a filter that filters nothing. The UI says so: *"It does not create the template – do step 1 first, or the app will point at a template that does not exist."*
-
-> [!NOTE]
-> If the PATCH succeeds but the response does not echo your template back, the app refuses to celebrate: *"The API accepted the update but its response does not show this template attached. Treat this app as unprotected and re-check with 'Refresh List'."* Believe it and investigate.
-
-### How to: clone a template
-
-1. Click **Clone** on a row in **Active Policies Viewer**.
-2. Set **Target GCP Project ID**, **Target Location** and **New Template ID** (prefilled `<source>-clone`).
-3. Submit.
-
-Cloning issues a fresh `createModelArmorTemplate` against the target. It is the only way in this app to get a template into a non-global location.
-
-### Updating and deleting templates
-
-- **Updating Exclusion Rules & Logging (`PATCH`)**: You can update an existing template's `filterConfig.exclusionRules` and `templateMetadata.logSanitizeOperations` directly in the app from **Activity Logs → Evaluate for Exclusion → Apply Exclusion to Policy** (`updateModelArmorTemplate` in [modelArmor.ts:85-120](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/modelArmor.ts#L85-L120)).
-- **Deleting Templates**: Templates cannot be deleted from the UI. Use `gcloud model-armor templates delete` after detaching the template from every assistant first — deleting a template that an assistant still references will, under `FAIL_CLOSED`, block chat requests.
-
-### Threshold tuning
-
-Only the values below exist in the UI. Anything else is not offered.
-
-| Setting | UI option | Sent as | Expected behaviour |
-|---|---|---|---|
-| RAI filter | *(unticked)* | filter omitted entirely | No blocking for that category. Nothing logged for it. |
-| RAI filter | **Low & above** | `LOW_AND_ABOVE` | Most aggressive. Blocks even low-confidence matches. **Highest false-positive rate** — expect security, HR-policy, legal and medical queries to be blocked. |
-| RAI filter | **Medium & above** | `MEDIUM_AND_ABOVE` | Middle ground. Moderate false positives; most everyday business language passes. |
-| RAI filter | **High only** | `HIGH` | Blocks only high-confidence violations. **Lowest false-positive rate**, highest chance a borderline item slips through. |
-| Prompt Injection Defense | on / off | `filterEnforcement: ENABLED \| DISABLED`, `confidenceLevel: MEDIUM_AND_ABOVE` (**hardcoded, no UI control**) | Binary. You cannot loosen or tighten the jailbreak threshold from this app, but you can add **Exclusion Rules (`Preview`)** for false-positive phrases. |
-| Malicious URI Filter | on / off | `filterEnforcement: ENABLED \| DISABLED` | Binary. No threshold and no Exclusion Rules support. |
-| Sensitive Data Protection | on / off | `sdpFilters` for `PHONE_NUMBER` + `EMAIL_ADDRESS` with `replaceWithInfoTypeConfig` | **Redacts, does not block.** The turn continues with `[EMAIL_ADDRESS]` substituted. Only these two infoTypes. |
-| Exclusion Rules (`Preview`) | `MATCHING_SCOPE_PARTIAL_MATCH` / `MATCHING_SCOPE_FULL_MATCH` | `filterConfig.exclusionRules` (`wordList` up to 100 words × 200 chars, or `regex` up to 1,000 chars) | Overrides false-positive `PROMPT_INJECTION_AND_JAILBREAK` or `RESPONSIBLE_AI` matches on payloads `<= 0.5 MB`. Use `MATCHING_SCOPE_PARTIAL_MATCH` for real-time streaming compatibility. |
-| `logSanitizeOperations` | Checkbox (default **on**) | `templateMetadata.logSanitizeOperations: true` | Logs sanitization verdicts and exclusion rule overrides to Cloud Logging. |
-| Enforcement type | *(none)* | `INSPECT_AND_BLOCK` (**hardcoded**) | Always enforcing. |
-
-> [!TIP]
-> A practical starting posture for an internal knowledge assistant: **two templates**, not one.
-> - **Input template** — RAI at `High only`, Prompt Injection Defense **on** (with **+ DevOps False-Positive Preset** if your engineering teams ask SRE/DevOps questions), PII **on**, Malicious URI **off**.
-> - **Output template** — RAI at `High only`, Prompt Injection Defense **off** (your own system prompt produced the text; scanning it for jailbreaks costs latency and buys nothing), PII **on**, Malicious URI **on**.
->
-> Start there, watch **Activity Logs**, and use **Evaluate for Exclusion** when benign domain vocabulary is flagged.
+1. **Project Floor Settings & Regional SDP / DLP Guardrails**:
+   - **Floor Setting Region**: choose `global`, `us`, `eu`, `us-central1`, or `europe-west1` and click **`Refresh Floor`** (`GET https://{host}/v1/projects/{project}/locations/{loc}/floorSetting`).
+   - **Baseline controls**: toggle **`Enforce Safety Floor`** (`enableFloorSettingEnforcement`), **`Vertex AI Floor Action`** (`INSPECT_AND_BLOCK` vs `INSPECT_ONLY`), **`Cloud Logging Telemetry`** (`aiPlatformFloorSetting.enableCloudLogging`), `Prompt Injection & Jailbreak` (`ENABLED`/`DISABLED` + confidence `LOW_AND_ABOVE`, `MEDIUM_AND_ABOVE`, `HIGH`), `Malicious URI Filter`, `Sensitive Data Protection (DLP)` (`BASIC`, `ADVANCED`, or `DISABLED`), and `Responsible AI Minimum Confidence Thresholds` (`DANGEROUS`, `HATE_SPEECH`, `HARASSMENT`, `SEXUALLY_EXPLICIT`).
+   - **Regional DLP Residency Validation (`validateRegionalDlpTemplate`, `FloorSettingsAndSanitizeTester.tsx:74-118`)**: Selecting **`ADVANCED`** SDP requires at least an Inspect Template or De-identify Template (`projects/{project}/locations/{location}/inspectTemplates|deidentifyTemplates/{id}`) and enforces residency consistency (an `eu` / `europe-*` floor rejects non-EU DLP templates; a `us` / `us-*` floor rejects non-US DLP templates; other regional floors require matching locations).
+   - **`Save Floor Settings`**: sends `PATCH https://{host}/v1/projects/{project}/locations/{loc}/floorSetting?updateMask=enableFloorSettingEnforcement,integratedServices,aiPlatformFloorSetting,filterConfig` with `integratedServices: ['AI_PLATFORM']`.
+2. **Live Prompt & Response Sanitization Tester**:
+   - Choose a discovered **`Active Policy Template`** or enter a custom **`Or Override Template Resource Path`**.
+   - Select **`User Prompt (:sanitizeUserPrompt)`** (`POST .../templates/{id}:sanitizeUserPrompt`) or **`Model Response (:sanitizeModelResponse)`** (`POST .../templates/{id}:sanitizeModelResponse`).
+   - Load any of **4 sample payload chips** (`SAMPLE_PAYLOADS`, `lines 44-65`): `Prompt Injection Test`, `Sensitive PII / SSN Test`, `Benign DevOps Prompt`, or `Model Output Leak Test`, then click **`Run Live Sanitize Test`** to inspect overall `filterMatchState` (`MATCH_FOUND` vs `NO_MATCH_FOUND`), `invocationResult`, per-filter cards, and **`Show Raw JSON`** / **`Hide Raw JSON`**.
 
 ### Known limitations & gotchas
 
-- **Exclusion Rules (`Preview`) apply only to `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`** — Malicious URI and Sensitive Data Protection (SDP) blocks return `UNSUPPORTED_FILTER` in the evaluator.
-- **0.5 MB (~130,000 tokens) exclusion payload limit** — payloads larger than 0.5 MB skip exclusion rule evaluation (`EXCLUSION_RULE_SKIPPED_SIZE_LIMIT_EXCEEDED`).
-- **`MATCHING_SCOPE_FULL_MATCH` breaks real-time token streaming** — always use `MATCHING_SCOPE_PARTIAL_MATCH` for streaming assistants.
-- **Activity Logs fetch up to 50 entries per query.**
-- **New templates are created in `global` by the generator** (use **Clone** for regional templates; `updateModelArmorTemplate` supports both global and regional templates).
-- **SDP covers two infoTypes only** — phone number and email address.
+- **Templates cannot be deleted from the UI** — use `gcloud model-armor templates delete` after detaching from assistants.
+- **0.5 MB (`524,288` bytes, ~130,000 tokens) exclusion limit** — payloads above 0.5 MB skip exclusion rule evaluation (`EXCLUSION_RULE_SKIPPED_SIZE_LIMIT_EXCEEDED`).
+- **`MATCHING_SCOPE_FULL_MATCH` breaks real-time token streaming** — use `MATCHING_SCOPE_PARTIAL_MATCH` unless streaming uses `STREAMING_MODE_BUFFERED`.
+- **`Activity Logs` fetches max 50 entries per query** (`services/api/monitoring.ts:109`). Use **Logs Explorer** in the header for deep historical queries.
 
 ### Troubleshooting
 
 | Symptom / exact error text | Cause | Fix |
 |---|---|---|
-| `Project ID is required to fetch logs.` | No project set | Set it on **GE Agent Manager**. |
-| `Set a Project ID before creating a template.` | Project is unset or still the `[YOUR_PROJECT_ID]` placeholder | Set a real project. |
-| `Template ID is required.` | Blank Template ID | Enter one. |
-| `Failed to create the Model Armor template.` + API message | Usually 403 or `ALREADY_EXISTS` | Grant `roles/modelarmor.admin`; or use **Evaluate for Exclusion → Apply Exclusion to Policy** to `PATCH` an existing template. |
-| `UNSUPPORTED_FILTER` verdict in **Evaluate for Exclusion** | Log entry was blocked only by Malicious URI or SDP | Exclusion Rules only support `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`. Adjust URI/SDP filter settings instead. |
-| `Exclusion Skipped (>0.5MB)` badge on log card | Prompt or response exceeded 0.5 MB (~130,000 tokens) | Reduce prompt/context payload size below 0.5 MB so exclusion rules can run. |
-| `Buffered Stream Only (FULL_MATCH rule)` badge in **Active Policies Viewer** | Template has a rule with `MATCHING_SCOPE_FULL_MATCH` | Switch the exclusion rule's Matching Scope to `MATCHING_SCOPE_PARTIAL_MATCH` for real-time streaming compatibility. |
-| `Select a target app first.` | Clicked **Attach Now** with no app chosen | Pick one from **Target App to Attach To**. |
-| `Cannot attach: this app's assistant configuration could not be read (...)` | Assistant lookup 403'd or failed | Grant read on the engine, or use **Copy Attach Command**. |
-| `Cannot attach: this app reports no assistants, so there is nothing to attach the template to.` | Engine has no assistant | Create an assistant first. |
-| `The API accepted the update but its response does not show this template attached.` | PATCH succeeded, read-back disagrees | **Treat the app as unprotected.** Click **Refresh List** and re-check. |
-| Template status shows `Unknown` | An assistant config could not be read during the scan | Fix the permission and refresh. Do **not** read `Unknown` as "safe". |
-| `Failed to fetch violation logs.` | Logging API off, or missing `logging.logEntries.list` | Enable the API; grant `roles/logging.viewer`. |
-| Zero log entries right after a test | Sink latency or `logSanitizeOperations` disabled | Enable `logSanitizeOperations` on the template; wait ~5–15s and refetch. |
+| `Project ID is required to fetch logs.` / `Set a Project ID before creating a template.` | No project set | Set the Project ID/Number in the top header bar. |
+| `Regional DLP residency mismatch: EU/US floor setting ...` | Advanced SDP template location violates regional residency | Reference an `inspectTemplates` / `deidentifyTemplates` resource inside the same EU/US residency boundary. |
+| `Unconstrained wildcard regex ... matches all inputs` | Regex uses unconstrained `.*` / `.+` | Narrow the pattern with fixed operational keywords and word boundaries (`\b`). |
+| `MATCHING_SCOPE_FULL_MATCH only supports single-byte UTF-8 (ASCII) characters` | Non-ASCII text in `FULL_MATCH` rule | Switch to `MATCHING_SCOPE_PARTIAL_MATCH` or remove non-ASCII characters. |
+| `400 INVALID_ARGUMENT` during `StreamSanitize*` | Rule uses `MATCHING_SCOPE_FULL_MATCH` with default `STREAMING_MODE_REALTIME` | Switch to `MATCHING_SCOPE_PARTIAL_MATCH`. |
+| `UNSUPPORTED_FILTER` verdict in **Evaluate for Exclusion** | Blocked exclusively by Malicious URI or SDP | Exclusion rules only apply to `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`. |
+| `Gemini Analysis Error: ...` | Vertex AI `aiplatform.googleapis.com` disabled or missing IAM role | Enable `aiplatform.googleapis.com` and grant `roles/aiplatform.user`. |
+| `Unknown` protection status or assistant attach read-back failure | Assistant read failed or PATCH response omitted template | Grant `roles/discoveryengine.admin` and click **Refresh List**. |
 
 ---
 
@@ -657,286 +403,158 @@ Only the values below exist in the UI. Anything else is not offered.
 
 ### What it's for
 
-Gemini Enterprise writes audit and telemetry logs into Cloud Logging. On their own they are unreadable. This tab finds the **BigQuery log sink** you already configured, deploys a set of **SQL views** that turn those raw JSON logs into readable tables, and charts them.
-
-It answers: how much is this being used, by whom, with which agents, burning how many tokens, through which connectors, and are people happy with the answers?
+Gemini Enterprise writes app-level audit logs (`gemini_enterprise_user_activity`) and agent OpenTelemetry spans (`gen_ai.*`) to Cloud Logging. Located under **Operations & FinOps → Observability** (`/observability`), this page discovers BigQuery **Log Router sinks**, speeds up high-volume dashboards via optional pre-extraction (`gem_accel_user_activity`), computes **`P50 / P95 ms` trace latency percentiles**, runs the **11 Operational Analytics reports** either via `v_*` views or **zero-write `Main Tables`**, and provides company-wide OpenTelemetry governance tooling.
 
 ### The screen, explained
 
-**Header** — title **Observability**, an **Agent Telemetry Policy & Coverage** button (`Policy Hub`), a **Data Dictionary & Tables Reference** button, and a **Cloud Console** button to Logs Explorer.
+**Header** (`pages/ObservabilityPage.tsx:813-832`): Title **`Observability`**, **`Data Dictionary`** modal button, and **`Cloud Console`** link to Logs Explorer. (Policy & Telemetry Governance now lives directly inside Tab 3 rather than a separate header modal.)
 
-### Agent Observability Policy & Telemetry Coverage Hub
-
-Source: [AgentObservabilityPolicyModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/operational/AgentObservabilityPolicyModal.tsx).
-
-Clicking **Agent Telemetry Policy & Coverage** opens the Policy Hub modal, which addresses the fundamental two-tier logging boundary in Google Cloud Gemini Enterprise.
-
-#### The Observability Gap
-
-When an enterprise administrator turns on usage logging on an App Engine, Google Cloud routes high-level user questions and search queries to Cloud Logging and BigQuery (`discoveryengine_googleapis_com_gemini_enterprise_user_activity`).
-
-However, **child agent execution traces, reasoning step durations, token breakdowns, and tool invocation parameters are NOT emitted by default.** Because trace ingestion and prompt logging represent distinct billing and data-governance boundaries, every newly created no-code agent starts with `observabilityConfig.observabilityEnabled = false`.
-
-The Policy Hub provides two concrete solutions to enforce company-wide observability across all agents:
-
-#### Option 1: Automated Event-Driven Sync (Cloud Function + Eventarc)
-
-For organizations requiring hands-off, automated enforcement whenever developers create new agents:
-- **Architecture**: A Cloud Audit Logs filter catches `AgentService.CreateAgent` and `AgentService.UpdateAgent` events and dispatches them via Eventarc to a serverless Cloud Function.
-- **Auto-Remediation**: The Cloud Function receives the event payload and immediately calls `AgentService.UpdateAgent` to patch `observabilityConfig.observabilityEnabled = true`.
-- **Deployable Artifacts**: The modal provides production-ready, copy-pasteable assets including:
-  - `main.py` Python Cloud Function utilizing Google Application Default Credentials (ADC).
-  - `requirements.txt` specifying required SDK dependencies.
-  - Complete `gcloud functions deploy` command with `--trigger-event-filters` targeting Cloud Audit Logs.
-
-#### Option 2: Bulk Sweep in Manager
-
-For immediate compliance auditing and one-click remediation directly in the web console:
-- **Multi-Engine Audit**: Discovers every Discovery Engine App Engine and attached agent in the active project and location.
-- **Compliance Assessment**: Evaluates each agent's telemetry flags against the administrator's target policy (OpenTelemetry traces enabled, with an optional toggle for sensitive data logging).
-- **One-Click Sync**: Executes batch updates via `bulkEnforceAgentsObservability` to bring all unmonitored agents into full compliance in seconds.
-- **Non-blocking Legacy Handling**: Identifies older agents using deprecated Dialogflow `authorizations` schemas and isolates them so they do not block batch synchronization.
-
-**Log Router Sinks & Tables panel**
-
-- Lists only sinks whose destination starts with `bigquery.googleapis.com/` ([ObservabilityPage.tsx:66-68](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ObservabilityPage.tsx#L66-L68)). Pub/Sub, GCS and log-bucket sinks are not shown.
-- Each card shows the sink name, its dataset, a **Click to select** / **● Selected** hint, and a badge:
-
-| Badge | Means |
-|---|---|
-| **4 Core Tables (Full Sink)** | Filter mentions both `gen_ai` and user activity — the richest option. |
-| **User & Assistant Logs** | Filter mentions user activity. |
-| **Search Logs Only** | Filter pins `methodName="Search"` with no negation. |
-| **BQ Sink** | Anything else that writes to BigQuery. |
-
-- One sink is auto-selected by a four-tier preference: full sink → user-activity-not-search-only → any user-activity → first BigQuery sink ([lines 70-99](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ObservabilityPage.tsx#L70-L99)). Click any card to override.
-- **Tables in `<dataset>`** lists the tables with date shards collapsed (`_YYYYMMDD` stripped) and each marked `Partitioned`.
+**Log Router Sinks & Tables card (collapsed by default)** (`pages/ObservabilityPage.tsx:143-179,793-1054`):
+- Shows active sink name, total `N sinks`, `Dataset: <dataset>`, and **`Switch Sink`** / **`Hide Sinks`** toggle (`isSinksExpanded` starts `false`).
+- Auto-selects the best `bigquery.googleapis.com/` sink via a **5-tier heuristic** (`lines 143-176`):
+  1. **Tier 1 (`4 Core Tables (Full Sink)`)**: Filter references both `gen_ai` and `gemini_enterprise_user_activity` / `user_activity`.
+  2. **Tier 2 (`User & Assistant Logs`)**: Includes `user_activity` and is not solely restricted to `methodName = "Search"`.
+  3. **Tier 3 (Catch-all sink)**: Empty filter (exports all project logs).
+  4. **Tier 4**: Any sink mentioning `user_activity`.
+  5. **Tier 5 (`BQ Sink`)**: First BigQuery sink found.
+- Below it, `Tables in <dataset>` summarizes `N total (X tables, Y views)` and provides a **`Show N Tables & Views`** / **`Hide Tables & Views`** toggle (`isTablesExpanded` starts `false`). Each object collapses date shards (`_YYYYMMDD` stripped) and displays a blue **`View`** badge or grey **`Partitioned`** badge (`lines 793-803,1036-1044`).
 
 > [!IMPORTANT]
-> **This page does not configure log export.** There is no create-sink button. It *discovers* sinks via `logging.googleapis.com/v2/.../sinks`. If **BigQuery Sinks** reads `No BigQuery log sinks found.`, go to Cloud Console → **Logging → Log Router → Create sink**, destination BigQuery dataset, with a filter covering `discoveryengine.googleapis.com/gemini_enterprise_user_activity` and the `gen_ai` streams. A **Log Analytics linked dataset** also works — it surfaces as an `_AllLogs` table.
+> **This tab discovers BigQuery sinks — it does not create Log Router sinks.** Pub/Sub, GCS, and Cloud Logging bucket sinks are ignored (`sink.destination.startsWith('bigquery.googleapis.com/')`). Create sinks (or a Log Analytics linked dataset exposing `_AllLogs`) in Google Cloud Console → **Logging → Log Router**.
 
-**Dashboard tabs** — **Live Activity** and **Operational Analytics** (badged `11 Views`).
+**Coverage Callout Bar & 3 Sub-tabs** (`pages/ObservabilityPage.tsx:52-56,1056-1083`):
+- Above the tabs (on `Live Activity` and `Operational Analytics`), a slim banner summarizes `Coverage: ~65% App / ~35% Agent OTel` with **`Manage Policy & Auto-Enabler →`** jumping straight to Tab 3.
+- **`Tabs`** (`syncSearchParam="tab"`):
+  1. **`Live Activity`** (`/observability?tab=live`)
+  2. **`Operational Analytics`** (badge `11 Views`, `/observability?tab=operational`)
+  3. **`Policy & Telemetry Governance`** (`/observability?tab=policy`)
 
-![Sink discovery on a project with three BigQuery sinks. The header chip reads **Active Dataset: User_Backups**. Note the three different badges: `bq_logs` carries the plain grey **BQ Sink** badge (dataset `Argolis_billing_data` -- nothing to do with Gemini Enterprise, but it is still offered because the only test applied is "destination starts with bigquery.googleapis.com/"); `gemini_enterprise_search_audit_logs` carries the purple **Search Logs Only** badge; and `gemini_enterprise_user_audit_logs` is the auto-selected one, showing the blue **Active** pill, the emerald **4 Core Tables (Full Sink)** badge and **- Selected**. The **Tables in User_Backups** grid below lists the four `discoveryengine_googleapis_com_*` log tables alongside installed `v_*` analytics views (`v_admin_feedback_review`, `v_agent_feedback`, `v_agent_feedback_detailed`, `v_consolidated_ai_choices`, `v_consolidated_user_activity`) -- so this dataset already has views deployed and will show **Live**, not **Mock**, data. It also contains `legal_holds` and `export_errors`, which belong to Backup & Recovery, not to logging.](../assets/23-observability.png)
+![Observability Live Activity Dashboard in v0.1120.405 under Operations & FinOps. Log Router Sinks & Tables starts collapsed showing 2 sinks, Dataset: ge_observability_logs, Switch Sink, and "16 total (5 tables, 11 views)" with the Show 16 Tables & Views toggle, followed by the Coverage Callout bar and three tabs (Live Activity, Operational Analytics 11 VIEWS, Policy & Telemetry Governance). Below Time Range: 1 Day, High-Scale Acceleration is ON (with Refresh Acceleration and Disable), and the four live KPI cards display Total Queries (2,528), Unique Users (146), Avg Messages / Session (3.0), and Used Agents (4, with Trace P50: 1120ms · P95: 2480ms) above Request Volume and Agent Activity Breakdown.](../assets/23-observability.png)
 
-### Live Activity
+### Tab 1: Live Activity, High-Scale Acceleration & Trace Percentiles (`pages/ObservabilityPage.tsx`, `ObservabilityDashboard.tsx`, `ObservabilityAccelerationPanel.tsx`, `services/observabilityAcceleration.ts`)
 
-One consolidated BigQuery query over the raw, date-sharded activity tables. Controls: a **Time Range** select — **1 Day** (default), **7 Days**, **30 Days**.
+1. **High-Scale Acceleration (`gem_accel_user_activity`)**:
+   - The **`ObservabilityAccelerationPanel`** (`components/dashboard/ObservabilityAccelerationPanel.tsx`) shows `ON` / `OFF`, the last refresh watermark, and buttons **`Enable Acceleration`**, **`Refresh Acceleration`**, and **`Disable`** (with inline `Yes, drop` / `Cancel` confirmation).
+   - Creates `gem_accel_user_activity` (`PARTITION BY DATE(event_time) CLUSTER BY method_name, trace`, `partition_expiration_days = 90`, `services/observabilityAcceleration.ts:36-45`), runs a 30-day initial backfill (`ACCELERATION_BACKFILL_DAYS = 30`), and performs **manual** idempotent `MERGE` refreshes with a 2-hour overlap window (`ACCELERATION_REFRESH_OVERLAP_HOURS = 2`, deduplicating on `(insert_id, event_time)`).
+   - While enabled and non-empty, **Live Activity reads solely from `gem_accel_user_activity`** up to the last refresh watermark (and alerts if the selected time range starts after the watermark). Operational Analytics views are unaffected (`line 31`).
+2. **Trace Latency Percentiles (`P50 / P95 ms`)** (`pages/ObservabilityPage.tsx:270-524`):
+   - Joins `base_activity` (`WriteUserEvent`, `StreamAssist`, `Assist`, `Search`) with `gen_ai_user_message`, `gen_ai_choice`, and `gen_ai_client_inference_operation_details` spans by Cloud Trace ID (bounded `0 < latency_ms < 600000` ms) to compute overall P50/P95, daily P50/P95 series, and per-agent P50/P95/avg.
+3. **KPI Cards & Charts** (`components/dashboard/ObservabilityDashboard.tsx:492-932`):
+   - **4 KPI cards**: **`Total Queries`**, **`Unique Users`**, **`Avg Messages / Session`** (`Total Queries / distinct sessions`), and **`Used Agents`** (showing **`Trace P50: Xms · P95: Yms`** beneath the count when trace data exists, `lines 606-610`).
+   - **Request Volume** (`AreaChart`, `lines 659-668`): plots **`Requests` only** (the legacy hardcoded-zero `Errors` series has been removed from the chart). Time buckets adjust by window: `1 Day` (15-min `%H:%M`), `7 Days` (1-hr `%m-%d %H:00`), `30 Days` (daily `%Y-%m-%d`).
+   - **Agent Activity Breakdown**: displays `Agent Name / ID`, `Latency (P50 / P95)`, and `Queries` (`lines 704-735`).
+   - **Bottom full-width chart**: toggles between **`Message Volume`** (`Top Agents by Message Volume` bar chart) and **`Trace Latency (ms)`** (`Agent Trace Latency Per Day (P50 / P95 ms)` dual cyan/amber line chart, `lines 743-924`).
+4. **Opt-In Simulated Sample Preview** (`ObservabilityDashboard.tsx:355-415`):
+   - When no BigQuery dataset is connected or 0 rows return in the window, the dashboard renders an honest empty state (`Live BigQuery Telemetry Not Connected / 0 Rows Returned`) with a **`Preview Sample Telemetry (Simulated)`** button (plus `Try 30-Day Window` when `timeRange < 30`). Only when explicitly opted in does it display synthetic data under a **`SIMULATED SAMPLE PREVIEW (OPT-IN)`** banner with **`Switch Back to Live Data`**.
 
-| Time range | Bucket | Time label format |
-|---|---|---|
-| 1 Day | 15 minutes | `%H:%M` |
-| 7 Days | 1 hour | `%m-%d %H:00` |
-| 30 Days | 1 day | `%Y-%m-%d` |
+### Tab 2: Operational Analytics — 11 Reports, Zero-Write `Main Tables`, & Schema Validation
 
-Only these method names count: `WriteUserEvent`, `StreamAssist`, `Assist`, `Search`. KPIs are **Total Queries**, **Total Sessions**, **Unique Users** and **Used Agents**. Charts are [recharts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/ObservabilityDashboard.tsx) area/bar/pie.
+The reporting layer covers the **11 operational views** (`components/dashboard/operational/analyticsData.ts` & `analyticsMetadata.ts`):
 
-Behaviour worth knowing:
-
-- Results are cached in memory keyed `projectId:datasetId:timeRange`. The cache is cleared when the dataset or table list changes, and on reload.
-- If BigQuery returns `jobComplete: false`, the page polls the job every 1.5s up to 30 times (**45s ceiling**) and then throws *"BigQuery query timed out after multiple polling attempts."* If there is no job reference to poll it says so rather than rendering zeros.
-- Shard pruning: only tables whose `_YYYYMMDD` suffix is on or after the window start are unioned in ([lines 162-172](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ObservabilityPage.tsx#L162-L172)).
-
-> [!WARNING]
-> **The "errors" series on the Live Activity volume chart is hardcoded to zero.** Every bucket is pushed with `errors: 0` ([ObservabilityPage.tsx:461-465](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ObservabilityPage.tsx#L461-L465)). It is not computed from anything. A flat zero error line here means **nothing is being measured**, not that nothing is failing. Use Cloud Logging or Error Reporting for real error rates.
-
-### Operational Analytics — the 11 views
-
-This is the real reporting layer. Each view is a `CREATE OR REPLACE VIEW` the app can deploy into your dataset. Below is the complete, code-verified list — names exactly as they appear in BigQuery.
-
-| # | View name | UI title | Category | The business question it answers |
+| # | View ID | UI Title | Category | Primary Question Answered |
 |---|---|---|---|---|
-| 1 | `v_consolidated_user_activity` | User Activity & Sessions | User Interactions | *Who used which agent, when, and in what session?* The backbone timeline — every interaction with user email, agent name, method and session ID. |
-| 2 | `v_consolidated_user_messages` | Consolidated User Messages | User Interactions | *What did people actually type, and how rich were the turns?* Per-turn message envelopes with author role and part counts. |
-| 3 | `v_gemini_assist_activity` | Gemini Assist Activity | Gemini Enterprise | *What was asked, what came back, and did it finish cleanly?* Prompt, full synthesized answer, completion state. |
-| 4 | `v_gemini_search_activity` | Gemini Search Operations | Gemini Enterprise | *What are people searching the corpus for, and what came back?* Search keywords, caller email, returned document IDs. |
-| 5 | `v_gemini_genai_telemetry` | GenAI Telemetry & Tool Invocations | Model & Telemetry | *Where are my tokens and tool calls going?* Input/output tokens, tool names with arguments, finish reason, reasoning step number. **Your cost-attribution view.** |
-| 6 | `v_consolidated_ai_choices` | AI Generation Choices | Model & Telemetry | *Why did generations stop?* `STOP` / `MAX_TOKENS` / `SAFETY` / `RECITATION`. A `MAX_TOKENS` spike means answers are being cut off. A `SAFETY` spike means your filters are firing. |
-| 7 | `v_user_connector_usage` | Connector Usage (All-Time) | Connectors & Tools | *Which enterprise systems are agents actually reaching into, ever?* Invocation counts per connector, split into Agent Tool vs Search Data Source. |
-| 8 | `v_user_connector_usage_30d` | Connector Usage (Past 30 Days) | Connectors & Tools | *Which connectors are still live?* Rolling 30-day counts with first/last usage — your decommissioning evidence. |
-| 9 | `v_agent_feedback` | Agent Feedback Summary | Feedback & Quality | *Are users happy?* Thumbs up vs thumbs down counts, reason codes, comments. Your CSAT input. |
-| 10 | `v_admin_feedback_review` | Admin Feedback Review | Feedback & Quality | *Show me the bad answers so I can fix them.* Each rating joined to the exact prompt and the exact reply. The triage queue. |
-| 11 | `v_agent_feedback_detailed` | Detailed Feedback Turns | Feedback & Quality | *Which specific agent and engine produced this bad answer?* Turn-level, with agent display name, agent ID, engine name and assist token. |
+| 1 | `v_consolidated_user_activity` | User Activity & Sessions | User Interactions | Who used which agent, when, and in which session? |
+| 2 | `v_consolidated_user_messages` | Consolidated User Messages | User Interactions | What did users type and how many turns/parts occurred? |
+| 3 | `v_gemini_assist_activity` | Gemini Assist Activity | Gemini Enterprise | Prompt, synthesized response, and completion state per assist turn |
+| 4 | `v_gemini_search_activity` | Gemini Search Operations | Gemini Enterprise | Search queries, callers, and returned document IDs |
+| 5 | `v_gemini_genai_telemetry` | GenAI Telemetry & Tool Invocations | Model & Telemetry | Token consumption (`input`/`output`), tool call names/arguments, step latency |
+| 6 | `v_consolidated_ai_choices` | AI Generation Choices | Model & Telemetry | Finish reasons (`STOP`, `MAX_TOKENS`, `SAFETY`, `RECITATION`) |
+| 7 | `v_user_connector_usage` | Connector Usage (All-Time) | Connectors & Tools | All-time invocation volume per Agent Tool vs Search Data Source |
+| 8 | `v_user_connector_usage_30d` | Connector Usage (Past 30 Days) | Connectors & Tools | Rolling 30-day connector adoption and active users |
+| 9 | `v_agent_feedback` | Agent Feedback Summary | Feedback & Quality | Thumbs up vs thumbs down counts per agent |
+| 10 | `v_admin_feedback_review` | Admin Feedback Review | Feedback & Quality | Rated feedback joined directly to prompts and answers |
+| 11 | `v_agent_feedback_detailed` | Detailed Feedback Turns | Feedback & Quality | Turn-level feedback attributed to specific agent IDs & engines |
 
-> [!NOTE]
-> The **Data Dictionary & Tables Reference** modal shows **12** entries — these 11 views plus a `Live Activity Query` pseudo-entry describing the direct query, which is **not** a BigQuery object. Its three tabs are **Views**, **Metrics** and **Tables**. Sources: [analyticsMetadata.ts:61-103](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/operational/analyticsMetadata.ts#L61-L103) and [ObservabilityDataDictionaryModal.tsx:39](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/operational/ObservabilityDataDictionaryModal.tsx#L39).
+**Key capabilities in `OperationalAnalyticsDashboard.tsx` & `useOperationalDashboardState.ts`**:
+- **Zero-Write Query Mode (`Views (v_*)` vs. `Main Tables`)** (`OperationalAnalyticsDashboard.tsx:185-250`): A header toggle persisted in `sessionStorage` (`agentspace-observability-source-mode`). Switching to **`Main Tables`** lets `rewriteViewQueryToMainTables` (`analyticsData.ts:143-201`) rewrite every report query into an inline subquery directly over the base Cloud Logging sink tables with automatic **30-day partition pruning** (`DEFAULT_PARTITION_PRUNING_DAYS = 30`). This runs live analytics with **zero `CREATE VIEW` / `bigquery.dataEditor` permissions**! Overview queries also enforce `OPERATIONAL_LOOKBACK_DAYS = 30` with `OPERATIONAL_QUERY_CONCURRENCY = 3` (`useOperationalDashboardState.ts:39-45`).
+- **`Validate Schemas & Views`** (`OperationalAnalyticsDashboard.tsx:252-274`, `useOperationalDashboardState.ts:1105-1246`, shown in `Views (v_*)` mode): Audits `INFORMATION_SCHEMA.COLUMNS` (`timestamp`, `jsonPayload`, `trace`, `insertId` on base log tables), `INFORMATION_SCHEMA.VIEWS` (flagging empty `FROM (SELECT 1) WHERE FALSE` placeholder stubs), and executes `SELECT * FROM ... LIMIT 0` probes across every deployed view, offering per-issue **`Repair / Upgrade View`**.
+- **`Repair All Views`** (`OperationalAnalyticsDashboard.tsx:535-559`): Rebuilds all broken views with wildcard retry (`toggleWildcardInDdl`) and placeholder schema fallback for newly created sinks with no shards yet.
+- **Unprovisioned / Missing View Fallback** (`useOperationalDashboardState.ts:1433-1461`): In `Views (v_*)` mode when views or sink datasets are not deployed, unprovisioned cards still show `FALLBACK_SNAPSHOT` demo rows labeled `MOCK` with a **`Demo / Unprovisioned Telemetry Notice`** banner — switch to `Main Tables` (when sink tables exist) or deploy views before reporting metrics.
+- **`Data Dictionary` modal** (`ObservabilityDataDictionaryModal.tsx:222-256`): Three searchable tabs: **`Views & Tables (12)`** (11 views + `Live Activity Query`), **`KPIs & Charts (22)`** (8 KPI definitions + 14 chart definitions), and **`Source Tables Matrix (8)`**.
+- **Drop-button asymmetry & DDL caveats** (`ViewControlHeader.tsx:307-355`, `views/helpers.ts:86-126`): Healthy views prompt `Drop view? [Yes] [Cancel]` on **Drop View**, whereas a broken view's small **`Drop`** button fires `DROP VIEW IF EXISTS` **without confirmation**. Clicking **Recreate View** / **Repair All Views** runs `CREATE OR REPLACE VIEW`, overwriting manual edits. When `_AllLogs` is absent from the active dataset, views depending on it fall back to `` `<projectId>.ge_analytics_link._AllLogs` ``; multi-shard sinks use per-shard `UNION ALL` with `PARSE_JSON(TO_JSON_STRING(jsonPayload))`. Legacy view aliases (`v_user_activity`, `v_genai_telemetry`, etc.) are automatically recognized and mapped.
 
-Category filter chips above the charts: **All Analytics Views**, **User Activity**, **GenAI Telemetry & Tokens**, **Connector Usage**, **AI Model Choices**, **Agent Feedback**.
+### Tab 3: Policy & Telemetry Governance (`AgentObservabilityPolicyModal.tsx`)
 
-### How to: deploy an analytics view
+Accessible via the **`Policy & Telemetry Governance`** tab (`/observability?tab=policy`) or the Coverage Callout button, this hub embeds **4 inline sub-tabs** (`components/dashboard/operational/AgentObservabilityPolicyModal.tsx:518-554`):
 
-1. Open **Observability → Operational Analytics**.
-2. Check the status line: *"Target BigQuery Dataset: `<dataset>` (N of 11 Views deployed)"*.
-3. Use the **Jump to Detailed View (11 Views)** dropdown. Each entry is marked 🟢 `[Live]` or 🟡 `[Mock]`.
-4. Select a 🟡 view.
-5. Click **+ Add View to BigQuery**.
+1. **`1. Coverage Gap (App vs Agent)`** (`Critical`): Documents Google Cloud's two-tier logging boundary — Tier 1 App/Engine (`~65%`, `gemini_enterprise_user_activity`) is active by default once App logging is enabled, whereas Tier 2 Agent OTel traces (`~35%` blindspot, `gen_ai.*` spans) default to `observabilityConfig.observabilityEnabled = false` on every newly created no-code agent.
+2. **`Option 1: Eventarc Auto-Enabler`** (`Best Practice`): Generates two copy-ready deployment files (`lines 276-462`):
+   - **Terraform Manifest (`eventarc_agent_observability.tf`)**: Provisions service account `ge-agent-observability-enforcer` (`roles/discoveryengine.admin`, `roles/eventarc.eventReceiver`), a source bucket, and a Gen 2 Cloud Function (`python311`, `on_agent_created`) triggered via Cloud Audit Logs matching **`serviceName = "discoveryengine.googleapis.com"`** and **`methodName = "google.cloud.discoveryengine.v1alpha.AgentService.CreateAgent"` ONLY** (does not trigger on `UpdateAgent`, and does not generate standalone `requirements.txt` / `gcloud functions deploy` commands).
+   - **Cloud Function (`main.py`)**: Extracts `protoPayload.resourceName`, resolves the regional or global Discovery Engine endpoint, and sends `PATCH /v1alpha/{resource_name}?updateMask=observabilityConfig` setting `observabilityEnabled: True`, `sensitiveLoggingEnabled`, and optional `userPrincipalLoggingEnabled` / `artifactGcsBucket`.
+3. **`Option 2: Bulk Sweep in Manager`** (`Interactive`):
+   - Scans engines and enriches agents across any of the 10 `GEMINI_ENTERPRISE_LOCATION_IDS` (`lines 103-188,800-839`).
+   - Configuration options (`lines 841-885`): **`Include Sensitive Prompts`** (`sensitiveLoggingEnabled`), **`Log User IAM Principal when Sensitive Logging is Off (Preview)`** (`userPrincipalLoggingEnabled`), and **`Artifact GCS Bucket URI (Optional — Preview)`** (`artifactGcsBucket`, validated client-side by `validateArtifactGcsBucket` to require `gs://` format). *(Note: `bulkEnforceAgentsObservability` in `services/api/discovery/agents.ts:712-781` currently patches `observabilityEnabled` and `sensitiveLoggingEnabled` in-console, whereas Option 1's generated `main.py` includes `userPrincipalLoggingEnabled` and `artifactGcsBucket` directly.)*
+   - Compliance table badges (`lines 1040-1120`): **`Google-Managed (Exempt)`** (`isGoogleManagedAgent`, automatically excluded from compliance denominators and sweeps) and **`Legacy Schema`** / **`OFF (Legacy Blocked)`** (deprecated `agent.authorizations` schema rejected by in-place updates; must be re-created with `authorizationConfig`).
+4. **`Option 3: Agent Gateway Governance`** (`Strategic`): Explains publishing agents to **Agent Registry** and routing invocations through **Agent Gateway** for proxy-level OpenTelemetry and centralized policy enforcement, quoting the Cloud Console warning banner and outlining the 3-phase rollout (Option 1 immediate → Option 2 backlog sweep → Option 3 Agent Gateway).
 
-**Expected result:** *"Successfully created view `<dataset>.<view_name>` in BigQuery!"*. The table list refreshes and the view flips to 🟢 Live.
+### BigQuery polling & cost guardrails
 
-<details><summary>Under the hood — the API call this makes</summary>
-
-```bash
-curl -X POST \
-  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-  -H "Content-Type: application/json" \
-  -d '{"query": "CREATE OR REPLACE VIEW `PROJECT.DATASET.v_consolidated_user_activity` AS SELECT ...", "useLegacySql": false}' \
-  "https://bigquery.googleapis.com/bigquery/v2/projects/PROJECT_ID/queries"
-```
-
-DDL is generated per view by `getDdl(projectId, dataset, tableNames)` and adapts to which raw tables exist ([useOperationalDashboardState.ts:542-543](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useOperationalDashboardState.ts#L542-L543)).
-
-</details>
-
-> [!TIP]
-> Click the `?` next to any view's buttons to see its full `CREATE VIEW` SQL and the `SELECT` used to populate the table, each with a copy button. Paste them into a Terraform or Dataform pipeline so your views are reproducible instead of click-deployed.
-
-### How to: drop, recreate and repair views
-
-- **Drop View** (installed views) — click it and an inline red confirm appears: *"Drop view? [Yes] [Cancel]"*. Runs `DROP VIEW IF EXISTS`.
-- **Recreate View** (broken views, amber button) — re-runs the DDL.
-- **Drop** (broken views, small grey button) — **fires immediately with no confirmation** ([ViewControlHeader.tsx:209-217](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/operational/ViewControlHeader.tsx#L209-L217)).
-- **Repair All** — loops every broken view and re-runs its DDL. Reports *"Successfully repaired and upgraded N view(s) in BigQuery!"*.
-
-> [!CAUTION]
-> The small **Drop** button on a *broken* view has **no confirmation step** — one click executes `DROP VIEW IF EXISTS` against your dataset. The confirm only exists on the healthy-view path. Views are cheap to recreate (all DDL is in the app), but if you have hand-edited a view in place, that edit is gone.
-
-> [!NOTE]
-> **`CREATE OR REPLACE` means your customisations are overwritten.** If you tuned `v_gemini_genai_telemetry` by hand, clicking **Recreate View** or **Repair All** silently reverts it to the app's definition. Keep local edits in a separate, differently named view.
-
-### Mock data
-
-> [!CAUTION]
-> When a view is not installed, the app renders **simulated rows from a bundled snapshot** instead of an empty table ([useOperationalDashboardState.ts:239-242](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useOperationalDashboardState.ts#L239-L242)). It is labelled — a `MOCK` badge, a 🟡 `[Mock]` marker in the dropdown, and a banner reading *"Views labeled MOCK display simulated data until created in this dataset."* — and if no dataset is found at all the header says *"No BigQuery dataset identified from log sinks. Showing offline mock analytics."*
->
-> The labelling is honest, but a screenshot of a `MOCK` chart looks exactly like a screenshot of a real one. **Before you put any number from this tab into a report, confirm the header reads `11 of 11 Views deployed` and the view is 🟢 Live.**
-
-> [!WARNING]
-> **Hardcoded fallback dataset.** When the selected dataset has no `_AllLogs` table, the DDL generator falls back to the literal path `` `<projectId>.ge_analytics_link._AllLogs` `` ([views/helpers.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/operational/views/helpers.ts#L32-L41)). Unless you happen to have a dataset named exactly `ge_analytics_link`, views depending on `_AllLogs` — `v_gemini_assist_activity` and `v_gemini_search_activity` — will fail to create or query with `Not found: Dataset ... ge_analytics_link`.
-
-> [!NOTE]
-> The app also recognises legacy view names and treats them as installed: `v_user_activity`, `v_genai_telemetry`, `v_ai_choices`, `v_feedback`, `v_detailed_feedback`, `v_user_messages`, `v_assist_activity`, `v_search_activity` ([useOperationalDashboardState.ts:180-192](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useOperationalDashboardState.ts#L180-L192)). Queries are rewritten to hit the alias.
-
-### BigQuery cost — read before you leave this tab open
-
-Every query here is **on-demand**, billed on bytes scanned.
-
-| Cost factor | Detail |
-|---|---|
-| **No byte cap** | `runBigQueryQuery` sends only `{ query, useLegacySql: false }` ([bigquery.ts:207-221](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/bigquery.ts#L207-L221)). No `maximumBytesBilled`, no `dryRun`, no `maxResults`. **Nothing in this app can stop a runaway scan.** |
-| **Full JSON column reads** | The Live Activity query does `TO_JSON_STRING(jsonPayload)` per row, union'd across every matching shard. `jsonPayload` is the widest column in the table. |
-| **Time range multiplies directly** | Switching 1 Day → 30 Days is roughly a 30× scan. Each distinct range is a separate cache key, so flipping back and forth re-bills. |
-| **Views are not materialised** | These are logical views. Every chart render re-scans the underlying tables. |
-| **Per-view chart queries** | Opening **Operational Analytics** fires separate `SELECT ... LIMIT` queries for daily activity, agent popularity, token totals, tool invocations, connector usage, top users, AI choices and feedback. |
-| **Caching is weak** | In-memory only, keyed `projectId:datasetId:timeRange`, cleared on dataset/table change and on page reload. |
-
-> [!TIP]
-> Controls that actually work:
-> 1. Set a **custom quota** on the BigQuery API: *Query usage per day per user*. This is the only hard stop, because the app sets no byte cap.
-> 2. Partition and **cluster** your sink tables; partition pruning is what keeps these queries affordable.
-> 3. Add a **table expiration** on the sink dataset so old shards age out.
-> 4. Leave **Time Range** on **1 Day** for routine checks; reserve 30 Days for monthly reporting.
-> 5. Keep the tab **closed** when you are not using it — opening **Operational Analytics** fires a batch of queries immediately.
-> 6. Set a **BigQuery budget alert** before you roll this out to a team.
-
-### Field reference — Observability controls
-
-| Control | What it does | Default |
-|---|---|---|
-| **BigQuery sink card** | Selects the active dataset for all queries on the page | Auto-picked by the 4-tier heuristic |
-| **Time Range** (Live Activity) | 1 Day / 7 Days / 30 Days | 1 Day |
-| **Dashboard tab** | Live Activity / Operational Analytics | Live Activity |
-| **Jump to Detailed View** | Opens one of the 11 views | Global Overview |
-| **Filter Charts** chips | Narrows the overview grid to one category | All Analytics Views |
-| **+ Add View to BigQuery** | Runs `CREATE OR REPLACE VIEW` | — |
-| **Drop View** | Runs `DROP VIEW IF EXISTS` (confirm on healthy views only) | — |
-| **Recreate View** / **Repair All** | Re-runs DDL for broken views | — |
-| **Data Dictionary & Tables Reference** | Views / Metrics / Tables reference modal | Closed |
-
-### Known limitations & gotchas
-
-- **Only BigQuery sinks are discovered.** Pub/Sub, GCS and log-bucket sinks are invisible.
-- **The app never creates a sink.** Do that in Cloud Console.
-- **Live Activity "errors" is hardcoded to `0`.**
-- **45-second polling ceiling** on the Live Activity query.
-- **Mock rows for uninstalled views** — labelled, but still simulated.
-- **No `maximumBytesBilled`** — no cost guardrail in the app.
-- **`ge_analytics_link` is hardcoded** as the `_AllLogs` fallback dataset.
-- **`CREATE OR REPLACE`** overwrites hand-tuned views.
-- **Broken-view Drop has no confirmation.**
-- Sink → BigQuery latency is typically 1–3 minutes, and up to ~5 minutes when a new daily shard is being created at `00:00 UTC`.
+- **Query polling ceiling (`services/api/bigquery.ts:233-319`)**: `runBigQueryQuery` waits up to `BIGQUERY_QUERY_TIMEOUT_MS = 30000` (30s) on `jobs.query` and then performs up to **`BIGQUERY_MAX_POLLS = 57`** `jobs.getQueryResults` polls of `BIGQUERY_POLL_TIMEOUT_MS = 10000` (10s each) — roughly **10 minutes total** (`30s + 57 × 10s`), throwing `BigQuery job <jobId> did not complete after 57 polling attempts.` if exceeded. (`useOperationalDashboardState.ts:287-331` wraps `runBigQueryQuery` with a defensive `20 × 1s` fallback poll emitting `BigQuery query timed out after multiple polling attempts.` if an operation remains incomplete.)
+- **FinOps vs. Observability cost controls**: `dryRunBigQueryQuery` (`services/api/bigquery.ts:325-344`) and **`maximumBytesBilled = 5 GiB`** (`5,368,709,120` bytes) are used by **FinOps Cloud Billing** under **Operations & FinOps → Quota & Cost Estimator** (`components/dashboard/CostsUI.tsx:1460-1551`), **not** by Observability queries. Observability controls scan costs using opt-in **High-Scale Acceleration (`gem_accel_user_activity`)**, **30-day partition pruning** (`OPERATIONAL_LOOKBACK_DAYS = 30`, `DEFAULT_PARTITION_PRUNING_DAYS = 30`), shard `_YYYYMMDD` pruning, and bounded **`OPERATIONAL_QUERY_CONCURRENCY = 3`**. Set user-level BigQuery daily custom quotas and table expiration on large estates.
 
 ### Troubleshooting
 
 | Symptom / exact error text | Cause | Fix |
 |---|---|---|
-| `No BigQuery log sinks found.` | No sink writes to BigQuery | Create one in **Logging → Log Router**. |
-| `Failed to fetch BigQuery tables: ...` | Missing dataset access, or dataset in another project | Grant `roles/bigquery.metadataViewer` on the dataset; confirm project ID vs number. |
-| `No tables found or unable to list.` | Dataset exists but is empty | Wait for the first logs, or widen the sink filter. |
-| `BigQuery query timed out after multiple polling attempts.` | Query exceeded ~45s | Reduce **Time Range**; partition/cluster the sink tables. |
-| `BigQuery reported the query as incomplete but returned no job reference to poll.` | Malformed BigQuery response | Retry; if persistent, file a support case with the request ID. |
-| `Failed to create view: ... Access Denied` | Cannot write to the dataset | Grant `roles/bigquery.dataEditor` on the dataset and `roles/bigquery.jobUser` on the project. |
-| `Failed to create view: Not found: Dataset ...ge_analytics_link` | `_AllLogs` fallback path (see warning) | Point the sink at a Log Analytics linked dataset containing `_AllLogs`, or create the views manually with corrected SQL. |
-| A view shows a red/amber **broken** state | Its query failed — usually a missing source table | Read the message; click **Recreate View** or **Repair All**. |
-| Charts show plausible data but the header says `0 of 11 Views deployed` | You are looking at **mock** data | Deploy the views. Do not report these numbers. |
-| Error line reads `Failed to refresh BigQuery tables: ...` (toast) | Manual refresh failed | Check dataset permissions. |
-| Numbers look stale after a test | Sink latency + in-memory cache | Wait 1–3 minutes, then toggle **Time Range** to bust the cache. |
+| `No BigQuery log sinks found.` | No sink destination starts with `bigquery.googleapis.com/` | Create a BigQuery sink in **Logging → Log Router**. |
+| `BigQuery job <jobId> did not complete after 57 polling attempts.` | Query exceeded ~10 min ceiling (`bigquery.ts:300`) | Enable **High-Scale Acceleration**, reduce `Time Range`, or partition/cluster sink tables. |
+| `BigQuery query timed out after multiple polling attempts.` | Fallback poll limit exceeded in `useOperationalDashboardState.ts:326` | Validate sink shards/views and retry. |
+| `Failed to create view: Not found: Dataset ...ge_analytics_link` | `_AllLogs` absent from active dataset (`views/helpers.ts:125`) | Switch to a dataset with `_AllLogs` or create Log Router sinks with standard `discoveryengine_*` tables. |
+| `Artifact GCS Bucket URI must start with "gs://"...` | Invalid GCS URI in Policy Option 2 | Enter a valid `gs://<bucket-name>` URI or leave blank. |
+| `Legacy Schema: Created with deprecated 'agent.authorizations' field...` | Deprecated schema blocks in-place `PATCH` | Export JSON, recreate agent with `authorizationConfig`, and retire legacy agent. |
+| `Demo / Unprovisioned Telemetry Notice: ... FALLBACK_SNAPSHOT` | Views or sink dataset missing in `Views (v_*)` mode | Toggle **`Main Tables`** (zero-write) or deploy views; do not cite `MOCK` figures. |
 
 ---
 
 ## Least-privilege IAM roles for this chapter
 
-Grant at the **project** level unless noted. Roles marked *(read-only)* are enough for an auditor who will not change anything.
+Grant at the **project** level unless noted. Roles marked *(read-only)* require zero mutating permissions.
 
-| Tab / action | Permission actually needed | Predefined role (exact ID) |
+| Module / Action | Permission needed | Predefined role (exact ID) |
 |---|---|---|
-| Authorizations — list & view | `discoveryengine.authorizations.list`, `.get` | `roles/discoveryengine.viewer` *(read-only)* |
+| Authorizations — list & read | `discoveryengine.authorizations.list`, `.get`, agent/engine read | `roles/discoveryengine.viewer` *(read-only)* |
 | Authorizations — create / update / delete | `discoveryengine.authorizations.create`, `.update`, `.delete` | `roles/discoveryengine.admin` |
-| Authorizations — "Used By Agent" scan | list collections, engines, assistants, agents | `roles/discoveryengine.viewer` *(read-only)* |
-| Agent Permissions — inherited project roles | `resourcemanager.projects.getIamPolicy` | `roles/iam.securityReviewer` *(read-only)*, or `roles/viewer` |
-| Agent Permissions — per-agent policy read | `discoveryengine.agents.getIamPolicy` | `roles/discoveryengine.admin` |
-| Edit IAM Policy for Agent (write path, in GE Agent Manager) | `discoveryengine.agents.setIamPolicy` | `roles/discoveryengine.admin` |
-| Model Armor — list templates | `modelarmor.templates.list`, `modelarmor.templates.get` | `roles/modelarmor.viewer` *(read-only)* |
-| Model Armor — create / clone template | `modelarmor.templates.create` | `roles/modelarmor.editor`, or `roles/modelarmor.admin` |
-| Model Armor — delete / update template *(CLI only — not in this app)* | `modelarmor.templates.delete`, `modelarmor.templates.update` | `roles/modelarmor.admin` |
-| Model Armor — attach template to an assistant | `discoveryengine.assistants.update` | `roles/discoveryengine.admin` |
-| Model Armor — read violation logs | `logging.logEntries.list` | `roles/logging.viewer` *(read-only)* |
-| Observability — discover log sinks | `logging.sinks.list`, `logging.sinks.get` | `roles/logging.viewer` *(read-only)* |
-| Observability — list dataset tables | `bigquery.tables.list`, `bigquery.tables.get` | `roles/bigquery.metadataViewer` *(read-only)* on the dataset |
-| Observability — run queries | `bigquery.jobs.create` | `roles/bigquery.jobUser` on the project |
-| Observability — read table/view data | `bigquery.tables.getData` | `roles/bigquery.dataViewer` *(read-only)* on the dataset |
-| Observability — create / drop views | `bigquery.tables.create`, `bigquery.tables.update`, `bigquery.tables.delete` | `roles/bigquery.dataEditor` on the dataset |
+| Authorizations — **Load from Secret Manager** | `secretmanager.secrets.list`, `secretmanager.versions.access` | `roles/secretmanager.viewer` + `roles/secretmanager.secretAccessor` |
+| Agent Permissions — inherited project roles | `resourcemanager.projects.getIamPolicy` | `roles/iam.securityReviewer` *(read-only)* or `roles/viewer` |
+| Agent Permissions — per-agent IAM policy | `discoveryengine.agents.getIamPolicy` | `roles/discoveryengine.admin` |
+| Edit IAM Policy / Option 2 telemetry sweep | `discoveryengine.agents.setIamPolicy`, `discoveryengine.agents.update` | `roles/discoveryengine.admin` |
+| Model Armor — list & view templates | `modelarmor.templates.list`, `modelarmor.templates.get` | `roles/modelarmor.viewer` *(read-only)* |
+| Model Armor — create / clone / `PATCH` exclusions | `modelarmor.templates.create`, `modelarmor.templates.update` | `roles/modelarmor.editor` or `roles/modelarmor.admin` |
+| Model Armor — Floor Settings get / update | `modelarmor.floorSettings.get`, `modelarmor.floorSettings.update` | `roles/modelarmor.admin` |
+| Model Armor — Live Sanitize Tester | `modelarmor.templates.use` | `roles/modelarmor.user` or `roles/modelarmor.admin` |
+| Model Armor — **`✨ Smart Analyze with Gemini`** | `aiplatform.endpoints.predict` | `roles/aiplatform.user` *(optional)* |
+| Model Armor — attach template to assistant | `discoveryengine.assistants.update` | `roles/discoveryengine.admin` |
+| Model Armor & Observability — Cloud Logging reads | `logging.logEntries.list`, `logging.sinks.list`, `.get` | `roles/logging.viewer` *(read-only)* |
+| Observability — zero-write **`Main Tables`** analytics | `bigquery.jobs.create`, `bigquery.tables.list/.get/.getData` | `roles/bigquery.jobUser` (project) + `roles/bigquery.dataViewer` + `roles/bigquery.metadataViewer` (dataset) *(zero-write)* |
+| Observability — create/drop `v_*` views or **`gem_accel_user_activity`** | `bigquery.tables.create`, `.update`, `.delete` | `roles/bigquery.dataEditor` (dataset) |
 
 > [!TIP]
-> Two sensible bundles:
-> - **Security auditor (no writes):** `roles/discoveryengine.viewer`, `roles/iam.securityReviewer`, `roles/modelarmor.viewer`, `roles/logging.viewer`, `roles/bigquery.jobUser`, plus `roles/bigquery.dataViewer` + `roles/bigquery.metadataViewer` on the log dataset. Everything renders; nothing can be changed.
-> - **Platform administrator:** add `roles/discoveryengine.admin`, `roles/modelarmor.editor`, and `roles/bigquery.dataEditor` on the log dataset.
->
-> `roles/discoveryengine.admin` grants both `getIamPolicy` and `setIamPolicy` on agents — there is no read-only split for agent IAM. Scope it tightly.
+> **Two minimal role bundles:**
+> - **Zero-write Security & Telemetry Auditor:** `roles/discoveryengine.viewer`, `roles/iam.securityReviewer`, `roles/modelarmor.viewer`, `roles/logging.viewer`, `roles/bigquery.jobUser` (project), plus `roles/bigquery.dataViewer` + `roles/bigquery.metadataViewer` (log dataset). Use **`Main Tables`** mode on Operational Analytics — all 11 reports work with zero BigQuery write privileges.
+> - **Platform Administrator:** add `roles/discoveryengine.admin`, `roles/modelarmor.admin`, `roles/bigquery.dataEditor` (dataset), and optionally `roles/secretmanager.secretAccessor` + `roles/aiplatform.user`.
 
 ---
 
 ## Where Model Armor and logging sit in a user request
-
-The path a single end-user question takes, with the two enforcement points and the two logging streams marked.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor U as End user
     participant GE as "Gemini Enterprise (Assistant)"
-    participant MAin as "Model Armor (userPromptTemplate)"
+    participant MAin as "Model Armor (userPromptTemplate + Floor)"
     participant M as "Gemini model"
     participant T as "Agent tool"
     participant TP as "Third-party API (via Authorization)"
-    participant MAout as "Model Armor (responseTemplate)"
+    participant MAout as "Model Armor (responseTemplate + Floor)"
     participant CL as "Cloud Logging"
     participant BQ as "BigQuery sink dataset"
 
     U->>GE: Prompt
     GE->>GE: "IAM check: caller on agent policy?"
-    Note over GE: "403 here = Agent Permissions tab shows the binding"
-    GE->>MAin: "Inspect prompt"
-    MAin-->>CL: "SanitizeOperation verdict (Activity Logs tab)"
+    Note over GE: "Audited on Agent Permissions"
+    GE->>MAin: "Inspect prompt (+ Exclusion Rules <= 0.5 MB)"
+    MAin-->>CL: "SanitizeOperation log (Activity Logs tab)"
     alt "Blocked (INSPECT_AND_BLOCK)"
         MAin-->>GE: "BLOCKED"
         GE-->>U: "Refusal"
@@ -946,13 +564,13 @@ sequenceDiagram
         opt "Tool call"
             M->>T: "Invoke tool"
             T->>TP: "Call with delegated user token"
-            Note over T,TP: "Token minted from the Authorization resource"
+            Note over T,TP: "Minted from Authorization (serverSideOauth2)"
             TP-->>T: "Result"
             T-->>M: "Tool result"
         end
         M-->>GE: "Draft answer"
         GE->>MAout: "Inspect response"
-        MAout-->>CL: "SanitizeOperation verdict"
+        MAout-->>CL: "SanitizeOperation log"
         alt "Blocked"
             MAout-->>GE: "BLOCKED"
             GE-->>U: "Refusal"
@@ -961,72 +579,40 @@ sequenceDiagram
             GE-->>U: "Answer"
         end
     end
-    GE-->>CL: "gemini_enterprise_user_activity + gen_ai telemetry"
+    GE-->>CL: "gemini_enterprise_user_activity + gen_ai OTel spans (if enabled)"
     CL-->>BQ: "Log Router sink (1-3 min)"
-    BQ-->>BQ: "11 v_* views (Operational Analytics tab)"
+    BQ-->>BQ: "11 v_* views / Main Tables (30d pruned) / gem_accel_user_activity"
 ```
-
-Read it as four control points:
-
-1. **IAM on the agent** decides whether the request happens at all. Audited on **Agent Permissions**; changed in **GE Agent Manager**.
-2. **Model Armor input filter** decides whether the prompt reaches the model. If Model Armor is unreachable, `failureMode` decides: `FAIL_CLOSED` refuses, `FAIL_OPEN` passes it through unfiltered.
-3. **The Authorization** decides what the agent may reach on the user's behalf — the widest blast radius on the page, because the token is the *user's*.
-4. **Model Armor output filter** is the last gate before the user sees anything.
-
-Everything from steps 2–4 lands in Cloud Logging. Only what your **sink filter** captures reaches BigQuery, and only what you have **deployed views** for is readable on the Observability tab.
 
 ---
 
 ## Chapter troubleshooting index
 
-| Error string (verbatim) | Tab | Cause | Fix |
+| Error string (verbatim) | Module | Cause | Fix |
 |---|---|---|---|
-| `Project ID/Number is required to list authorizations.` | Authorizations | No project | Set on **GE Agent Manager** |
-| `No authorizations found for the provided project number.` | Authorizations | None in the selected region | Switch the **Region** dropdown |
-| `Failed to load authorizations for region '<loc>': <msg>` | Authorizations | Region API off or 403 | Grant `discoveryengine.authorizations.list` |
-| `Could not list collections for location '<loc>': <msg>` | Authorizations | Collection listing failed | Grant read on Discovery Engine |
-| `Could not list engines for collection '<id>': <msg>` | Authorizations | Engine listing failed | Grant read on Discovery Engine |
-| `Could not list assistants for app '<id>': <msg>` | Authorizations | Assistant listing failed | Grant read on Discovery Engine |
-| `Could not list agents for assistant '<id>': <msg>` | Authorizations | Agent listing failed | Grant read on Discovery Engine |
-| `Authorization with ID <id> not found in the current list.` | Authorizations | Stale row | **Refresh Authorizations** |
-| `Failed to fetch authorization <id> for editing.` | Authorizations | GET failed | Check permission and region |
-| `Failed to fetch details for authorization.` | Authorizations | GET failed from **View** | As above |
-| `Authorization ID cannot be empty.` | Authorizations | Blank ID | Enter an ID |
-| `Failed to save authorization.` | Authorizations | POST/PATCH failed | Read the API message; often 403 or `ALREADY_EXISTS` |
-| `Failed to delete some authorizations:` + per-item list | Authorizations | Partial delete failure | Read each line |
-| `Project ID must be set.` (cURL preview) | Authorizations | Project unset | Set the project |
-| `# No changes detected. Modify the form to see the update command.` | Authorizations | Nothing differs | Informational — not an error |
-| `No OAuth2 configuration found for this authorization.` | Authorizations | Resource has no `serverSideOauth2` | Created outside this app; inspect via API |
-| `Project must be selected to list permissions.` | Agent Permissions | No project | Enter one |
-| `Permissions Could Not Be Fully Retrieved` | Agent Permissions | One or more calls errored | Read the banner |
-| `Could not fetch inherited project IAM policy: <msg>` | Agent Permissions | Missing `resourcemanager.projects.getIamPolicy` | `roles/iam.securityReviewer` |
-| `Failed listing apps in location '<loc>': <msg>` | Agent Permissions | Engine listing failed | Ignore if the multi-region is unused |
-| `Could not fetch IAM policy for agent '<name>': <msg>` | Agent Permissions | Missing `getIamPolicy` on the agent | `roles/discoveryengine.admin` |
-| `No agent permissions found.` | Agent Permissions | Genuinely empty (no banner) | Confirm agents exist |
-| `Cannot update policy: ETag is missing. Please fetch the policy again.` | GE Agent Manager (write path) | No etag on the fetched policy | Reload the agent and reopen the modal |
-| `Project ID is required to fetch logs.` | Model Armor | No project | Set it |
-| `Failed to fetch violation logs.` | Model Armor | Logging API off / missing permission | Enable API; `roles/logging.viewer` |
-| `Set a Project ID before creating a template.` | Model Armor | Placeholder project | Set a real one |
-| `Template ID is required.` | Model Armor | Blank ID | Enter one |
-| `Failed to create the Model Armor template.` | Model Armor | 403 or `ALREADY_EXISTS` | `roles/modelarmor.editor`; or use a new ID |
-| `Select a target app first.` | Model Armor | No app chosen | Pick one |
-| `Cannot attach: this app's assistant configuration could not be read (...)` | Model Armor | Assistant read failed | Fix permission or use the copy command |
-| `Cannot attach: this app reports no assistants, so there is nothing to attach the template to.` | Model Armor | No assistant | Create one |
-| `Failed to attach the template to this app.` | Model Armor | PATCH failed | `discoveryengine.assistants.update` |
-| `The API accepted the update but its response does not show this template attached. Treat this app as unprotected and re-check with "Refresh List".` | Model Armor | Read-back mismatch | Treat as unprotected; investigate |
-| `The API accepted the request but returned no template name. Use "Refresh List" above to confirm it exists.` | Model Armor | No name echoed | **Refresh List** |
-| `Failed to fetch policies and associations.` | Model Armor | Template list or engine scan failed | Check Model Armor + Discovery Engine permissions |
-| `Could not list apps in "<loc>": <msg>` | Model Armor | Engine listing failed | Ignore if unused |
-| `Could not read assistant config for "<app>" (<loc>): <msg>` | Model Armor | Assistant read failed — status becomes `Unknown` | Do **not** read `Unknown` as protected |
-| `No BigQuery log sinks found.` | Observability | No BigQuery sink | Create one in Log Router |
-| `Failed to fetch BigQuery tables: <msg>` | Observability | Dataset access | `roles/bigquery.metadataViewer` |
-| `No tables found or unable to list.` | Observability | Empty dataset | Wait for logs |
-| `BigQuery query timed out after multiple polling attempts.` | Observability | >45s | Reduce **Time Range**; partition tables |
-| `BigQuery reported the query as incomplete but returned no job reference to poll.` | Observability | Malformed response | Retry |
-| `BigQuery query failed` / `BigQuery polling failed` | Observability | Query error | Read the nested API message |
-| `Failed to create view: <msg>` | Observability | No write access, or missing source table | `roles/bigquery.dataEditor`; check `_AllLogs` |
-| `Failed to repair views: <msg>` | Observability | Bulk DDL failed | Repair views one at a time |
-| `Failed to drop view: <msg>` | Observability | No delete permission | `roles/bigquery.dataEditor` |
-| `Failed to refresh BigQuery tables: <msg>` (toast) | Observability | Table list failed | Check dataset permissions |
-| `No BigQuery dataset identified from log sinks. Showing offline mock analytics.` | Observability | No sink selected | Create/select a BigQuery sink — **numbers shown are fake** |
-| `Views labeled MOCK display simulated data until created in this dataset.` | Observability | Views not deployed | Deploy them before reporting anything |
+| `Project ID/Number is required to list authorizations.` | Authorizations | No active project | Set project in top header bar. |
+| `No authorizations found for the provided project number.` | Authorizations | None in selected `Region` | Switch **Region** dropdown or create one. |
+| `Failed to load authorizations for region '<loc>': <msg>` | Authorizations | Region API off or 403 | Grant `discoveryengine.authorizations.list`. |
+| `Could not list engines for location '<loc>': <msg>` | Authorizations | Engine scan failed in `default_collection` | Grant `discoveryengine.engines.list`; ignore unused regions. |
+| `Secret Manager version ... returned an empty or missing payload.data.` | Authorizations | Empty secret version or decode failure | Add valid UTF-8 secret version in Secret Manager. |
+| `Authorization with ID <id> not found in the current list.` | Authorizations | Stale row | Click **Refresh**. |
+| `Authorization ID cannot be empty.` / `Failed to save authorization.` | Authorizations | Blank ID, 403, or `ALREADY_EXISTS` | Provide unique ID; grant `roles/discoveryengine.admin`. |
+| `Project must be selected to list permissions.` | Agent Permissions | No active project | Enter project in top header bar. |
+| `Permissions Could Not Be Fully Retrieved` | Agent Permissions | One or more API calls failed | Read `PartialResultsBanner` and re-scan. |
+| `Could not fetch inherited project IAM policy: <msg>` | Agent Permissions | Missing `resourcemanager.projects.getIamPolicy` | Grant `roles/iam.securityReviewer`. |
+| `Could not fetch IAM policy for agent '<name>': <msg>` | Agent Permissions | Missing `discoveryengine.agents.getIamPolicy` | Grant `roles/discoveryengine.admin`. |
+| `Failed to read current agent IAM policy etag before setIamPolicy: <msg>` | Agent Permissions / Backup | Non-404 error reading policy ETag | Grant `discoveryengine.agents.getIamPolicy`; retry. |
+| `Cannot update policy: ETag is missing. Please fetch the policy again.` | GE Agent Manager | Stale policy modal state | Reload agent and reopen modal. |
+| `Project ID is required to fetch logs.` / `Failed to fetch violation logs.` | Model Armor | Missing project or `logging.logEntries.list` | Set project; enable Logging API; grant `roles/logging.viewer`. |
+| `Regional DLP residency mismatch: ...` | Model Armor | `ADVANCED` SDP template crosses EU/US boundary | Reference DLP template inside matching location/residency. |
+| `Filter type "..." is not supported by Model Armor exclusion rules.` | Model Armor | Rule targets URI or SDP | Only `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI` support exclusions. |
+| `Unconstrained wildcard regex ...` / `Rejected unsafe wildcard regex ...` | Model Armor | Broad `.*` / `.+` pattern | Narrow regex with keywords and `\b` boundaries. |
+| `The API accepted the update but its response does not show this template attached.` | Model Armor | PATCH response read-back mismatch | Treat app as unprotected; click **Refresh List**. |
+| `Could not list apps in "<loc>": <msg>` | Model Armor | Engine listing failed during policy scan | Ignore if region unused; grant Discovery Engine viewer. |
+| `No BigQuery log sinks found.` | Observability | No sink destination starts with `bigquery.googleapis.com/` | Create BigQuery sink in **Logging → Log Router**. |
+| `Failed to fetch BigQuery tables: <msg>` | Observability | Missing dataset permissions | Grant `roles/bigquery.metadataViewer`. |
+| `BigQuery job <jobId> did not complete after 57 polling attempts.` | Observability | Query exceeded ~10 min ceiling | Enable `gem_accel_user_activity` or narrow `Time Range`. |
+| `BigQuery query timed out after multiple polling attempts.` | Observability | Fallback poll exceeded in `useOperationalDashboardState.ts` | Retry or reduce scan scope. |
+| `Failed to create view: ...` / `Failed to repair views: ...` | Observability | Missing write access or `_AllLogs` / `ge_analytics_link` missing | Grant `roles/bigquery.dataEditor` or use **`Main Tables`** mode. |
+| `Artifact GCS Bucket URI must start with "gs://"...` | Observability | Invalid bucket path in Option 2 | Supply valid `gs://...` bucket URI. |
+| `Legacy Schema: Created with deprecated 'agent.authorizations' field...` | Observability | Deprecated immutable schema blocks telemetry `PATCH` | Export JSON, recreate agent with `authorizationConfig`, retire old agent. |

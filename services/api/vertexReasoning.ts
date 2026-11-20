@@ -282,11 +282,19 @@ export const streamQueryReasoningEngine = async (
 export const generateVertexContent = async (
   config: Config,
   prompt: string,
-  model: string = "gemini-2.5-flash",
+  model: string = "gemini-3.8-flash",
   maxOutputTokens: number = 2048,
 ) => {
-  const location = "us-central1";
-  const url = `https://${location}-aiplatform.googleapis.com/v1beta1/projects/${config.projectId}/locations/${location}/publishers/google/models/${model}:streamGenerateContent`;
+  const isGlobalModel =
+    model.startsWith("gemini-4") ||
+    model.startsWith("gemini-3") ||
+    model.includes("3.5") ||
+    model.includes("latest");
+  const location = isGlobalModel ? "global" : "us-central1";
+  const host = isGlobalModel
+    ? "aiplatform.googleapis.com"
+    : `${location}-aiplatform.googleapis.com`;
+  const url = `https://${host}/v1beta1/projects/${config.projectId}/locations/${location}/publishers/google/models/${model}:streamGenerateContent`;
 
   const client = await getGapiClient();
   const token = client.getToken()?.access_token || "";

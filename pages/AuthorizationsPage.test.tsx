@@ -1,7 +1,8 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AuthorizationsPage from './AuthorizationsPage';
+import WorkforcePoolValidator from '../components/tools/WorkforcePoolValidator';
 import * as api from '../services/apiService';
 
 vi.mock('../services/apiService', () => ({
@@ -11,6 +12,7 @@ vi.mock('../services/apiService', () => ({
   deleteAuthorization: vi.fn(),
   createAuthorization: vi.fn(),
   updateAuthorization: vi.fn(),
+  validateWorkforcePool: vi.fn(),
 }));
 
 describe('AuthorizationsPage', () => {
@@ -173,6 +175,112 @@ describe('AuthorizationsPage', () => {
     // Switch to Workforce Pool Validator tab via canonical Tabs
     fireEvent.click(screen.getByRole('tab', { name: /Workforce Pool Validator/i }));
     expect(screen.queryByText('servicenow-oauth')).not.toBeInTheDocument();
+  });
+
+  it('re-fetches authorizations when ScopeBar location changes to DRZ regions (ca, sg) even after initial hasLoaded is true', async () => {
+    vi.mocked(api.listAuthorizations).mockImplementation(async ({ appLocation }: { appLocation: string }) => {
+      if (appLocation === 'ca') {
+        return {
+          authorizations: [
+            {
+              name: 'projects/12345/locations/ca/authorizations/canada-oauth',
+              displayName: 'Canada OAuth',
+              serverSideOauth2: {
+                clientId: 'ca-client-id',
+                authorizationUri: 'https://ca.example.com/auth',
+                tokenUri: 'https://ca.example.com/token',
+              },
+            },
+          ],
+        };
+      }
+      if (appLocation === 'sg') {
+        return {
+          authorizations: [
+            {
+              name: 'projects/12345/locations/sg/authorizations/singapore-oauth',
+              displayName: 'Singapore OAuth',
+              serverSideOauth2: {
+                clientId: 'sg-client-id',
+                authorizationUri: 'https://sg.example.com/auth',
+                tokenUri: 'https://sg.example.com/token',
+              },
+            },
+          ],
+        };
+      }
+      return { authorizations: [] };
+    });
+
+    render(<AuthorizationsPage projectNumber="12345" projectId="test-proj" />);
+
+    expect(await screen.findByTestId('auth-empty-state')).toBeInTheDocument();
+
+    const regionSelect = screen.getByLabelText('Region') as HTMLSelectElement;
+    fireEvent.change(regionSelect, { target: { value: 'ca' } });
+
+    expect(await screen.findByText('canada-oauth')).toBeInTheDocument();
+    expect(api.listAuthorizations).toHaveBeenCalledWith(expect.objectContaining({ appLocation: 'ca' }));
+
+    fireEvent.change(regionSelect, { target: { value: 'sg' } });
+    expect(await screen.findByText('singapore-oauth')).toBeInTheDocument();
+    expect(api.listAuthorizations).toHaveBeenCalledWith(expect.objectContaining({ appLocation: 'sg' }));
+
+    // Switching back to ca must re-fetch ca rather than showing stale empty list
+    fireEvent.change(regionSelect, { target: { value: 'ca' } });
+    expect(await screen.findByText('canada-oauth')).toBeInTheDocument();
+  });
+
+  it('flags DELETED and disabled Workforce Pools as errors/warnings instead of showing "Pool Found!" (negative test)', async () => {
+    const config = {
+      projectId: 'test-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: '',
+      assistantId: 'default_assistant',
+    };
+
+    vi.mocked(api.validateWorkforcePool).mockResolvedValueOnce({
+      name: 'locations/global/workforcePools/deleted-pool',
+      state: 'DELETED',
+      disabled: false,
+    });
+
+    render(<WorkforcePoolValidator config={config} />);
+
+    const input = screen.getByLabelText(/Workforce Pool Name/i);
+    const validateBtn = screen.getByRole('button', { name: /Validate/i });
+
+    fireEvent.change(input, { target: { value: 'locations/global/workforcePools/deleted-pool' } });
+    fireEvent.click(validateBtn);
+
+    const deletedAlert = await screen.findByTestId('workforce-pool-status-deleted');
+    expect(deletedAlert).toHaveTextContent(/Pool Deleted/i);
+    expect(screen.queryByText('Pool Found!')).not.toBeInTheDocument();
+
+    vi.mocked(api.validateWorkforcePool).mockResolvedValueOnce({
+      name: 'locations/global/workforcePools/disabled-pool',
+      state: 'ACTIVE',
+      disabled: true,
+    });
+    fireEvent.change(input, { target: { value: 'locations/global/workforcePools/disabled-pool' } });
+    fireEvent.click(validateBtn);
+
+    const disabledAlert = await screen.findByTestId('workforce-pool-status-disabled');
+    expect(disabledAlert).toHaveTextContent(/Pool Disabled/i);
+    expect(screen.queryByText('Pool Found!')).not.toBeInTheDocument();
+
+    vi.mocked(api.validateWorkforcePool).mockResolvedValueOnce({
+      name: 'locations/global/workforcePools/active-pool',
+      state: 'ACTIVE',
+      disabled: false,
+    });
+    fireEvent.change(input, { target: { value: 'locations/global/workforcePools/active-pool' } });
+    fireEvent.click(validateBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workforce-pool-status-active')).toHaveTextContent('Pool Found!');
+    });
   });
 });
 

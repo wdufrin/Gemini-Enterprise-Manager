@@ -7,26 +7,22 @@ import {
     INFERENCE_DETAILS_TABLE
 } from "./helpers";
 
-export const connectorViews: Record<string, ViewDefinition> = {
-    v_user_connector_usage: {
-        id: 'v_user_connector_usage',
-        viewName: 'v_user_connector_usage',
-        title: 'Connector Usage (All-Time)',
-        description: 'Cumulative invocations across Sharepoint, Drive, Jira, Cosmere, Search, and custom agent tools.',
-        category: 'Connectors & Tools',
-        columns: [
-            { key: 'user_email', header: 'User Email' },
-            { key: 'connector_name', header: 'Connector Name', type: 'badge' },
-            { key: 'connector_type', header: 'Type', type: 'badge' },
-            { key: 'usage_count', header: 'Usage Count' },
-            { key: 'tools_used', header: 'Tools Invoked', type: 'mono' },
-            { key: 'first_used_at', header: 'First Used', type: 'timestamp' },
-            { key: 'last_used_at', header: 'Last Used', type: 'timestamp' }
-        ],
-        getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
-                const logsSource = getLogsSource(projectId, dataset, tables);
-                return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_user_connector_usage\` AS
+const buildConnectorUsageViewDdl = (
+    projectId: string,
+    dataset: string,
+    tables: Set<string> | string[] | undefined,
+    viewName: string,
+    lookbackDays?: number
+): string => {
+    const lookbackExpr = lookbackDays
+        ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${lookbackDays} DAY)`
+        : null;
+
+    if (hasTable(tables, '_AllLogs')) {
+        const logsSource = getLogsSource(projectId, dataset, tables);
+        const aliasedTimeFilter = lookbackExpr ? `\n    AND t.timestamp >= ${lookbackExpr}` : '';
+        const unaliasedTimeFilter = lookbackExpr ? `\n    AND timestamp >= ${lookbackExpr}` : '';
+        return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.${viewName}\` AS
 WITH unified_calls AS (
   SELECT
     t.trace,
@@ -40,7 +36,7 @@ WITH unified_calls AS (
   FROM ${logsSource} t,
   UNNEST(JSON_QUERY_ARRAY(TO_JSON_STRING(t.json_payload), '$."gen_ai.output.messages"')) m,
   UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
-  WHERE t.log_name LIKE '%gen_ai.client.inference.operation.details%'
+  WHERE t.log_name LIKE '%gen_ai.client.inference.operation.details%'${aliasedTimeFilter}
     AND JSON_VALUE(p, "$.name") IS NOT NULL
 
   UNION DISTINCT
@@ -55,7 +51,7 @@ WITH unified_calls AS (
     ) AS tool_name,
     "Search Data Source" AS connector_type
   FROM ${logsSource} t
-  WHERE t.log_name LIKE '%gemini_enterprise_user_activity%'
+  WHERE t.log_name LIKE '%gemini_enterprise_user_activity%'${aliasedTimeFilter}
     AND COALESCE(
       JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logMetadata.methodName"),
       JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logmetadata.methodname")
@@ -69,7 +65,7 @@ user_map AS (
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
     ) AS user_email
   FROM ${logsSource}
-  WHERE log_name LIKE "%gemini_enterprise_user_activity%"
+  WHERE log_name LIKE "%gemini_enterprise_user_activity%"${unaliasedTimeFilter}
     AND trace IS NOT NULL
     AND trace != ""
     AND COALESCE(
@@ -100,15 +96,16 @@ FROM unified_calls c
 LEFT JOIN user_map u ON c.trace = u.trace
 WHERE NOT REGEXP_CONTAINS(c.tool_name, r"^(selfawareness|generate_memories|transfer_to|tool_code_executor|invalid_tool_call|google:python)")
 GROUP BY user_email, connector_name, connector_type;`;
-            }
+    }
 
-            const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables);
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
-            const includeInference = sinkInference.hasAnyTable || !sinkActivity.hasAnyTable;
-            const includeActivity = sinkActivity.hasAnyTable || !sinkInference.hasAnyTable;
+    const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables);
+    const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
+    const includeInference = sinkInference.hasAnyTable || !sinkActivity.hasAnyTable;
+    const includeActivity = sinkActivity.hasAnyTable || !sinkInference.hasAnyTable;
+    const sinkWhereClause = lookbackExpr ? `\n    WHERE timestamp >= ${lookbackExpr}` : '';
 
-            const rawActivityCte = includeActivity
-                ? `raw_activity AS (
+    const rawActivityCte = includeActivity
+        ? `raw_activity AS (
   SELECT
     timestamp,
     insertId,
@@ -127,12 +124,12 @@ GROUP BY user_email, connector_name, connector_type;`;
     ) AS user_email
   FROM (
     SELECT timestamp, insertId, trace, TO_JSON_STRING(jsonPayload) AS payload
-    FROM ${sinkActivity.tableRef}
+    FROM ${sinkActivity.tableRef}${sinkWhereClause}
   )
 ),\n`
-                : '';
+        : '';
 
-            const inferenceSql = `SELECT
+    const inferenceSql = `SELECT
     t.trace,
     t.timestamp,
     COALESCE(
@@ -144,7 +141,7 @@ GROUP BY user_email, connector_name, connector_type;`;
     CAST(NULL AS STRING) AS raw_user_email
   FROM (
     SELECT trace, timestamp, spanId, insertId, TO_JSON_STRING(jsonPayload) AS payload
-    FROM ${sinkInference.tableRef}
+    FROM ${sinkInference.tableRef}${sinkWhereClause}
   ) t,
   UNNEST(COALESCE(
     JSON_QUERY_ARRAY(t.payload, '$.gen_ai_output_messages'),
@@ -153,7 +150,7 @@ GROUP BY user_email, connector_name, connector_type;`;
   UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
   WHERE JSON_VALUE(p, "$.name") IS NOT NULL`;
 
-            const activitySql = `SELECT
+    const activitySql = `SELECT
     t.trace,
     IF(t.method_name = "Search", t.timestamp, CAST(NULL AS TIMESTAMP)) AS timestamp,
     IF(t.method_name = "Search", t.insertId, CAST(NULL AS STRING)) AS call_id,
@@ -170,14 +167,14 @@ GROUP BY user_email, connector_name, connector_type;`;
   FROM raw_activity t
   WHERE t.method_name = "Search" OR t.user_email IS NOT NULL`;
 
-            const unifiedCallsBody =
-                includeInference && includeActivity
-                    ? `${inferenceSql}\n\n  UNION ALL\n\n  ${activitySql}`
-                    : includeInference
-                        ? inferenceSql
-                        : activitySql;
+    const unifiedCallsBody =
+        includeInference && includeActivity
+            ? `${inferenceSql}\n\n  UNION ALL\n\n  ${activitySql}`
+            : includeInference
+                ? inferenceSql
+                : activitySql;
 
-            return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_user_connector_usage\` AS
+    return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.${viewName}\` AS
 WITH ${rawActivityCte}unified_calls AS (
   ${unifiedCallsBody}
 ),
@@ -216,7 +213,26 @@ FROM attributed_calls c
 WHERE c.tool_name IS NOT NULL
   AND NOT REGEXP_CONTAINS(c.tool_name, r"^(selfawareness|generate_memories|transfer_to|tool_code_executor|invalid_tool_call|google:python)")
 GROUP BY user_email, connector_name, connector_type;`;
-        },
+};
+
+export const connectorViews: Record<string, ViewDefinition> = {
+    v_user_connector_usage: {
+        id: 'v_user_connector_usage',
+        viewName: 'v_user_connector_usage',
+        title: 'Connector Usage (All-Time)',
+        description: 'Cumulative invocations across Sharepoint, Drive, Jira, Cosmere, Search, and custom agent tools.',
+        category: 'Connectors & Tools',
+        columns: [
+            { key: 'user_email', header: 'User Email' },
+            { key: 'connector_name', header: 'Connector Name', type: 'badge' },
+            { key: 'connector_type', header: 'Type', type: 'badge' },
+            { key: 'usage_count', header: 'Usage Count' },
+            { key: 'tools_used', header: 'Tools Invoked', type: 'mono' },
+            { key: 'first_used_at', header: 'First Used', type: 'timestamp' },
+            { key: 'last_used_at', header: 'Last Used', type: 'timestamp' }
+        ],
+        getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) =>
+            buildConnectorUsageViewDdl(projectId, dataset, tables, 'v_user_connector_usage'),
         getQuery: (projectId: string, dataset: string) => `SELECT
   connector_name,
   connector_type,
@@ -253,11 +269,8 @@ LIMIT 100;`
             { key: 'first_used_at', header: 'First Used', type: 'timestamp' },
             { key: 'last_used_at', header: 'Last Used', type: 'timestamp' }
         ],
-        getDdl: (projectId: string, dataset: string) => `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_user_connector_usage_30d\` AS
-SELECT *
-FROM \`${projectId}.${dataset}.v_user_connector_usage\`
-WHERE last_used_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
-   OR first_used_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY);`,
+        getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) =>
+            buildConnectorUsageViewDdl(projectId, dataset, tables, 'v_user_connector_usage_30d', 30),
         getQuery: (projectId: string, dataset: string) => `SELECT
   connector_name,
   connector_type,

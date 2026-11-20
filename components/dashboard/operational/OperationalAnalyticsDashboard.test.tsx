@@ -893,6 +893,44 @@ describe('OperationalAnalyticsDashboard', () => {
             )
         ).toBeNull();
     });
+
+    it('renders explicit BigQuery error banner in Main Tables mode and suppresses FALLBACK_SNAPSHOT rows in detail view until opt-in sample preview is clicked', async () => {
+        const rawSinkTablesOnly = [
+            { tableReference: { tableId: 'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_20260801' } }
+        ];
+
+        (apiService.runBigQueryQuery as any).mockRejectedValue(
+            new Error('403 Access Denied: bigquery.jobs.create denied on test-project')
+        );
+
+        sessionStorage.setItem('agentspace-observability-source-mode', 'tables');
+
+        render(
+            <OperationalAnalyticsDashboard
+                projectId="test-project"
+                projectNumber="123456"
+                datasetId="test_dataset"
+                tables={rawSinkTablesOnly}
+            />
+        );
+
+        const errorBanner = await screen.findByTestId('operational-query-error-banner');
+        expect(errorBanner).toHaveTextContent(/BigQuery Main Table/i);
+        expect(errorBanner).toHaveTextContent(/403 Access Denied: bigquery\.jobs\.create denied/i);
+        expect(screen.queryByRole('button', { name: /Repair All Views/i })).not.toBeInTheDocument();
+
+        // Navigate to GenAI Telemetry detail view -> must NOT silently render simulated rows on 403
+        const viewSelect = screen.getByRole('combobox', { name: /Select Operational View/i });
+        fireEvent.change(viewSelect, { target: { value: 'v_gemini_genai_telemetry' } });
+
+        await waitFor(() => {
+            expect(screen.queryByText(/What is Mr\. Whiskers Stage Name\?/i)).not.toBeInTheDocument();
+        });
+
+        // Clicking explicit opt-in sample preview reveals sample rows
+        fireEvent.click(screen.getByTestId('toggle-sample-preview-btn'));
+        expect((await screen.findAllByText(/What is Mr\. Whiskers Stage Name\?/i)).length).toBeGreaterThan(0);
+    });
 });
 
 

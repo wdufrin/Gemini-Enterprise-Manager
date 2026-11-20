@@ -55,6 +55,10 @@ const WorkforcePoolValidator: React.FC<WorkforcePoolValidatorProps> = ({ config 
         }
     };
 
+    const poolState = String(validationResult?.state || '').toUpperCase();
+    const isPoolDeleted = Boolean(validationResult && poolState === 'DELETED');
+    const isPoolDisabled = Boolean(validationResult && !isPoolDeleted && validationResult.disabled);
+
     return (
         <div className="bg-gray-800 shadow-xl rounded-lg p-6 max-w-2xl mx-auto mt-8">
             <h3 className="text-xl font-bold text-white mb-4">Workforce Pool Validator</h3>
@@ -90,14 +94,59 @@ const WorkforcePoolValidator: React.FC<WorkforcePoolValidatorProps> = ({ config 
                 </div>
 
                 {error && (
-                    <div className="p-3 bg-red-900/50 border border-red-700 rounded-md text-red-200 text-sm">
+                    <div role="alert" className="p-3 bg-red-900/50 border border-red-700 rounded-md text-red-200 text-sm">
                         <p className="font-semibold">Validation Error:</p>
                         <p>{error}</p>
                     </div>
                 )}
 
-                {validationResult && (
-                    <div className="p-3 bg-green-900/50 border border-green-700 rounded-md text-green-200 text-sm">
+                {validationResult && isPoolDeleted && (
+                    <div
+                        role="alert"
+                        data-testid="workforce-pool-status-deleted"
+                        className="p-3 bg-red-900/50 border border-red-700 rounded-md text-red-200 text-sm"
+                    >
+                        <p className="font-semibold flex items-center">
+                            <svg className="w-5 h-5 mr-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.4 12.82A2 2 0 004.62 19.5h14.76a2 2 0 001.73-2.82l-7.4-12.82a2 2 0 00-3.42 0z" />
+                            </svg>
+                            Pool Deleted (Invalid / Unusable)
+                        </p>
+                        <p className="mt-1 text-xs text-red-200/90">
+                            This Workforce Identity Pool has <code className="font-mono">state: &quot;DELETED&quot;</code> and cannot authenticate users. Undelete the pool in Cloud IAM or configure an active pool.
+                        </p>
+                        <div className="mt-2 text-xs font-mono bg-black/30 p-2 rounded overflow-x-auto">
+                            <pre>{JSON.stringify(validationResult, null, 2)}</pre>
+                        </div>
+                    </div>
+                )}
+
+                {validationResult && isPoolDisabled && (
+                    <div
+                        role="alert"
+                        data-testid="workforce-pool-status-disabled"
+                        className="p-3 bg-amber-900/50 border border-amber-700 rounded-md text-amber-200 text-sm"
+                    >
+                        <p className="font-semibold flex items-center">
+                            <svg className="w-5 h-5 mr-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.4 12.82A2 2 0 004.62 19.5h14.76a2 2 0 001.73-2.82l-7.4-12.82a2 2 0 00-3.42 0z" />
+                            </svg>
+                            Pool Disabled (Authentication Blocked)
+                        </p>
+                        <p className="mt-1 text-xs text-amber-200/90">
+                            This Workforce Identity Pool exists but has <code className="font-mono">disabled: true</code>. Re-enable it in Cloud IAM before binding it to Gemini Enterprise.
+                        </p>
+                        <div className="mt-2 text-xs font-mono bg-black/30 p-2 rounded overflow-x-auto">
+                            <pre>{JSON.stringify(validationResult, null, 2)}</pre>
+                        </div>
+                    </div>
+                )}
+
+                {validationResult && !isPoolDeleted && !isPoolDisabled && (
+                    <div
+                        data-testid="workforce-pool-status-active"
+                        className="p-3 bg-green-900/50 border border-green-700 rounded-md text-green-200 text-sm"
+                    >
                         <p className="font-semibold flex items-center">
                             <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />

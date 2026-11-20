@@ -54,12 +54,22 @@ import {
   generateAppPy,
   generateInitPy,
   generateAdkDeployScript,
+  generateAdkRequirementsFile,
+  generateAdkEnvFile,
+  generateAdkDockerfile,
+  generateAdkCloudRunMainPy,
+  generateDockerfile,
+  generateMainPy,
+  generateRequirementsTxt,
+  generateA2aEnvYaml,
   generateMakefile,
   generateCloudBuildYaml,
+  generateGithubWorkflow,
   generateGcloudCommand,
   TEMPLATES,
 } from '../../services/adkTemplates';
 import type { A2aConfig, AdkAgentConfig, AgentTool } from '../../services/adkTemplates';
+import { buildAdkZip } from '../../utils/agentZipGenerator';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
@@ -695,5 +705,233 @@ describe('A2A gcloud script access modes', () => {
       'service-PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com'
     );
     expect(script).toContain('roles/iap.httpsResourceAccessor');
+  });
+});
+
+describe('Security, SDK Upgrade & Runtime Verification (P0/P1 Audit Fixes)', () => {
+  it('enforces allowAdcFallback: false by emitting zero google.auth.default fallback and raising PermissionError in MCP and Discovery tools', () => {
+    const strictConfig: AdkAgentConfig = {
+      ...BASE,
+      enableOAuth: true,
+      allowAdcFallback: false,
+      enableBigQueryMcp: true,
+      enableDiscoveryApi: true,
+    };
+
+    const toolsCode = generateToolsPy(strictConfig);
+    expect(toolsCode).not.toContain('google.auth.default');
+    expect(toolsCode).toContain('raise PermissionError(');
+
+    // Execute generated Python behaviorally to prove missing user creds raise PermissionError
+    const testDir = path.join(outputRoot, 'strict_adc_behavior');
+    fs.mkdirSync(testDir, { recursive: true });
+    fs.writeFileSync(path.join(testDir, 'tools.py'), toolsCode, 'utf8');
+    const verifyScript = `
+import os, sys, types
+sys.path.insert(0, ${JSON.stringify(testDir)})
+# Stub external SDK imports so we execute generated tools.py directly in <100ms
+for mod_name in ["google", "google.auth", "google.auth.transport", "google.auth.transport.requests", "google.oauth2", "google.oauth2.id_token", "google.genai", "google.adk", "google.adk.tools", "requests", "pydantic"]:
+    m = types.ModuleType(mod_name)
+    if mod_name == "google.genai":
+        m.types = types.SimpleNamespace()
+    if mod_name == "google.adk.tools":
+        m.ToolContext = object
+    if mod_name == "pydantic":
+        class BaseModel: pass
+        m.BaseModel = BaseModel
+        m.Field = lambda *a, **k: None
+    sys.modules[mod_name] = m
+import tools
+os.environ["DISCOVERY_ENGINE_PROJECT_ID"] = "proj-1"
+os.environ["DISCOVERY_ENGINE_ENGINE_ID"] = "eng-1"
+# 1. MCP auth header provider must raise PermissionError when no user token is present
+try:
+    tools._get_mcp_auth_headers(object())
+    raise AssertionError("Expected PermissionError from _get_mcp_auth_headers")
+except PermissionError:
+    pass
+# 2. Discovery tool must raise PermissionError when no user token is present
+try:
+    tools.query_gemini_enterprise(object(), "quarterly revenue")
+    raise AssertionError("Expected PermissionError from query_gemini_enterprise")
+except PermissionError:
+    pass
+# 3. Regional Discovery Engine host helper
+assert tools._get_discovery_engine_host("global") == "discoveryengine.googleapis.com"
+assert tools._get_discovery_engine_host("us") == "us-discoveryengine.googleapis.com"
+assert tools._get_discovery_engine_host("eu") == "eu-discoveryengine.googleapis.com"
+print("STRICT_AUTH_AND_REGIONAL_HOST_OK")
+`;
+    const run = runPython(['-c', verifyScript]);
+    expect(run.ok, `Python strict auth behavioral check failed:\n${run.output}`).toBe(true);
+  }, 15_000);
+
+  it('allows ADC fallback only when allowAdcFallback is true', () => {
+    const fallbackConfig: AdkAgentConfig = {
+      ...BASE,
+      enableOAuth: true,
+      allowAdcFallback: true,
+      enableBigQueryMcp: true,
+      enableDiscoveryApi: true,
+    };
+    const toolsCode = generateToolsPy(fallbackConfig);
+    expect(toolsCode).toContain('google.auth.default');
+  });
+
+  it('replaces run_connectivity_test stub with real ReachabilityServiceClient.create_connectivity_test and LRO polling', () => {
+    const toolsCode = generateToolsPy({
+      ...BASE,
+      enableNetworkManagementApi: true,
+    });
+    expect(toolsCode).not.toContain('Not fully implemented in template.');
+    expect(toolsCode).toContain('client.create_connectivity_test(request=request)');
+    expect(toolsCode).toContain('operation.result(timeout=60)');
+    expect(toolsCode).toContain('client.delete_connectivity_test(name=test_name)');
+  });
+
+  it('uses Python 3.12 in GitHub Actions and Cloud Build CI and upgrades SDK version pins', () => {
+    const ghWorkflow = generateGithubWorkflow(BASE);
+    expect(ghWorkflow).toContain("python-version: '3.12'");
+    expect(ghWorkflow).not.toContain("python-version: '3.10'");
+    expect(ghWorkflow).not.toContain('uv==0.8.13');
+
+    const cbYaml = generateCloudBuildYaml(BASE, 'my-proj');
+    expect(cbYaml).toContain("name: 'python:3.12'");
+
+    const cloudRunReqs = generateAdkRequirementsFile({
+      ...BASE,
+      deploymentTarget: 'cloud_run',
+    });
+    expect(cloudRunReqs).toContain('google-adk[eval]>=2.15.0,<3.0.0');
+    expect(cloudRunReqs).toContain('mcp>=2.3.0');
+    expect(cloudRunReqs).toContain('a2a-sdk>=1.3.1');
+    expect(cloudRunReqs).toContain('uvicorn');
+    expect(cloudRunReqs).toContain('fastapi');
+    expect(cloudRunReqs).not.toContain('google-antigravity');
+  });
+
+  it('generates ASGI uvicorn Python 3.12 Dockerfile and matching app/requirements.txt + main.py for ADK Cloud Run zip', async () => {
+    const crConfig: AdkAgentConfig = {
+      ...BASE,
+      name: 'GCP_CloudRun_Agent',
+      deploymentTarget: 'cloud_run',
+    };
+    const adkDockerfile = generateAdkDockerfile(crConfig, 'app/requirements.txt');
+    expect(adkDockerfile).toContain('FROM python:3.12-slim');
+    expect(adkDockerfile).toContain('COPY app/requirements.txt ./requirements.txt');
+    expect(adkDockerfile).toContain('CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]');
+    expect(adkDockerfile).not.toContain('gunicorn');
+
+    // Backwards-compatible generateDockerfile(adkConfig) also routes to ASGI uvicorn
+    expect(generateDockerfile(crConfig)).toContain('uvicorn');
+
+    const zip = buildAdkZip(
+      crConfig,
+      {
+        app: generateAppPy(true),
+        agent: generateAdkPythonCode(crConfig, true),
+        env: generateAdkEnvFile(crConfig, 'proj-1', 'us-central1', 'gs://bkt'),
+        requirements: generateAdkRequirementsFile(crConfig),
+        readme: '# readme',
+        deploy_re: generateAdkDeployScript(crConfig),
+        auth: generateAuthPy(crConfig, true),
+        tools: generateToolsPy(crConfig, true),
+        init: generateInitPy(),
+      },
+      'proj-1'
+    );
+
+    const zipDockerfile = await zip.file('Dockerfile')?.async('string');
+    const zipReqs = await zip.file('app/requirements.txt')?.async('string');
+    const zipMainPy = await zip.file('main.py')?.async('string');
+
+    expect(zipDockerfile).toContain('COPY app/requirements.txt ./requirements.txt');
+    expect(zipDockerfile).toContain('CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]');
+    expect(zipReqs).toContain('uvicorn');
+    expect(zipReqs).toContain('fastapi');
+    expect(zipMainPy).toContain('to_a2a');
+
+    // Verify generated Cloud Run main.py compiles cleanly with Python
+    const mainDir = path.join(outputRoot, 'adk_cloud_run_main');
+    fs.mkdirSync(mainDir, { recursive: true });
+    const mainPath = path.join(mainDir, 'main.py');
+    fs.writeFileSync(mainPath, generateAdkCloudRunMainPy(), 'utf8');
+    const compile = runPython(['-m', 'py_compile', mainPath]);
+    expect(compile.ok, compile.output).toBe(true);
+  });
+
+  it('upgrades A2A template off deprecated vertexai.generative_models to google-genai and compiles cleanly', () => {
+    const a2aConfig: A2aConfig = {
+      serviceName: 'modern-a2a',
+      displayName: 'Modern A2A',
+      providerOrganization: 'Test Org',
+      model: 'gemini-4-argon',
+      region: 'us-central1',
+      memory: '1Gi',
+      instruction: 'Respond with "quotes" and facts.',
+      enableCors: true,
+      useGoogleSearch: true,
+      tools: [
+        {
+          type: 'VertexAiSearchTool',
+          dataStoreId: 'projects/123/locations/global/collections/default_collection/dataStores/ds1',
+          variableName: 'ds_tool',
+        },
+      ],
+    };
+
+    const mainPy = generateMainPy(a2aConfig);
+    expect(mainPy).toContain('from google import genai');
+    expect(mainPy).toContain('from google.genai import types');
+    expect(mainPy).not.toContain('vertexai.generative_models');
+    expect(mainPy).toContain('supportedInterfaces');
+    expect(mainPy).toContain('"protocolVersion": "1.0.1"');
+    expect(mainPy).toContain('MODEL_NAME.startswith("gemini-4")');
+
+    const reqs = generateRequirementsTxt();
+    expect(reqs).toContain('google-genai>=3.6.1');
+    expect(reqs).toContain('Flask>=3.1.0');
+    expect(reqs).toContain('gunicorn>=23.0.0');
+
+    const a2aDockerfile = generateDockerfile();
+    expect(a2aDockerfile).toContain('FROM python:3.12-slim');
+    expect(a2aDockerfile).toContain('gunicorn');
+
+    const a2aDir = path.join(outputRoot, 'a2a_google_genai');
+    fs.mkdirSync(a2aDir, { recursive: true });
+    const a2aMainPath = path.join(a2aDir, 'main.py');
+    fs.writeFileSync(a2aMainPath, mainPy, 'utf8');
+    const compile = runPython(['-m', 'py_compile', a2aMainPath]);
+    expect(compile.ok, compile.output).toBe(true);
+
+    const envYaml = generateA2aEnvYaml(a2aConfig, 'my-proj');
+    expect(envYaml).toContain('GOOGLE_CLOUD_LOCATION: "global"');
+  });
+
+  it('routes Gemini 4 models to global in agent.py and .env and aligns starter templates', () => {
+    const g4Code = generateAdkPythonCode({
+      ...BASE,
+      model: 'gemini-4-hydrogen',
+      enableThinking: true,
+      thinkingLevel: 'HIGH',
+    });
+    expect(g4Code).toContain('model_name.startswith("gemini-4")');
+    expect(g4Code).toContain('thinking_level = os.getenv("THINKING_LEVEL", "HIGH")');
+
+    const g4Env = generateAdkEnvFile(
+      { ...BASE, model: 'gemini-4-neon', enableThinking: true, thinkingLevel: 'MEDIUM' },
+      'proj-1',
+      'us-central1',
+      'gs://bkt'
+    );
+    expect(g4Env).toContain('GOOGLE_CLOUD_LOCATION="global"');
+    expect(g4Env).toContain('THINKING_LEVEL="MEDIUM"');
+
+    // Starter templates upgraded off retired gemini-2.5-* and BigQuery orchestrator aligns Graphviz
+    for (const tpl of TEMPLATES) {
+      expect(tpl.config.model).not.toMatch(/^gemini-2\.5/);
+    }
+    const bqTpl = TEMPLATES.find((t) => t.id === 'gcp_bigquery_agent');
+    expect(bqTpl?.config.enableGraphvizRendering).toBe(true);
   });
 });

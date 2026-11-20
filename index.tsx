@@ -20,6 +20,7 @@ import ReactDOM from 'react-dom/client';
 import JSZip from 'jszip';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
+import 'reactflow/dist/style.css';
 import './src/index.css';
 
 (window as any).JSZip = JSZip;

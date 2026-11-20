@@ -6,6 +6,8 @@ import PageHeader from '../components/layout/PageHeader';
 import PartialResultsBanner, { PartialFailure } from '../components/common/PartialResultsBanner';
 import { toErrorMessage } from '../utils/errors';
 import { useModalA11y } from '../hooks/useModalA11y';
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../utils/locations';
+import { DEFAULT_BACKGROUND_CONCURRENCY, mapWithQuotaLimit } from '../utils/quotaGuard';
 
 interface AgentPermissionsPageProps {
     projectNumber?: string;
@@ -161,7 +163,7 @@ const AgentPermissionsPage: React.FC<AgentPermissionsPageProps> = ({
         setPartialFailures([]);
 
         const rows: PermissionRow[] = [];
-        const locationsToScan = ['global', 'us', 'eu'];
+        const locationsToScan = GEMINI_ENTERPRISE_LOCATION_IDS;
         const failures: PartialFailure[] = [];
 
         try {
@@ -200,145 +202,146 @@ const AgentPermissionsPage: React.FC<AgentPermissionsPageProps> = ({
                        role.startsWith('roles/discoveryengine.');
             }) || [];
             
-            for (const location of locationsToScan) {
-                const locConfig = { ...apiConfig, appLocation: location };
-                let appsInLocation: AppEngine[] = [];
-                try {
-                    const enginesResponse = (await api.listResources('engines', locConfig)) || {};
-                    appsInLocation = enginesResponse.engines || [];
-                } catch (appErr: unknown) {
-                    console.warn(`Could not list apps in location ${location}`, appErr);
-                    failures.push({
-                        id: `engines-${location}`,
-                        name: `Engines (${location})`,
-                        resourceType: 'Engines Collection',
-                        status: (appErr as { status?: number; code?: number })?.status || (appErr as { status?: number; code?: number })?.code || (toErrorMessage(appErr).includes('403') ? 403 : undefined),
-                        error: toErrorMessage(appErr),
-                        reason: `Failed listing apps in location '${location}': ${toErrorMessage(appErr)}`,
-                    });
-                }
-
-                for (const app of appsInLocation) {
-                    const appId = app.name.split('/').pop()!;
-                    const appConfig = { ...locConfig, appId };
-                    const appName = app.displayName || appId;
-
+            await mapWithQuotaLimit(
+                locationsToScan,
+                DEFAULT_BACKGROUND_CONCURRENCY,
+                async (location) => {
+                    const locConfig = { ...apiConfig, appLocation: location };
+                    let appsInLocation: AppEngine[] = [];
                     try {
-                        const assistantsResponse = (await api.listResources('assistants', appConfig)) || {};
-                        let assistants: Assistant[] = assistantsResponse.assistants || [];
-                        if (assistants.length === 0 && Array.isArray((assistantsResponse as any).agents) && (assistantsResponse as any).agents.length > 0) {
-                            assistants = [{
-                                name: `${app.name}/assistants/default_assistant`,
-                                displayName: 'Default Assistant',
-                            }];
-                        }
-
-                        for (const assistant of assistants) {
-                            const assistantConfig = { ...appConfig, assistantId: assistant.name.split('/').pop()! };
-
-                            try {
-                                const agentsResponse = (await api.listResources('agents', assistantConfig)) || {};
-                                const agents: Agent[] = agentsResponse.agents || [];
-
-                                for (const agent of agents) {
-                                    try {
-                                        const policy = (await api.getAgentIamPolicy(agent.name, locConfig)) || { bindings: [] };
-                                        const specificBindings = policy.bindings || [];
-
-                                        const allBindings = [
-                                            ...specificBindings.map((b: IamBinding) => ({ ...b, isInherited: false })),
-                                            ...inheritedBindings.map((b: IamBinding) => ({ ...b, isInherited: true }))
-                                        ];
-
-                                        if (allBindings.length === 0) {
-                                            rows.push({
-                                                id: `${location}-${agent.name}-none-none`,
-                                                location: location,
-                                                appName: appName,
-                                                agentName: agent.displayName,
-                                                agentType: agent.adkAgentDefinition ? 'ADK' : (agent.lowCodeAgentDefinition ? 'Low-Code' : (agent.agentType || 'N/A')),
-                                                userId: 'No Members',
-                                                permission: 'unknown'
-                                            });
-                                        }
-
-                                        const seenUserRoles = new Set<string>();
-
-                                        for (const binding of allBindings) {
-                                            const role = binding.role || '';
-                                            let permissionType: 'owner' | 'user' | 'unknown' = 'unknown';
-                                            const lowerRole = role.toLowerCase();
-                                            
-                                            if (lowerRole.includes('admin') || lowerRole.includes('editor') || lowerRole.includes('owner')) {
-                                                permissionType = 'owner';
-                                            } else if (lowerRole.includes('viewer') || lowerRole.includes('user')) {
-                                                permissionType = 'user';
-                                            }
-
-                                            const members = binding.members || [];
-                                            
-                                            for (const member of members) {
-                                                const displayMember = member.replace(/^(user:|serviceAccount:|group:|domain:)/, '');
-                                                const scopeSuffix = binding.isInherited ? 'inherited' : 'explicit';
-                                                const dedupKey = `${member}-${permissionType}-${scopeSuffix}`;
-                                                
-                                                if (!seenUserRoles.has(dedupKey)) {
-                                                    seenUserRoles.add(dedupKey);
-                                                    rows.push({
-                                                        id: `${location}-${agent.name}-${member}-${role}-${scopeSuffix}`,
-                                                        location: location,
-                                                        appName: appName,
-                                                        agentName: agent.displayName,
-                                                        agentType: agent.adkAgentDefinition ? 'ADK' : (agent.lowCodeAgentDefinition ? 'Low-Code' : (agent.agentType || 'N/A')),
-                                                        userId: displayMember + (binding.isInherited ? ' (Inherited)' : ''),
-                                                        permission: permissionType
-                                                    });
-                                                }
-                                            }
-                                        }
-                                    } catch (policyErr: unknown) {
-                                        console.warn(`Could not get IAM policy for agent ${agent.displayName}`, policyErr);
-                                        failures.push({
-                                            id: `iam-${agent.name}`,
-                                            name: agent.displayName || agent.name,
-                                            resourceType: 'Agent IAM Policy',
-                                            status: (policyErr as { status?: number; code?: number })?.status || (policyErr as { status?: number; code?: number })?.code || (toErrorMessage(policyErr).includes('403') ? 403 : undefined),
-                                            error: toErrorMessage(policyErr),
-                                            reason: `Could not fetch IAM policy for agent '${agent.displayName || agent.name}': ${toErrorMessage(policyErr)}`,
-                                        });
-                                    }
-                                }
-                            } catch (agentErr: unknown) {
-                                console.warn(`Could not list agents for assistant ${assistant.displayName}`, agentErr);
-                                failures.push({
-                                    id: `agents-${assistant.name}`,
-                                    name: assistant.displayName || assistant.name,
-                                    resourceType: 'Assistant Agents',
-                                    status: (agentErr as { status?: number; code?: number })?.status || (agentErr as { status?: number; code?: number })?.code || (toErrorMessage(agentErr).includes('403') ? 403 : undefined),
-                                    error: toErrorMessage(agentErr),
-                                    reason: `Could not list agents for assistant '${assistant.displayName || assistant.name}': ${toErrorMessage(agentErr)}`,
-                                });
-                            }
-                        }
+                        const enginesResponse = (await api.listResources('engines', locConfig)) || {};
+                        appsInLocation = enginesResponse.engines || [];
                     } catch (appErr: unknown) {
-                        console.warn(`Could not list assistants for app ${appName}`, appErr);
+                        console.warn(`Could not list apps in location ${location}`, appErr);
                         failures.push({
-                            id: `assistants-${appId}`,
-                            name: appName,
-                            resourceType: 'Engine Assistants',
+                            id: `engines-${location}`,
+                            name: `Engines (${location})`,
+                            resourceType: 'Engines Collection',
                             status: (appErr as { status?: number; code?: number })?.status || (appErr as { status?: number; code?: number })?.code || (toErrorMessage(appErr).includes('403') ? 403 : undefined),
                             error: toErrorMessage(appErr),
-                            reason: `Could not list assistants for app '${appName}': ${toErrorMessage(appErr)}`,
+                            reason: `Failed listing apps in location '${location}': ${toErrorMessage(appErr)}`,
                         });
                     }
-                } // end app loop
-            } // end locations loop
+
+                    for (const app of appsInLocation) {
+                        const appId = app.name.split('/').pop()!;
+                        const appConfig = { ...locConfig, appId };
+                        const appName = app.displayName || appId;
+
+                        try {
+                            const assistantsResponse = (await api.listResources('assistants', appConfig)) || {};
+                            let assistants: Assistant[] = assistantsResponse.assistants || [];
+                            if (assistants.length === 0 && Array.isArray((assistantsResponse as any).agents) && (assistantsResponse as any).agents.length > 0) {
+                                assistants = [{
+                                    name: `${app.name}/assistants/default_assistant`,
+                                    displayName: 'Default Assistant',
+                                }];
+                            }
+
+                            for (const assistant of assistants) {
+                                const assistantConfig = { ...appConfig, assistantId: assistant.name.split('/').pop()! };
+
+                                try {
+                                    const agentsResponse = (await api.listResources('agents', assistantConfig)) || {};
+                                    const agents: Agent[] = agentsResponse.agents || [];
+
+                                    for (const agent of agents) {
+                                        try {
+                                            const policy = (await api.getAgentIamPolicy(agent.name, locConfig)) || { bindings: [] };
+                                            const specificBindings = policy.bindings || [];
+
+                                            const allBindings = [
+                                                ...specificBindings.map((b: IamBinding) => ({ ...b, isInherited: false })),
+                                                ...inheritedBindings.map((b: IamBinding) => ({ ...b, isInherited: true }))
+                                            ];
+
+                                            if (allBindings.length === 0) {
+                                                rows.push({
+                                                    id: `${location}-${agent.name}-none-none`,
+                                                    location: location,
+                                                    appName: appName,
+                                                    agentName: agent.displayName,
+                                                    agentType: agent.adkAgentDefinition ? 'ADK' : (agent.lowCodeAgentDefinition ? 'Low-Code' : (agent.agentType || 'N/A')),
+                                                    userId: 'No Members',
+                                                    permission: 'unknown'
+                                                });
+                                            }
+
+                                            const seenUserRoles = new Set<string>();
+
+                                            for (const binding of allBindings) {
+                                                const role = binding.role || '';
+                                                let permissionType: 'owner' | 'user' | 'unknown' = 'unknown';
+                                                const lowerRole = role.toLowerCase();
+                                                
+                                                if (lowerRole.includes('admin') || lowerRole.includes('editor') || lowerRole.includes('owner')) {
+                                                    permissionType = 'owner';
+                                                } else if (lowerRole.includes('viewer') || lowerRole.includes('user')) {
+                                                    permissionType = 'user';
+                                                }
+
+                                                const members = binding.members || [];
+                                                
+                                                for (const member of members) {
+                                                    const displayMember = member.replace(/^(user:|serviceAccount:|group:|domain:)/, '');
+                                                    const scopeSuffix = binding.isInherited ? 'inherited' : 'explicit';
+                                                    const dedupKey = `${member}-${permissionType}-${scopeSuffix}`;
+                                                    
+                                                    if (!seenUserRoles.has(dedupKey)) {
+                                                        seenUserRoles.add(dedupKey);
+                                                        rows.push({
+                                                            id: `${location}-${agent.name}-${member}-${role}-${scopeSuffix}`,
+                                                            location: location,
+                                                            appName: appName,
+                                                            agentName: agent.displayName,
+                                                            agentType: agent.adkAgentDefinition ? 'ADK' : (agent.lowCodeAgentDefinition ? 'Low-Code' : (agent.agentType || 'N/A')),
+                                                            userId: displayMember + (binding.isInherited ? ' (Inherited)' : ''),
+                                                            permission: permissionType
+                                                        });
+                                                    }
+                                                }
+                                            }
+                                        } catch (policyErr: unknown) {
+                                            console.warn(`Could not get IAM policy for agent ${agent.displayName}`, policyErr);
+                                            failures.push({
+                                                id: `iam-${agent.name}`,
+                                                name: agent.displayName || agent.name,
+                                                resourceType: 'Agent IAM Policy',
+                                                status: (policyErr as { status?: number; code?: number })?.status || (policyErr as { status?: number; code?: number })?.code || (toErrorMessage(policyErr).includes('403') ? 403 : undefined),
+                                                error: toErrorMessage(policyErr),
+                                                reason: `Could not fetch IAM policy for agent '${agent.displayName || agent.name}': ${toErrorMessage(policyErr)}`,
+                                            });
+                                        }
+                                    }
+                                } catch (agentErr: unknown) {
+                                    console.warn(`Could not list agents for assistant ${assistant.displayName}`, agentErr);
+                                    failures.push({
+                                        id: `agents-${assistant.name}`,
+                                        name: assistant.displayName || assistant.name,
+                                        resourceType: 'Assistant Agents',
+                                        status: (agentErr as { status?: number; code?: number })?.status || (agentErr as { status?: number; code?: number })?.code || (toErrorMessage(agentErr).includes('403') ? 403 : undefined),
+                                        error: toErrorMessage(agentErr),
+                                        reason: `Could not list agents for assistant '${assistant.displayName || assistant.name}': ${toErrorMessage(agentErr)}`,
+                                    });
+                                }
+                            }
+                        } catch (appErr: unknown) {
+                            console.warn(`Could not list assistants for app ${appName}`, appErr);
+                            failures.push({
+                                id: `assistants-${appId}`,
+                                name: appName,
+                                resourceType: 'Engine Assistants',
+                                status: (appErr as { status?: number; code?: number })?.status || (appErr as { status?: number; code?: number })?.code || (toErrorMessage(appErr).includes('403') ? 403 : undefined),
+                                error: toErrorMessage(appErr),
+                                reason: `Could not list assistants for app '${appName}': ${toErrorMessage(appErr)}`,
+                            });
+                        }
+                    } // end app loop
+                },
+            );
 
             setPermissionsData(rows);
             setPartialFailures(failures);
-            if (rows.length === 0) {
-                console.log("No explicit IAM permissions found on agents across any location.");
-            }
         } catch (err: unknown) {
             setError(toErrorMessage(err) || 'An unexpected error occurred while fetching permissions.');
             setPermissionsData([]);
@@ -363,7 +366,107 @@ const AgentPermissionsPage: React.FC<AgentPermissionsPageProps> = ({
 
     const pythonScriptText = useMemo(() => {
         const scriptProjectId = projectId || projectNumber || 'YOUR_PROJECT_ID';
-        return `import os\nimport csv\nimport requests\nimport google.auth\nfrom google.auth.transport.requests import Request\n\nPROJECT_ID = "${scriptProjectId}"\nLOCATIONS = ["global", "us", "eu"]\n\ndef get_access_token():\n    credentials, project = google.auth.default()\n    credentials.refresh(Request())\n    return credentials.token\n\ndef list_agent_permissions():\n    token = get_access_token()\n    headers = {\n        "Authorization": f"Bearer {token}",\n        "X-Goog-User-Project": PROJECT_ID\n    }\n    \n    rows = []\n    print(f"Scanning project: {PROJECT_ID}")\n    \n    for loc in LOCATIONS:\n        print(f"\\nScanning location: {loc}...")\n        endpoint = "discoveryengine.googleapis.com" if loc == "global" else f"{loc}-discoveryengine.googleapis.com"\n        url = f"https://{endpoint}/v1alpha/projects/{PROJECT_ID}/locations/{loc}/collections/default_collection/engines"\n        engines_res = requests.get(url, headers=headers).json()\n        \n        for engine in engines_res.get("engines", []):\n            engine_id = engine["name"].split("/")[-1]\n            engine_name = engine.get("displayName", engine_id)\n            \n            ast_url = f"{url}/{engine_id}/assistants"\n            ast_res = requests.get(ast_url, headers=headers).json()\n            \n            for ast in ast_res.get("assistants", []):\n                ast_id = ast["name"].split("/")[-1]\n                \n                agt_url = f"{ast_url}/{ast_id}/agents"\n                agt_res = requests.get(agt_url, headers=headers).json()\n                \n                for agent in agt_res.get("agents", []):\n                    agent_name = agent.get("displayName", agent["name"].split("/")[-1])\n                    \n                    iam_url = f"https://{endpoint}/v1alpha/{agent['name']}:getIamPolicy"\n                    iam_res = requests.get(iam_url, headers=headers).json()\n                    \n                    bindings = iam_res.get("bindings", [])\n                    if not bindings:\n                        rows.append([loc, engine_name, agent_name, "No Members", "None"])\n                        \n                    for binding in bindings:\n                        role = binding.get("role", "")\n                        for member in binding.get("members", []):\n                            rows.append([loc, engine_name, agent_name, member, role])\n                            print(f"Found: {agent_name} -> {member} ({role})")\n\n    # Write to CSV\n    with open("agent_permissions.csv", "w", newline="") as f:\n        writer = csv.writer(f)\n        writer.writerow(["Location", "App Name", "Agent Name", "Member", "Role"])\n        writer.writerows(rows)\n        print("\\nExport complete: agent_permissions.csv")\n\nif __name__ == "__main__":\n    list_agent_permissions()`;
+        const locationsLiteral = JSON.stringify(GEMINI_ENTERPRISE_LOCATION_IDS);
+        return `import csv
+import requests
+import google.auth
+from google.auth.transport.requests import Request
+
+PROJECT_ID = "${scriptProjectId}"
+LOCATIONS = ${locationsLiteral}
+REQUEST_TIMEOUT_SECONDS = 30
+
+def get_access_token():
+    credentials, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+    credentials.refresh(Request())
+    return credentials.token
+
+def paginated_get(url, headers, result_key):
+    items = []
+    page_token = None
+    while True:
+        params = {"pageToken": page_token} if page_token else None
+        resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
+        resp.raise_for_status()
+        payload = resp.json()
+        items.extend(payload.get(result_key, []))
+        page_token = payload.get("nextPageToken")
+        if not page_token:
+            break
+    return items
+
+def list_agent_permissions():
+    token = get_access_token()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Goog-User-Project": PROJECT_ID,
+    }
+
+    rows = []
+    print(f"Scanning project: {PROJECT_ID}")
+
+    for loc in LOCATIONS:
+        print(f"\\nScanning location: {loc}...")
+        endpoint = "discoveryengine.googleapis.com" if loc == "global" else f"{loc}-discoveryengine.googleapis.com"
+        url = f"https://{endpoint}/v1alpha/projects/{PROJECT_ID}/locations/{loc}/collections/default_collection/engines"
+        try:
+            engines = paginated_get(url, headers, "engines")
+        except requests.RequestException as exc:
+            print(f"Warning: failed listing engines in {loc}: {exc}")
+            continue
+
+        for engine in engines:
+            engine_id = engine["name"].split("/")[-1]
+            engine_name = engine.get("displayName", engine_id)
+
+            ast_url = f"{url}/{engine_id}/assistants"
+            try:
+                assistants = paginated_get(ast_url, headers, "assistants")
+            except requests.RequestException as exc:
+                print(f"Warning: failed listing assistants for {engine_name} ({loc}): {exc}")
+                continue
+
+            for ast in assistants:
+                ast_id = ast["name"].split("/")[-1]
+                agt_url = f"{ast_url}/{ast_id}/agents"
+                try:
+                    agents = paginated_get(agt_url, headers, "agents")
+                except requests.RequestException as exc:
+                    print(f"Warning: failed listing agents for {engine_name}/{ast_id} ({loc}): {exc}")
+                    continue
+
+                for agent in agents:
+                    agent_name = agent.get("displayName", agent["name"].split("/")[-1])
+                    iam_url = f"https://{endpoint}/v1alpha/{agent['name']}:getIamPolicy"
+                    try:
+                        iam_resp = requests.get(iam_url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+                        iam_resp.raise_for_status()
+                        iam_res = iam_resp.json()
+                    except requests.RequestException as exc:
+                        print(f"Warning: failed fetching IAM policy for {agent_name} ({loc}): {exc}")
+                        continue
+
+                    bindings = iam_res.get("bindings", [])
+                    if not bindings:
+                        rows.append([loc, engine_name, agent_name, "No Members", "None"])
+
+                    for binding in bindings:
+                        role = binding.get("role", "")
+                        for member in binding.get("members", []):
+                            rows.append([loc, engine_name, agent_name, member, role])
+                            print(f"Found: {agent_name} -> {member} ({role})")
+
+    # Write to CSV
+    with open("agent_permissions.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Location", "App Name", "Agent Name", "Member", "Role"])
+        writer.writerows(rows)
+        print("\\nExport complete: agent_permissions.csv")
+
+if __name__ == "__main__":
+    list_agent_permissions()`;
     }, [projectId, projectNumber]);
 
     const handleCopyScript = async () => {
@@ -382,7 +485,7 @@ const AgentPermissionsPage: React.FC<AgentPermissionsPageProps> = ({
         <PageShell variant="locked">
             <PageHeader
                 title="Agent Permissions"
-                subtitle="Read-only effective Cloud IAM & RBAC bindings across all Gemini Enterprise agents in global, us, and eu."
+                subtitle="Read-only effective Cloud IAM & RBAC bindings across all Gemini Enterprise agents across all 10 multi-region & DRZ locations."
                 consolePage={Page.AGENT_PERMISSIONS}
                 projectId={projectId}
                 projectNumber={projectNumber}

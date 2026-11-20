@@ -29,6 +29,10 @@ export interface ProvisionedRedirect {
   fwdRuleName: string;
   routingMode: 'public' | 'private';
   region?: string;
+  /** Extracted VPC network name for Private Service Connect endpoints, when present. */
+  vpcNetwork?: string;
+  /** True when the deployment is a PSC-only endpoint with no custom domain ILB. */
+  isPscOnly?: boolean;
   /** True when the redirect's service name maps to the assistant on screen. */
   belongsToThisAssistant: boolean;
 }
@@ -50,12 +54,40 @@ export interface ProvisionedRedirectListProps {
 const normalizeId = (value: string): string =>
   value.replace(/[^a-z0-9-]/gi, '').toLowerCase();
 
+const extractNetworkShortName = (networkUrl?: string): string | undefined => {
+  if (!networkUrl || typeof networkUrl !== 'string') return undefined;
+  const parts = networkUrl.split('/');
+  const last = parts[parts.length - 1];
+  return last || undefined;
+};
+
+const isPscEndpointRule = (rule: { name: string; target?: string }): boolean => {
+  if (rule.name.startsWith('pscrl')) return true;
+  const target = (rule.target || '').toLowerCase();
+  return target === 'all-apis' || target === 'vpc-sc';
+};
+
+export const matchesEnginePscRule = (ruleName: string, engineName: string): boolean => {
+  const engineId = normalizeId(engineName.split('/').pop() || '');
+  if (!engineId) return false;
+  const engineSuffix = engineId.replace(/[^a-z0-9]/g, '').substring(0, 10);
+  if (!engineSuffix) return false;
+  const lowerRule = ruleName.toLowerCase();
+  if (!lowerRule.startsWith('pscrl')) return false;
+  return lowerRule.endsWith(engineSuffix);
+};
+
 export const matchesEngine = (serviceName: string, engineName: string): boolean => {
   const engineId = normalizeId(engineName.split('/').pop() || '');
   if (!engineId) return false;
   const base = normalizeId(serviceName);
   const expected = `assistant-${engineId}`.substring(0, 40);
-  return base === expected || base === engineId || base.endsWith(`-${engineId}`);
+  return (
+    base === expected ||
+    base === engineId ||
+    base.endsWith(`-${engineId}`) ||
+    matchesEnginePscRule(serviceName, engineName)
+  );
 };
 
 /**
@@ -107,7 +139,14 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
       ]);
 
       const scopes = (aggRes || {}).items || {};
-      const rules: Array<{ name: string; IPAddress: string; creationTimestamp: string; region?: string }> = [];
+      const rules: Array<{
+        name: string;
+        IPAddress: string;
+        target?: string;
+        creationTimestamp: string;
+        region?: string;
+        network?: string;
+      }> = [];
       Object.keys(scopes).forEach((key) => {
         const scopeData = scopes[key];
         const scopeRegion = key.startsWith('regions/') ? key.replace('regions/', '') : undefined;
@@ -124,18 +163,72 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
       const certs: ManagedSslCertificate[] = (certRes || {}).items || [];
       const zones = (dnsRes || {}).managedZones || [];
 
+      const internalServiceEngineSuffixes = new Set<string>(
+        rules
+          .filter((r) => r.name.endsWith('-internal-fwd-rule'))
+          .map((r) =>
+            r.name
+              .replace('-internal-fwd-rule', '')
+              .replace(/^assistant-/, '')
+              .replace(/[^a-z0-9]/gi, '')
+              .toLowerCase()
+              .substring(0, 10)
+          )
+          .filter(Boolean)
+      );
+
+      const cleanCurrentEngineId = normalizeId(engine.name.split('/').pop() || '');
+      const currentEngineDefaultServiceName = `assistant-${cleanCurrentEngineId}`.substring(0, 40);
+
       const combined: ProvisionedRedirect[] = rules
-        .filter((r) => r.name.endsWith('-fwd-rule') || r.name.endsWith('-internal-fwd-rule'))
+        .filter((r) => {
+          if (r.name.endsWith('-fwd-rule') || r.name.endsWith('-internal-fwd-rule')) {
+            return true;
+          }
+          if (isPscEndpointRule(r)) {
+            const lowerName = r.name.toLowerCase();
+            // Avoid duplicating a Private Mode row when an accompanying regional ILB
+            // (`*-internal-fwd-rule`) already represents the same deployment.
+            const coveredByInternalRule = Array.from(internalServiceEngineSuffixes).some(
+              (suffix) => lowerName.endsWith(suffix)
+            );
+            return !coveredByInternalRule;
+          }
+          return false;
+        })
         .map((rule) => {
-          const isPrivate = rule.name.endsWith('-internal-fwd-rule');
-          const serviceName = isPrivate
-            ? rule.name.replace('-internal-fwd-rule', '')
-            : rule.name.replace('-fwd-rule', '');
+          const isInternalIlb = rule.name.endsWith('-internal-fwd-rule');
+          const isPscOnly = !isInternalIlb && !rule.name.endsWith('-fwd-rule') && isPscEndpointRule(rule);
+          const isPrivate = isInternalIlb || isPscOnly;
+          const vpcNetwork = extractNetworkShortName(rule.network);
+
+          let serviceName: string;
+          let belongsToThisAssistant: boolean;
+          if (isPscOnly) {
+            belongsToThisAssistant = matchesEnginePscRule(rule.name, engine.name);
+            serviceName = belongsToThisAssistant && cleanCurrentEngineId
+              ? currentEngineDefaultServiceName
+              : rule.name;
+          } else {
+            serviceName = isInternalIlb
+              ? rule.name.replace('-internal-fwd-rule', '')
+              : rule.name.replace('-fwd-rule', '');
+            belongsToThisAssistant = matchesEngine(serviceName, engine.name);
+          }
 
           let domains: string[] = [];
           let certStatus = 'UNKNOWN';
 
-          if (isPrivate) {
+          if (isPscOnly) {
+            certStatus = 'Active (PSC Endpoint)';
+            const zone = zones.find(
+              (z: { name?: string; dnsName?: string }) =>
+                z.name === `${serviceName}-custom-dns`
+            );
+            if (zone?.dnsName) {
+              domains = [zone.dnsName.replace(/\.$/, '')];
+            }
+          } else if (isPrivate) {
             certStatus = 'N/A (Private)';
             const zone = zones.find(
               (z: { name?: string; dnsName?: string }) =>
@@ -159,7 +252,9 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
             fwdRuleName: rule.name,
             routingMode: isPrivate ? ('private' as const) : ('public' as const),
             ...(rule.region ? { region: rule.region } : {}),
-            belongsToThisAssistant: matchesEngine(serviceName, engine.name),
+            ...(vpcNetwork ? { vpcNetwork } : {}),
+            ...(isPscOnly ? { isPscOnly: true } : {}),
+            belongsToThisAssistant,
           };
         })
         .sort((a, b) => {
@@ -206,11 +301,11 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
 
   const handleConfirmDelete = async () => {
     if (!redirectToDelete) return;
-    const { serviceName, region } = redirectToDelete;
+    const { serviceName, region, vpcNetwork } = redirectToDelete;
     setIsDeleting(serviceName);
     setError(null);
     try {
-      const buildId = await api.deleteVanityUrl(projectId, serviceName, region);
+      const buildId = await api.deleteVanityUrl(projectId, serviceName, region, vpcNetwork);
       if (onBuildTriggered) {
         onBuildTriggered(buildId, projectId);
       }
@@ -343,6 +438,11 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
               >
                 <td className="px-3 xl:px-4 py-3 whitespace-nowrap">
                   <div className="font-medium text-white max-w-[200px] xl:max-w-[280px] truncate" title={redirect.serviceName}>{redirect.serviceName}</div>
+                  {redirect.isPscOnly && (
+                    <div className="text-[11px] text-purple-300/80 font-mono mt-0.5 truncate max-w-[200px] xl:max-w-[280px]" title={redirect.fwdRuleName}>
+                      PSC: {redirect.fwdRuleName}
+                    </div>
+                  )}
                   {!redirect.belongsToThisAssistant && (
                     <div className="text-xs text-amber-400 mt-0.5">Other assistant</div>
                   )}
@@ -355,7 +455,11 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
                         : 'bg-indigo-900/40 text-indigo-300 border-indigo-800'
                     }`}
                   >
-                    {redirect.routingMode === 'private' ? 'Private (PSC)' : 'Public (GLB)'}
+                    {redirect.isPscOnly
+                      ? 'PSC Only'
+                      : redirect.routingMode === 'private'
+                        ? 'Private (PSC)'
+                        : 'Public (GLB)'}
                   </span>
                 </td>
                 <td className="px-3 xl:px-4 py-3">
@@ -363,6 +467,8 @@ export const ProvisionedRedirectList: React.FC<ProvisionedRedirectListProps> = (
                     redirect.domains.map((domain) => (
                       <div key={domain} className="text-blue-400 truncate max-w-[200px] xl:max-w-[280px]" title={domain}>{domain}</div>
                     ))
+                  ) : redirect.isPscOnly ? (
+                    <span className="text-purple-300/80 italic">PSC Only (No Custom Domain)</span>
                   ) : (
                     <span className="text-gray-500 italic">None</span>
                   )}

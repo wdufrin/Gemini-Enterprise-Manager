@@ -23,6 +23,10 @@ import * as mcpApi from "../../services/api/mcp";
 import { validateRawCitationMappingsObject } from "./byomcp/citationPointerUtils";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { toErrorMessage } from "../../utils/errors";
+import {
+  GEMINI_ENTERPRISE_LOCATIONS,
+  GEMINI_ENTERPRISE_LOCATION_IDS,
+} from "../../utils/locations";
 
 export const BYO_MCP_COLLECTION_ID_REGEX = /^[a-z0-9][a-z0-9_-]{1,62}$/;
 
@@ -258,8 +262,10 @@ export const CreateByoMcpModal: React.FC<CreateByoMcpModalProps> = ({
       setValidationError("Display Name is required.");
       return false;
     }
-    if (!["global", "us", "eu"].includes(region)) {
-      setValidationError("Region must be global, us, or eu.");
+    if (!GEMINI_ENTERPRISE_LOCATION_IDS.includes(region)) {
+      setValidationError(
+        `Region must be a supported Gemini Enterprise location (${GEMINI_ENTERPRISE_LOCATION_IDS.join(", ")}).`,
+      );
       return false;
     }
     const hostErr = isDisallowedMcpHost(endpointUrl);
@@ -638,9 +644,11 @@ export const CreateByoMcpModal: React.FC<CreateByoMcpModalProps> = ({
                     onChange={(e) => setRegion(e.target.value)}
                     className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-sm text-white"
                   >
-                    <option value="global">global</option>
-                    <option value="us">us</option>
-                    <option value="eu">eu</option>
+                    {GEMINI_ENTERPRISE_LOCATIONS.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

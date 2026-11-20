@@ -73,9 +73,9 @@ export const ArchitectureMatrixTable: React.FC<ArchitectureMatrixTableProps> = (
     if (!q) return nodes;
     return nodes.filter(
       (n) =>
-        n.label.toLowerCase().includes(q) ||
-        n.id.toLowerCase().includes(q) ||
-        n.type.toLowerCase().includes(q)
+        String(n.label || '').toLowerCase().includes(q) ||
+        String(n.id || '').toLowerCase().includes(q) ||
+        String(n.type || '').toLowerCase().includes(q)
     );
   }, [nodes, searchQuery]);
 
@@ -84,9 +84,9 @@ export const ArchitectureMatrixTable: React.FC<ArchitectureMatrixTableProps> = (
     return [...filteredNodes].sort((a, b) => {
       let comparison = 0;
       if (sortCol === 'label') {
-        comparison = a.label.localeCompare(b.label);
+        comparison = String(a.label || '').localeCompare(String(b.label || ''));
       } else if (sortCol === 'type') {
-        comparison = a.type.localeCompare(b.type);
+        comparison = String(a.type || '').localeCompare(String(b.type || ''));
       } else if (sortCol === 'inCount') {
         const aCount = incomingMap.get(a.id)?.length || 0;
         const bCount = incomingMap.get(b.id)?.length || 0;

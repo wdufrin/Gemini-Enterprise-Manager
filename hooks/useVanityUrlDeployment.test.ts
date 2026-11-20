@@ -16,7 +16,10 @@
 
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useVanityUrlDeployment } from './useVanityUrlDeployment';
+import {
+  useVanityUrlDeployment,
+  resolveComputeRegionFromAppLocation,
+} from './useVanityUrlDeployment';
 import * as api from '../services/apiService';
 import { AppEngine, Config } from '../types';
 
@@ -396,5 +399,62 @@ describe('useVanityUrlDeployment', () => {
 
     expect(result.current.error).toMatch(/Custom domain/i);
     expect(api.createCloudBuild).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['global', 'us-central1'],
+    ['us', 'us-central1'],
+    ['eu', 'europe-west4'],
+    ['ca', 'northamerica-northeast1'],
+    ['br', 'southamerica-east1'],
+    ['sg', 'asia-southeast1'],
+    ['in', 'asia-south1'],
+    ['au', 'australia-southeast1'],
+    ['europe-west2', 'europe-west2'],
+    ['asia-northeast1', 'asia-northeast1'],
+  ])('maps Discovery location %s to valid Compute Engine region %s', (appLoc, computeRegion) => {
+    expect(resolveComputeRegionFromAppLocation(appLoc)).toBe(computeRegion);
+  });
+
+  it('uses mapped Compute Engine region (never raw multi-region/DRZ code) for subnet discovery and private deployment', async () => {
+    vi.mocked(api.listGlobalForwardingRules).mockResolvedValue({ items: [] });
+    vi.mocked(api.listManagedSslCertificates).mockResolvedValue({ items: [] });
+    vi.mocked(api.listVpcNetworks).mockResolvedValue({ items: [{ name: 'corp-vpc' }] });
+    vi.mocked(api.listVpcSubnets).mockResolvedValue({
+      items: [{ name: 'corp-subnet', network: 'projects/glm-prod-project/global/networks/corp-vpc' }],
+    });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${mockEngine.name}/widgetConfigs/default_search_widget_config`,
+      configId: 'drz-ca-cid-1234',
+      accessSettings: { enableWebApp: true },
+    });
+    vi.mocked(api.createCloudBuild).mockResolvedValue({
+      metadata: { build: { id: 'build-ca-private-1' } },
+    } as any);
+
+    const caConfig: Config = { ...mockConfig, appLocation: 'ca' };
+    const { result } = renderHook(() =>
+      useVanityUrlDeployment(mockEngine, caConfig, '123456789012')
+    );
+
+    await waitFor(() => {
+      expect(api.listVpcSubnets).toHaveBeenCalledWith('glm-prod-project', 'northamerica-northeast1');
+    });
+    expect(api.listVpcSubnets).not.toHaveBeenCalledWith('glm-prod-project', 'ca');
+
+    act(() => {
+      result.current.setIsPrivateMode(true);
+      result.current.setCustomDomain('private-ca.example.com');
+    });
+
+    await act(async () => {
+      await result.current.handleDeploy();
+    });
+
+    expect(result.current.error).toBeNull();
+    const buildPayload = vi.mocked(api.createCloudBuild).mock.calls[0][1] as any;
+    const script: string = buildPayload.steps[0].args[1];
+    expect(script).toContain('--region=northamerica-northeast1');
+    expect(script).not.toContain('--region=ca');
   });
 });

@@ -386,6 +386,7 @@ describe('apiService', () => {
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json, text/event-stream',
+            'MCP-Protocol-Version': '2025-11-25',
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
@@ -397,7 +398,7 @@ describe('apiService', () => {
       expect(tools).toEqual(mockResponse.result.tools);
     });
 
-    it('should query trusted Google Cloud Run HTTPS endpoints with auth headers and without X-Goog-User-Project CORS preflight header', async () => {
+    it('should NOT auto-attach admin Google OAuth credentials to customer-hosted Cloud Run MCP endpoints without explicit bearerToken', async () => {
       const mockToken = 'mock-access-token';
       const mockGapiClient = {
         getToken: () => ({ access_token: mockToken })
@@ -423,7 +424,7 @@ describe('apiService', () => {
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json, text/event-stream',
-            'Authorization': `Bearer ${mockToken}`,
+            'MCP-Protocol-Version': '2025-11-25',
           },
           body: JSON.stringify({
             jsonrpc: "2.0",

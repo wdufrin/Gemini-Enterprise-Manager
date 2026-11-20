@@ -74,28 +74,41 @@ export class JsonStreamParser<T = unknown> {
 
     while (this.buffer.length > 0) {
       // 1. Skip SSE comments, events, whitespace, array delimiters at top level
-      const startObjIdx = this.findNextObjectStart();
+      const { index: startObjIdx, isSseData } = this.findNextObjectStart();
       if (startObjIdx === -1) {
         // No object start found
         if (isFinal) {
-          // If buffer has non-whitespace leftover that isn't [DONE] or closing array, check if it's valid JSON
-          const trimmed = this.buffer.trim();
-          if (
-            trimmed &&
-            trimmed !== ']' &&
-            trimmed !== '[DONE]' &&
-            trimmed !== 'data: [DONE]'
-          ) {
+          // Strip benign trailing SSE metadata / array delimiters / [DONE] markers
+          const remainingLines = this.buffer
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(
+              (line) =>
+                line.length > 0 &&
+                line !== ']' &&
+                line !== ',' &&
+                line !== '[DONE]' &&
+                line !== 'data: [DONE]' &&
+                !line.startsWith(':') &&
+                !line.startsWith('event:') &&
+                !line.startsWith('id:') &&
+                !line.startsWith('retry:')
+            );
+          const trimmed = remainingLines.join('\n').trim();
+          this.buffer = '';
+          if (trimmed) {
             try {
               const obj = JSON.parse(trimmed) as T;
               results.push(obj);
-              this.buffer = '';
-            } catch {
-              // Not valid JSON, discard
-              this.buffer = '';
+            } catch (err: unknown) {
+              const parseError =
+                err instanceof Error
+                  ? new Error(`Malformed or truncated trailing stream payload: ${err.message}`)
+                  : new Error(`Malformed or truncated trailing stream payload: ${String(err)}`);
+              if (this.onError) {
+                this.onError(parseError, trimmed);
+              }
             }
-          } else {
-            this.buffer = '';
           }
         }
         break;
@@ -143,13 +156,27 @@ export class JsonStreamParser<T = unknown> {
         }
       }
 
-      // If matching brace was not found yet, wait for more chunks
+      // If matching brace was not found yet, wait for more chunks unless stream ended
       if (matchEndIdx === -1) {
+        if (isFinal) {
+          const truncated = this.buffer.trim();
+          this.buffer = '';
+          if (truncated && this.onError) {
+            this.onError(
+              new Error(`Truncated JSON object at end of stream (${truncated.length} unclosed bytes)`),
+              truncated,
+            );
+          }
+        }
         break;
       }
 
-      // Candidate JSON string
-      const candidate = this.buffer.substring(0, matchEndIdx + 1);
+      // Candidate JSON string (normalize multi-line SSE `data:` continuation lines per WHATWG SSE spec)
+      const rawCandidate = this.buffer.substring(0, matchEndIdx + 1);
+      const candidate =
+        isSseData || /\r?\ndata:/.test(rawCandidate)
+          ? rawCandidate.replace(/\r?\ndata: ?/g, '\n')
+          : rawCandidate;
       try {
         const parsed = JSON.parse(candidate) as T;
         results.push(parsed);
@@ -158,7 +185,7 @@ export class JsonStreamParser<T = unknown> {
       } catch (err: unknown) {
         const parseError = err instanceof Error ? err : new Error(String(err));
         if (this.onError) {
-          this.onError(parseError, candidate);
+          this.onError(parseError, rawCandidate);
         }
         // Advance past the failed candidate
         this.buffer = this.buffer.substring(matchEndIdx + 1);
@@ -172,8 +199,9 @@ export class JsonStreamParser<T = unknown> {
    * Scans and skips top-level SSE headers, array delimiters, and whitespace
    * to locate the next opening brace '{'.
    */
-  private findNextObjectStart(): number {
+  private findNextObjectStart(): { index: number; isSseData: boolean } {
     let i = 0;
+    let isSseData = false;
     while (i < this.buffer.length) {
       const char = this.buffer[i];
 
@@ -200,7 +228,7 @@ export class JsonStreamParser<T = unknown> {
       ) {
         const nextNewline = this.buffer.indexOf('\n', i);
         if (nextNewline === -1) {
-          return -1; // Wait for full line
+          return { index: -1, isSseData }; // Wait for full line
         }
         i = nextNewline + 1;
         continue;
@@ -208,6 +236,7 @@ export class JsonStreamParser<T = unknown> {
 
       // SSE Data prefix: "data:"
       if (this.buffer.startsWith('data:', i)) {
+        isSseData = true;
         i += 5; // skip 'data:'
         // Skip whitespace after 'data:'
         while (i < this.buffer.length && (this.buffer[i] === ' ' || this.buffer[i] === '\t')) {
@@ -222,14 +251,14 @@ export class JsonStreamParser<T = unknown> {
 
       // Found start of JSON object
       if (char === '{') {
-        return i;
+        return { index: i, isSseData };
       }
 
       // Unknown character before '{', advance by 1
       i++;
     }
 
-    return -1;
+    return { index: -1, isSseData };
   }
 }
 

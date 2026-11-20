@@ -79,6 +79,63 @@ adk web
 `;
 };
 
+export const generateAdkCloudRunMainPy = (
+  entryModule: string = "app.agent",
+  entryVar: string = "root_agent",
+): string => `import os
+import uvicorn
+from google.adk.a2a.utils.agent_to_a2a import to_a2a
+from ${entryModule} import ${entryVar} as agent_obj
+
+app = to_a2a(agent_obj, cors_origins=["*"])
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
+`;
+
+export const generateAdkDockerfile = (
+  config?: AdkAgentConfig,
+  requirementsPath: string = "app/requirements.txt",
+): string => {
+  const graphvizInstall = config?.enableGraphvizRendering
+    ? `
+# Install Graphviz system binary for local diagram rendering.
+RUN apt-get update && apt-get install -y --no-install-recommends graphviz && rm -rf /var/lib/apt/lists/*
+`
+    : "";
+
+  return `
+# Use an official lightweight Python 3.12 image (required by google-adk >= 2.3.0).
+FROM python:3.12-slim
+
+# Prevent Python from buffering stdout and stderr.
+ENV PYTHONUNBUFFERED=1
+
+# Set the working directory in the container.
+WORKDIR /app
+${graphvizInstall}
+# Create non-root user (CIS Docker Benchmark 4.1)
+RUN useradd -m -u 1000 appuser
+
+# Copy the requirements file and install dependencies.
+COPY ${requirementsPath} ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy the rest of the application's code and set ownership.
+COPY . .
+RUN chown -R appuser:appuser /app
+
+# Switch to non-root user
+USER appuser
+
+# Expose the port the app runs on.
+EXPOSE 8080
+
+# Run the ASGI FastAPI/A2A application with Uvicorn.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
+`;
+};
+
 export const generateAdkEnvFile = (
   config: AdkAgentConfig,
   projectNumber: string,
@@ -86,6 +143,7 @@ export const generateAdkEnvFile = (
   stagingBucket: string,
 ): string => {
   const isGlobalModel =
+    config.model?.startsWith("gemini-4") ||
     config.model?.startsWith("gemini-3") ||
     config.model?.includes("3.5") ||
     config.model?.includes("latest");
@@ -104,12 +162,13 @@ ENABLE_A2A="true"`;
   }
 
   if (config.enableThinking) {
-    const isGemini3 =
+    const isThinkingLevelModel =
+      config.model?.startsWith("gemini-4") ||
       config.model?.startsWith("gemini-3") ||
       config.model?.includes("3.5") ||
       config.model?.includes("3.8") ||
       config.model?.includes("3.1");
-    if (isGemini3) {
+    if (isThinkingLevelModel) {
       env += `\nTHINKING_LEVEL="${config.thinkingLevel || "HIGH"}"`;
     } else {
       env += `\nTHINKING_BUDGET="${config.thinkingBudget || 1024}"`;
@@ -165,31 +224,21 @@ BQ_USER_PROJECT="${projectNumber}"`;
 };
 
 export const generateAdkRequirementsFile = (config: AdkAgentConfig): string => {
-  const isV2 = config.adkVersion === "2.2";
-  const defaultDeps = isV2
-    ? [
-      "google-antigravity==0.1.3",
-      "pydantic>=2.0.0",
-      "python-dotenv",
-      "nest_asyncio",
-      "requests",
-      "httpx",
-    ]
-    : [
-      "google-adk[eval]>=2.3.0,<3.0.0",
-      "google-cloud-aiplatform[adk,agent_engines]>=1.75.0",
-      "python-dotenv",
-      "nest_asyncio",
-      "google-auth",
-      "requests",
-      "google-genai",
-      "cloudpickle",
-      "mcp>=1.24.0,<2.0.0",
-      "httpx",
-    ];
+  const defaultDeps = [
+    "google-adk[eval]>=2.15.0,<3.0.0",
+    "google-cloud-aiplatform[adk,agent_engines]>=1.75.0",
+    "python-dotenv",
+    "nest_asyncio",
+    "google-auth",
+    "requests",
+    "google-genai>=3.6.1",
+    "cloudpickle",
+    "mcp>=2.3.0",
+    "httpx",
+  ];
 
   if (config.deploymentTarget === "cloud_run") {
-    defaultDeps.push("uvicorn", "fastapi");
+    defaultDeps.push("uvicorn", "fastapi", "a2a-sdk>=1.3.1");
   }
 
   if (config.enableOAuth) {

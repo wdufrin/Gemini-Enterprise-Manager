@@ -24,6 +24,7 @@ import {
   assertValidProjectIdentifier,
   isValidHostname,
 } from '../../services/shellSafety';
+import { toCloudRunServiceName } from '../../services/adkTemplates/agentName';
 import { AgentDeploymentModalProps } from './types';
 import {
   getCloudRunDeployScript,
@@ -135,18 +136,24 @@ const AgentDeploymentModal: React.FC<AgentDeploymentModalProps> = ({
     let reqsContent = reqsFileIndex >= 0 ? filesToZip[reqsFileIndex].content : '';
     let reqsUpdated = false;
 
+    // Strip nonexistent google-antigravity package pins if present in older packages
+    if (/^\s*google-antigravity\b/m.test(reqsContent)) {
+      reqsContent = reqsContent.replace(/^\s*google-antigravity[^\r\n]*(\r?\n|$)/gm, '');
+      reqsUpdated = true;
+    }
+
     if (!reqsContent.includes('google-cloud-aiplatform')) {
       reqsContent += '\ngoogle-cloud-aiplatform[adk,agent_engines]>=1.75.0';
       reqsUpdated = true;
     }
     if (!reqsContent.includes('google-adk')) {
-      reqsContent += '\ngoogle-adk[eval]>=0.1.0';
+      reqsContent += '\ngoogle-adk[eval]>=2.15.0,<3.0.0';
       reqsUpdated = true;
     }
     if (/(^|\r?\n)\s*mcp\s*(\r?\n|$)/.test(reqsContent)) {
       reqsContent = reqsContent.replace(
         /(^|\r?\n)\s*mcp\s*(\r?\n|$)/g,
-        '$1mcp>=1.24.0,<2.0.0$2'
+        '$1mcp>=2.3.0$2'
       );
       reqsUpdated = true;
     }
@@ -161,7 +168,7 @@ const AgentDeploymentModal: React.FC<AgentDeploymentModalProps> = ({
         reqsUpdated = true;
       }
       if (!reqsContent.includes('a2a-sdk')) {
-        reqsContent += '\na2a-sdk>=0.0.19';
+        reqsContent += '\na2a-sdk>=1.3.1';
         reqsUpdated = true;
       }
     }
@@ -175,9 +182,11 @@ const AgentDeploymentModal: React.FC<AgentDeploymentModalProps> = ({
       addLog('Updated requirements.txt with necessary dependencies.');
     }
 
+    const cloudRunServiceName = toCloudRunServiceName(agentName);
+
     try {
       if (target === 'cloud_run') {
-        assertValidGcpResourceName(agentName.toLowerCase(), 'Agent name');
+        assertValidGcpResourceName(cloudRunServiceName, 'Agent name');
         assertValidProjectIdentifier(projectId, 'Project ID');
         assertValidGcpResourceName(region, 'Region');
         envVars.forEach((v) =>
@@ -206,15 +215,20 @@ const AgentDeploymentModal: React.FC<AgentDeploymentModalProps> = ({
           zip.file(
             'Dockerfile',
             `
-FROM python:3.11-slim
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY . .
+RUN useradd -m -u 1000 appuser
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir uvicorn fastapi
-CMD ["python", "main.py"]
+COPY . .
+RUN chown -R appuser:appuser /app
+USER appuser
+EXPOSE 8080
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
 `
           );
-          addLog('Generated Dockerfile for Cloud Run (python main.py).');
+          addLog('Generated ASGI Uvicorn Dockerfile for Cloud Run.');
         }
       } else {
         const existingDeployFile = filesToZip.find(
@@ -286,7 +300,7 @@ CMD ["python", "main.py"]
       }
 
       if (target === 'cloud_run') {
-        const imageName = `${region}-docker.pkg.dev/${projectId}/cloud-run-source-deploy/${agentName.toLowerCase()}`;
+        const imageName = `${region}-docker.pkg.dev/${projectId}/cloud-run-source-deploy/${cloudRunServiceName}`;
         addLog(`Target Image: ${imageName}`);
 
         buildConfig.steps.push({
@@ -302,7 +316,7 @@ CMD ["python", "main.py"]
         const deployScript = getCloudRunDeployScript(
           region,
           projectId,
-          agentName,
+          cloudRunServiceName,
           envVars,
           selectedBucket,
           accessMode
@@ -314,7 +328,7 @@ CMD ["python", "main.py"]
         });
       } else {
         buildConfig.steps.push({
-          name: 'python:3.11',
+          name: 'python:3.12',
           entrypoint: 'bash',
           args: [
             '-c',
@@ -466,9 +480,11 @@ CMD ["python", "main.py"]
 
   if (!isOpen) return null;
 
+  const normalizedCloudRunName = toCloudRunServiceName(agentName);
+
   const previewConfig = getPreviewBuildConfig(
     selectedBucket,
-    agentName,
+    target === 'cloud_run' ? normalizedCloudRunName : agentName,
     region,
     projectId,
     envVars,
@@ -478,7 +494,7 @@ CMD ["python", "main.py"]
   const cloudRunScript = getCloudRunDeployScript(
     region,
     projectId,
-    agentName,
+    normalizedCloudRunName,
     envVars,
     selectedBucket,
     accessMode

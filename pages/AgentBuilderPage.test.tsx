@@ -48,14 +48,19 @@ describe('AgentBuilderPage - Helper Functions', () => {
       tools: [],
     };
 
-    it('should map model location to "global" if Gemini 3', () => {
-      const config = { ...baseA2aConfig, model: 'gemini-3.5-flash', region: 'us-central1' };
-      const output = generateA2aEnvYaml(config, 'my-project');
-      expect(output).toContain('GOOGLE_CLOUD_LOCATION: "global"');
-      expect(output).toContain('DEPLOYMENT_LOCATION: "us-central1"');
+    it('should map model location to "global" if Gemini 3 or Gemini 4', () => {
+      const config3 = { ...baseA2aConfig, model: 'gemini-3.8-flash', region: 'us-central1' };
+      const output3 = generateA2aEnvYaml(config3, 'my-project');
+      expect(output3).toContain('GOOGLE_CLOUD_LOCATION: "global"');
+      expect(output3).toContain('DEPLOYMENT_LOCATION: "us-central1"');
+
+      const config4 = { ...baseA2aConfig, model: 'gemini-4-argon', region: 'europe-west1' };
+      const output4 = generateA2aEnvYaml(config4, 'my-project');
+      expect(output4).toContain('GOOGLE_CLOUD_LOCATION: "global"');
+      expect(output4).toContain('DEPLOYMENT_LOCATION: "europe-west1"');
     });
 
-    it('should fallback to actual region if model is not Gemini 3', () => {
+    it('should fallback to actual region if model is regional', () => {
       const config = { ...baseA2aConfig, model: 'gemini-2.5-flash', region: 'us-central1' };
       const output = generateA2aEnvYaml(config, 'my-project');
       expect(output).toContain('GOOGLE_CLOUD_LOCATION: "us-central1"');
@@ -90,11 +95,16 @@ describe('AgentBuilderPage - Helper Functions', () => {
       enableMessageLogging: false,
     } as unknown as AdkAgentConfig;
 
-    it('should map model location to "global" if Gemini 3', () => {
-      const config = { ...baseAdkConfig, model: 'gemini-3.5-flash' };
-      const output = generateAdkEnvFile(config, '123456789', 'us-central1', 'gs://my-staging-bucket');
-      expect(output).toContain('GOOGLE_CLOUD_LOCATION="global"');
-      expect(output).toContain('DEPLOYMENT_LOCATION="us-central1"');
+    it('should map model location to "global" if Gemini 3 or Gemini 4', () => {
+      const config3 = { ...baseAdkConfig, model: 'gemini-3.5-flash' };
+      const output3 = generateAdkEnvFile(config3, '123456789', 'us-central1', 'gs://my-staging-bucket');
+      expect(output3).toContain('GOOGLE_CLOUD_LOCATION="global"');
+      expect(output3).toContain('DEPLOYMENT_LOCATION="us-central1"');
+
+      const config4 = { ...baseAdkConfig, model: 'gemini-4-carbon' };
+      const output4 = generateAdkEnvFile(config4, '123456789', 'us-central1', 'gs://my-staging-bucket');
+      expect(output4).toContain('GOOGLE_CLOUD_LOCATION="global"');
+      expect(output4).toContain('DEPLOYMENT_LOCATION="us-central1"');
     });
 
     it('should fallback to actual location if model is not Gemini 3', () => {
@@ -162,7 +172,7 @@ describe('AgentBuilderPage - Helper Functions', () => {
       return render(<ToastProvider>{ui}</ToastProvider>);
     };
 
-    it('renders the AgentBuilderPage and checks that preview model options are available', async () => {
+    it('renders the AgentBuilderPage with Gemini 4 and 3.x model options and defaults active file tab to agent.py', async () => {
       renderWithProviders(
         <AgentBuilderPage
           projectNumber="123456789"
@@ -173,13 +183,24 @@ describe('AgentBuilderPage - Helper Functions', () => {
       // Verify page is rendered by finding tabs or headings
       expect(screen.getByText('1. Configure Agent')).toBeDefined();
 
-      // Check model options in the document (contains preview options)
+      // Default ADK active tab must be 'agent' (agent.py) which exists in ADK_TABS
+      const agentTabButton = screen.getByRole('button', { name: 'agent.py' });
+      expect(agentTabButton.className).toContain('border-blue-500');
+
+      // Check model options in the document (Gemini 4 GA + Gemini 3.x, no retired 2.5 defaults)
       const options = screen.getAllByRole('option');
       const optionValues = options.map(o => (o as HTMLOptionElement).value);
 
+      expect(optionValues).toContain('gemini-4-argon');
+      expect(optionValues).toContain('gemini-4-carbon');
+      expect(optionValues).toContain('gemini-4-hydrogen');
+      expect(optionValues).toContain('gemini-4-neon');
+      expect(optionValues).toContain('gemini-3.8-flash');
+      expect(optionValues).toContain('gemini-3.5-flash');
+      expect(optionValues).toContain('gemini-3.5-flash-lite');
       expect(optionValues).toContain('gemini-3.1-pro-preview');
       expect(optionValues).toContain('gemini-3-flash-preview');
-      expect(optionValues).toContain('gemini-3.5-flash');
+      expect(optionValues).not.toContain('gemini-2.5-flash');
     });
 
     it('does not contain the ADK 2.2 option in the version selector', async () => {
@@ -287,7 +308,7 @@ describe('AgentBuilderPage - Helper Functions', () => {
       ).toBeDefined();
     });
 
-    it('renders Thinking Level selector for Gemini 3 and Thinking Budget for Gemini 2', () => {
+    it('renders Thinking Level selector for Gemini 3 default and Thinking Budget for gemini-flash-latest', () => {
       const { container } = renderWithProviders(
         <AgentBuilderPage
           projectNumber="123456789"
@@ -302,28 +323,26 @@ describe('AgentBuilderPage - Helper Functions', () => {
         fireEvent.click(thinkingCheckbox);
       });
 
-      // Default model in initial state is gemini-2.5-flash -> should show Budget input
-      expect(container.querySelector('input[name="thinkingBudget"]')).toBeDefined();
-      expect(container.querySelector('select[name="thinkingLevel"]')).toBeNull();
-
-      // Switch model to Gemini 3.8 Flash
-      const modelSelect = container.querySelector('select[name="model"]') as HTMLSelectElement;
-      act(() => {
-        fireEvent.change(modelSelect, { target: { value: 'gemini-3.8-flash' } });
-      });
-
-      // Should now show Thinking Level selector and hide Budget input
+      // Default model in initial state is gemini-3.8-flash -> should show Thinking Level selector
       expect(container.querySelector('select[name="thinkingLevel"]')).toBeDefined();
       expect(container.querySelector('input[name="thinkingBudget"]')).toBeNull();
 
-      // Switch model to gemini-flash-latest (auto-updating 2.x Flash)
+      // Switch model to gemini-flash-latest (auto-updating Flash alias)
+      const modelSelect = container.querySelector('select[name="model"]') as HTMLSelectElement;
       act(() => {
         fireEvent.change(modelSelect, { target: { value: 'gemini-flash-latest' } });
       });
 
-      // gemini-flash-latest is Gemini 2.x -> should show Budget input and hide Level selector
+      // gemini-flash-latest -> should show Budget input and hide Level selector
       expect(container.querySelector('input[name="thinkingBudget"]')).toBeDefined();
       expect(container.querySelector('select[name="thinkingLevel"]')).toBeNull();
+
+      // Switch model back to Gemini 3.8 Flash
+      act(() => {
+        fireEvent.change(modelSelect, { target: { value: 'gemini-3.8-flash' } });
+      });
+      expect(container.querySelector('select[name="thinkingLevel"]')).toBeDefined();
+      expect(container.querySelector('input[name="thinkingBudget"]')).toBeNull();
     });
 
     it('standardizes PageHeader, SegmentedControl mode toggle, expanded 10-region selectors, and removes duplicate project inputs', () => {

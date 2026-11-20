@@ -146,23 +146,37 @@ export const extractModelArmorLocation = (resourceName?: string): string => {
   return "global";
 };
 
+const DRZ_TO_VERTEX_AI_REGION: Record<string, string> = {
+  global: "us-central1",
+  us: "us-central1",
+  eu: "europe-west4",
+  ca: "northamerica-northeast1",
+  br: "southamerica-east1",
+  "europe-west2": "europe-west2",
+  "asia-northeast1": "asia-northeast1",
+  sg: "asia-southeast1",
+  in: "asia-south1",
+  au: "australia-southeast1",
+};
+
 /**
- * Maps a Model Armor / Discovery Engine location (`eu`, `us`, `global`, or concrete GCP region)
- * to a regional Vertex AI endpoint region for EU/US data residency compliance.
+ * Maps a Model Armor / Discovery Engine location (all 10 Gemini Enterprise DRZ / multi-region
+ * locations or concrete GCP regions) to an in-boundary regional Vertex AI endpoint region so
+ * customer prompts never cross regional data-residency boundaries.
  */
 export const resolveVertexAiRegion = (location?: string): string => {
   const normalized = (location || "global").trim().toLowerCase();
-  if (!normalized || normalized === "global" || normalized === "us") {
+  if (!normalized) {
     return "us-central1";
   }
-  if (normalized === "eu") {
-    return "europe-west1";
+  if (DRZ_TO_VERTEX_AI_REGION[normalized]) {
+    return DRZ_TO_VERTEX_AI_REGION[normalized];
   }
   if (/^(?:us|europe|asia|northamerica|southamerica|australia|me)-[a-z0-9-]+$/.test(normalized)) {
     return normalized;
   }
   if (normalized.startsWith("eu-")) {
-    return "europe-west1";
+    return "europe-west4";
   }
   return "us-central1";
 };
@@ -458,14 +472,52 @@ export interface GeminiExclusionSynthesisResult {
   isAdversarialTruePositive: boolean;
 }
 
-// Regex Pattern Matching guard rejecting unconstrained wildcards and single-character / anchor universal matchers
-// (e.g. ".*", ".+", ".", "(?i).", "^", "$", "[\s\S]", "[\w\W]"). Does not perform arbitrary regex AST parsing.
+// Regex Pattern Matching guard rejecting unconstrained wildcards, anchor-only patterns,
+// and overly broad single-class matchers (e.g. ".*", ".+", "(?i)\b.*\b", "\w+", "[a-z]+",
+// "[a-zA-Z]+", "[\s\S]"). Known limits: Uses Regex Pattern Matching and outer-wrapper peeling;
+// does not perform arbitrary regex AST parsing.
 const GEMINI_WILDCARD_GUARD_REGEX =
-  /^(?:\(\?[imsU-]+\))*\s*(?:\((?:\?:)?)?(?:\^+|\$+|\^\$|\\A|\\z|\\Z|\\b|\\B|\^?\.(?:[*+?]|(?:\{[01](?:,\d*)?\}))?\$?|\^?\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w|\^)\](?:[*+?]|(?:\{[01](?:,\d*)?\}))?\$?)\)*\s*$/;
+  /^(?:\(\?[imsU-]+\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*(\((?:\?:)?)?(?:\.(?:[*+?]|(?:\{[01](?:,\d*)?\}))?|\[(?:\\s\\S|\\S\\s|\\d\\D|\\D\\d|\\w\\W|\\W\\w|\^|\^\\s|\^ |\^\\n|a-z|A-Z|a-zA-Z|A-Za-z|a-z0-9|A-Z0-9|a-zA-Z0-9|A-Za-z0-9|a-zA-Z0-9_|a-zA-Z0-9_-|0-9)\](?:[*+?]|(?:\{[01](?:,\d*)?\}))?|\\[wWsSdD](?:[*+?]|(?:\{[01](?:,\d*)?\}))?)?(?:\)|\s|\^|\$|\\A|\\z|\\Z|\\b|\\B)*$/;
+
+const hasMatchingOuterParens = (pattern: string): boolean => {
+  if (!pattern.startsWith("(") || !pattern.endsWith(")")) return false;
+  let depth = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0 && i < pattern.length - 1) return false;
+    }
+  }
+  return depth === 0;
+};
+
+const isUnsafeBroadGeminiRegex = (rawPattern: string): boolean => {
+  let core = rawPattern.trim();
+  if (!core) return true;
+  if (GEMINI_WILDCARD_GUARD_REGEX.test(core)) return true;
+
+  for (let i = 0; i < 8; i++) {
+    const prev = core;
+    core = core.replace(/^(?:\(\?[imsU-]+\))+/, "").trim();
+    core = core.replace(/^(?:\^|\\A|\\b|\\B)+/, "").replace(/(?:\$|\\z|\\Z|\\b|\\B)+$/, "").trim();
+    if (hasMatchingOuterParens(core)) {
+      core = core.startsWith("(?:") ? core.slice(3, -1).trim() : core.slice(1, -1).trim();
+    }
+    if (core === prev) break;
+  }
+
+  return !core || GEMINI_WILDCARD_GUARD_REGEX.test(core);
+};
 
 /**
- * Uses Vertex AI Gemini (`gemini-2.5-flash`) on a regional endpoint matching the template/assistant region
- * (`eu` -> `europe-west1`, `us` -> `us-central1`, `global` -> `us-central1`) to analyze a blocked Model Armor prompt,
+ * Uses Vertex AI Gemini (`gemini-3.8-flash`) on a regional endpoint matching the template/assistant region
+ * (all 10 DRZ/multi-region locations mapped to in-boundary Vertex AI regions) to analyze a blocked Model Armor prompt,
  * isolate the narrow 3–7 word triggering clause, decide between a Static Keyword Phrase (`DICTIONARY`)
  * vs. a Parameterized Pattern Formula (`REGEX`), and synthesize a quota-efficient exclusion rule.
  */
@@ -493,7 +545,7 @@ export const synthesizeExclusionRuleWithGemini = async (
   const vertexRegion = resolveVertexAiRegion(inferredLocation);
   const endpoint = `https://${vertexRegion}-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
     cleanProject,
-  )}/locations/${encodeURIComponent(vertexRegion)}/publishers/google/models/gemini-2.5-flash:generateContent`;
+  )}/locations/${encodeURIComponent(vertexRegion)}/publishers/google/models/gemini-3.8-flash:generateContent`;
 
   const systemInstruction = [
     "You are a Google Cloud Model Armor Principal Security Architect.",
@@ -587,7 +639,7 @@ export const synthesizeExclusionRuleWithGemini = async (
     throw new Error("Vertex AI Gemini response omitted required dictionary phrase or regex formula.");
   }
 
-  if (GEMINI_WILDCARD_GUARD_REGEX.test(suggestedRegexFormula)) {
+  if (isUnsafeBroadGeminiRegex(suggestedRegexFormula)) {
     throw new Error(
       `Rejected unsafe wildcard regex "${suggestedRegexFormula}" synthesized by Gemini.`,
     );

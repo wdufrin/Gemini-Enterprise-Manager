@@ -371,6 +371,10 @@ describe('Connector Diagnostics & Cloud Logging Filter Verification', () => {
     vi.mocked(core.gapiRequest).mockResolvedValueOnce({
       bindings: [
         {
+          role: 'roles/discoveryengine.serviceAgent',
+          members: ['serviceAccount:service-123456@gcp-sa-discoveryengine.iam.gserviceaccount.com'],
+        },
+        {
           role: 'roles/storage.objectViewer',
           members: ['serviceAccount:service-123456@gcp-sa-discoveryengine.iam.gserviceaccount.com'],
         },

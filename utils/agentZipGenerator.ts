@@ -24,7 +24,8 @@ import {
   generateAdkReadmeFile,
   generateDesignSpec,
   generateMakefile,
-  generateDockerfile,
+  generateAdkDockerfile,
+  generateAdkCloudRunMainPy,
   generateTestConfigJson,
   generateEvalSetJson,
   generateLaunchScript,
@@ -98,11 +99,15 @@ export async function downloadA2aZip(
   URL.revokeObjectURL(url);
 }
 
-export async function downloadAdkZip(
+/**
+ * Builds the downloadable ADK project archive, including Cloud Run `Dockerfile`
+ * and `main.py` entrypoints when `deploymentTarget === 'cloud_run'`.
+ */
+export function buildAdkZip(
   adkConfig: AdkAgentConfig,
   adkGeneratedCode: AdkGeneratedFiles,
   deployProjectId: string
-): Promise<void> {
+): JSZip {
   const zip = new JSZip();
 
   // App Directory
@@ -134,7 +139,8 @@ export async function downloadAdkZip(
   zip.file('Makefile', generateMakefile(adkConfig));
 
   if (adkConfig.deploymentTarget === 'cloud_run') {
-    zip.file('Dockerfile', generateDockerfile(adkConfig));
+    zip.file('Dockerfile', generateAdkDockerfile(adkConfig, 'app/requirements.txt'));
+    zip.file('main.py', generateAdkCloudRunMainPy());
   }
 
   // Tests Directory
@@ -187,6 +193,16 @@ export async function downloadAdkZip(
       }
     }
   }
+
+  return zip;
+}
+
+export async function downloadAdkZip(
+  adkConfig: AdkAgentConfig,
+  adkGeneratedCode: AdkGeneratedFiles,
+  deployProjectId: string
+): Promise<void> {
+  const zip = buildAdkZip(adkConfig, adkGeneratedCode, deployProjectId);
 
   const content = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(content);

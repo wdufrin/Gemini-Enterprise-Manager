@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,9 @@ import {
   type PrivateModeScriptArgs,
   type PublicModeScriptArgs,
 } from './vanityBuildScript';
+import { deleteVanityUrl } from '../../../services/api/networking';
+import * as coreApi from '../../../services/api/core';
+import * as cloudBuildApi from '../../../services/api/cloudBuild';
 
 const privateDefaults: PrivateModeScriptArgs = {
   pscIpName: 'psc-ip-default-testengine',
@@ -168,5 +171,61 @@ describe('vanityBuildScript', () => {
     for (const line of dnsLines) {
       expect(line, line).toContain('--project=ge-dufrin-dns-host');
     }
+  });
+});
+
+describe('deleteVanityUrl dynamic VPC teardown', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('discovers custom VPC networks via Compute Engine API and emits valid bash that tears down non-default VPC PSC rules', async () => {
+    const gapiSpy = vi.spyOn(coreApi, 'gapiRequest').mockResolvedValueOnce({
+      items: [{ name: 'corp-shared-vpc' }, { name: 'prod-mesh-net' }],
+    });
+    const buildSpy = vi.spyOn(cloudBuildApi, 'createCloudBuild').mockResolvedValueOnce({
+      metadata: { build: { id: 'teardown-build-1' } },
+    } as any);
+
+    const buildId = await deleteVanityUrl('my-proj', 'assistant-eng-1', 'europe-west4');
+    expect(buildId).toBe('teardown-build-1');
+    expect(gapiSpy).toHaveBeenCalledWith(
+      'https://compute.googleapis.com/compute/v1/projects/my-proj/global/networks',
+      'GET',
+      'my-proj',
+    );
+
+    const buildConfig = buildSpy.mock.calls[0][1] as any;
+    const script: string = buildConfig.steps[0].args[1];
+    assertValidBash(script);
+    expect(script).toContain('"corp-shared-vpc"');
+    expect(script).toContain('"prod-mesh-net"');
+    expect(script).toContain('gcloud compute networks list --format="value(name)"');
+    expect(script).not.toContain('pscrltest');
+  });
+
+  it('falls back to in-build gcloud VPC network discovery when browser networks API fails', async () => {
+    vi.spyOn(coreApi, 'gapiRequest').mockRejectedValueOnce(new Error('403 compute.networks.list'));
+    const buildSpy = vi.spyOn(cloudBuildApi, 'createCloudBuild').mockResolvedValueOnce({
+      metadata: { build: { id: 'teardown-build-2' } },
+    } as any);
+
+    await deleteVanityUrl('my-proj', 'pscrlcorpeng1', 'us-central1', 'custom-vpc');
+    const script: string = (buildSpy.mock.calls[0][1] as any).steps[0].args[1];
+    assertValidBash(script);
+    expect(script).toContain('"custom-vpc"');
+    expect(script).toContain('PSC Forwarding Rule (direct)');
+  });
+
+  it('rejects hostile shell metacharacters in vpcNetwork, serviceName, and location', async () => {
+    await expect(
+      deleteVanityUrl('my-proj', 'assistant-eng', 'us-central1', 'corp; rm -rf /'),
+    ).rejects.toThrow(/VPC network/i);
+    await expect(
+      deleteVanityUrl('my-proj', 'bad$(whoami)', 'us-central1'),
+    ).rejects.toThrow(/Service name/i);
+    await expect(
+      deleteVanityUrl('my-proj', 'assistant-eng', 'us-central1; id'),
+    ).rejects.toThrow(/Region/i);
   });
 });

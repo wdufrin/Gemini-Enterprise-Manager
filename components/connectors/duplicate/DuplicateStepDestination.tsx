@@ -15,6 +15,7 @@
  */
 
 import React from 'react';
+import { GEMINI_ENTERPRISE_LOCATIONS } from '../../../utils/locations';
 
 interface DuplicateStepDestinationProps {
   targetProjectId: string;
@@ -68,9 +69,11 @@ export const DuplicateStepDestination: React.FC<DuplicateStepDestinationProps> =
             onChange={(e) => setTargetLocation(e.target.value)}
             className="bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-sm text-gray-200 w-full h-[42px] focus:ring-blue-500"
           >
-            <option value="global">global</option>
-            <option value="us">us</option>
-            <option value="eu">eu</option>
+            {GEMINI_ENTERPRISE_LOCATIONS.map((loc) => (
+              <option key={loc.id} value={loc.id}>
+                {loc.label}
+              </option>
+            ))}
           </select>
         </div>
 

@@ -25,7 +25,7 @@ import json
 import traceback
 import urllib.request
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timezone
 import google.auth
 import google.auth.transport.requests
 
@@ -45,7 +45,7 @@ def auto_backup_metrics(request):
         DATASET_ID = "${datasetId || 'YOUR_DATASET_ID'}"
         BASE_TABLE_ID = "${baseTableId || 'metrics_backup'}"
         
-        current_date = datetime.utcnow()
+        current_date = datetime.now(timezone.utc)
         table_id = f"{BASE_TABLE_ID}_{current_date.strftime('%Y_%m')}"
         
         base_url = f"https://{LOCATION}-discoveryengine.googleapis.com" if LOCATION != "global" else "https://discoveryengine.googleapis.com"
@@ -89,7 +89,7 @@ export const generateDeploySh = (backupDay: number): string => `#!/bin/bash
 set -e
 echo "Deploying Auto-Backup Cloud Function to \${REGION}..."
 gcloud functions deploy auto-backup-metrics \\
-  --runtime python311 \\
+  --runtime python312 \\
   --trigger-http \\
   --entry-point auto_backup_metrics \\
   --region \${REGION} \\
@@ -159,14 +159,18 @@ export const generateCloudbuildYaml = (
   cfLocation: string,
   projectId: string,
   backupDay: number,
-): string => `steps:
+  serviceAccountEmail?: string,
+): string => {
+  const oidcServiceAccount =
+    serviceAccountEmail || '${PROJECT_NUMBER}-compute@developer.gserviceaccount.com';
+  return `steps:
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     args:
       - gcloud
       - functions
       - deploy
       - auto-backup-metrics
-      - --runtime=python311
+      - --runtime=python312
       - --trigger-http
       - --entry-point=auto_backup_metrics
       - --region=${cfLocation}
@@ -182,10 +186,12 @@ export const generateCloudbuildYaml = (
       - --schedule=0 0 ${backupDay} * *
       - --uri=https://${cfLocation}-${projectId}.cloudfunctions.net/auto-backup-metrics
       - --http-method=POST
+      - --oidc-service-account-email=${oidcServiceAccount}
       - --location=${cfLocation}
       - --project=${projectId}
 options:
   logging: CLOUD_LOGGING_ONLY`;
+};
 
 export const generateDeployCommand = (
   deployMethod: 'gcloud' | 'cloud-build',
@@ -196,7 +202,7 @@ export const generateDeployCommand = (
   return deployMethod === 'cloud-build'
     ? `gcloud builds submit . --config cloudbuild.yaml --project ${projectId}`
     : `gcloud functions deploy auto-backup-metrics \\
-  --runtime python311 \\
+  --runtime python312 \\
   --trigger-http \\
   --entry-point auto_backup_metrics \\
   --region ${cfLocation} \\
@@ -206,6 +212,7 @@ gcloud scheduler jobs create http trigger-auto-backup \\
   --schedule "0 0 ${backupDay} * *" \\
   --uri "https://${cfLocation}-${projectId}.cloudfunctions.net/auto-backup-metrics" \\
   --http-method POST \\
+  --oidc-service-account-email "\${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \\
   --location ${cfLocation} \\
   --project ${projectId}`;
 };

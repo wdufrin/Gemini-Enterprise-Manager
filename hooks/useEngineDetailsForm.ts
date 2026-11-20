@@ -91,6 +91,7 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
     });
     const [widgetConfig, setWidgetConfig] = useState<WidgetConfig | null>(null);
     const [originalWidgetConfig, setOriginalWidgetConfig] = useState<WidgetConfig | null>(null);
+    const [widgetConfigUnavailable, setWidgetConfigUnavailable] = useState(false);
     const [isLoadingIdp, setIsLoadingIdp] = useState(false);
     const [idpProviders, setIdpProviders] = useState<WorkloadIdentityProvider[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -564,6 +565,7 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                 }
 
                 if (widgetResult.status === 'fulfilled') {
+                    setWidgetConfigUnavailable(false);
                     const widget = widgetResult.value;
                     if (widget) {
                         setWidgetConfig(widget);
@@ -575,6 +577,7 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                     }
                 } else {
                     console.warn("Failed to load widget config:", widgetResult.reason);
+                    setWidgetConfigUnavailable(true);
                     const newConfig = { name: `${engine.name}/widgetConfigs/default_search_widget_config`, accessSettings: {} };
                     setWidgetConfig(newConfig);
                     setOriginalWidgetConfig(JSON.parse(JSON.stringify(newConfig)));
@@ -765,11 +768,24 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                 updateMask.push('observabilityConfig');
             }
 
-            if (formData.searchTier || formData.searchAddOnLlm || formData.requiredSubscriptionTier) {
-                const searchAddOns = formData.searchAddOnLlm ? ['SEARCH_ADD_ON_LLM'] : [];
+            const origSearchTier = engine.searchEngineConfig?.searchTier || 'SEARCH_TIER_STANDARD';
+            const origSearchAddOnLlm = engine.searchEngineConfig?.searchAddOns?.includes('SEARCH_ADD_ON_LLM') || false;
+            const origRequiredSubscriptionTier = engine.searchEngineConfig?.requiredSubscriptionTier || 'SUBSCRIPTION_TIER_UNSPECIFIED';
+            const searchEngineConfigChanged =
+                formData.searchTier !== origSearchTier ||
+                formData.searchAddOnLlm !== origSearchAddOnLlm ||
+                formData.requiredSubscriptionTier !== origRequiredSubscriptionTier;
+
+            if (searchEngineConfigChanged) {
+                const preservedAddOns = (engine.searchEngineConfig?.searchAddOns || []).filter(
+                    (addon) => addon !== 'SEARCH_ADD_ON_LLM',
+                );
+                const searchAddOns = formData.searchAddOnLlm
+                    ? [...preservedAddOns, 'SEARCH_ADD_ON_LLM']
+                    : preservedAddOns;
                 payload.searchEngineConfig = {
                     searchTier: formData.searchTier,
-                    searchAddOns: searchAddOns,
+                    searchAddOns,
                     requiredSubscriptionTier: formData.requiredSubscriptionTier
                 };
                 updateMask.push('searchEngineConfig');
@@ -939,22 +955,36 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                 const origDisableUserEvents = originalWidgetConfig.uiSettings?.disableUserEventsCollection || false;
 
                 const accessSettingsChanged = currentProvider !== origProvider || currentEnableWebApp !== origEnableWebApp;
-                const uiSettingsChanged =
+                const uiSettingsTogglesChanged =
                     currentAutocomplete !== origAutocomplete ||
                     currentFeedback !== origFeedback ||
                     currentSourceAdminDisplayName !== origSourceAdminDisplayName ||
                     currentPeopleSearch !== origPeopleSearch ||
-                    currentDisableUserEvents !== origDisableUserEvents ||
-                    modelsChanged;
+                    currentDisableUserEvents !== origDisableUserEvents;
+                const uiSettingsChanged = uiSettingsTogglesChanged || modelsChanged;
 
-                if (accessSettingsChanged || uiSettingsChanged) {
-                    const updatePayload = {
-                        accessSettings: {
+                if (widgetConfigUnavailable && uiSettingsTogglesChanged) {
+                    throw new Error(
+                        'Cannot update Widget UI settings because the existing WidgetConfig could not be loaded (getWidgetConfig failed). Refresh the page before modifying UI settings to avoid overwriting existing configuration.',
+                    );
+                }
+
+                const canWriteUiSettings = uiSettingsChanged && !widgetConfigUnavailable;
+
+                if (accessSettingsChanged || canWriteUiSettings) {
+                    const updatePayload: Record<string, unknown> = {};
+                    const widgetMask: string[] = [];
+
+                    if (accessSettingsChanged) {
+                        updatePayload.accessSettings = {
                             ...widgetConfig.accessSettings,
                             enableWebApp: currentEnableWebApp,
                             workforceIdentityPoolProvider: currentProvider || null
-                        },
-                        uiSettings: {
+                        };
+                        widgetMask.push('accessSettings');
+                    }
+                    if (canWriteUiSettings) {
+                        updatePayload.uiSettings = {
                             ...widgetConfig.uiSettings,
                             enableAutocomplete: currentAutocomplete,
                             enableQualityFeedback: currentFeedback,
@@ -962,14 +992,7 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                             enablePeopleSearch: currentPeopleSearch,
                             disableUserEventsCollection: currentDisableUserEvents,
                             modelConfigs: newModelConfigsMap
-                        }
-                    };
-
-                    const widgetMask: string[] = [];
-                    if (accessSettingsChanged) {
-                        widgetMask.push('accessSettings');
-                    }
-                    if (uiSettingsChanged) {
+                        };
                         widgetMask.push('uiSettings');
                     }
 
@@ -1018,6 +1041,7 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         modelConfigs,
         idpData,
         widgetConfig,
+        widgetConfigUnavailable,
         isLoadingIdp,
         idpProviders,
         isSubmitting,

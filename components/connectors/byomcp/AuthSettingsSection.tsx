@@ -126,7 +126,7 @@ export const AuthSettingsSection: React.FC<AuthSettingsSectionProps> = ({
                 className="w-full bg-gray-950 border border-gray-700 rounded p-2 text-xs text-white focus:outline-none focus:border-blue-500"
               >
                 <option value="OAUTH">OAUTH</option>
-                <option value="NONE">NONE</option>
+                <option value="NO_AUTH">NO_AUTH</option>
                 <option value="API_KEY">API_KEY</option>
                 <option value="BEARER_TOKEN">BEARER_TOKEN</option>
                 <option value="CUSTOM">CUSTOM</option>

@@ -89,10 +89,11 @@ describe('FloorSettingsAndSanitizeTester & Model Armor Regional/Wildcard Hardeni
     expect(validRes.valid).toBe(true);
   });
 
-  it('routes synthesizeExclusionRuleWithGemini to regional Vertex AI endpoints (eu -> europe-west1, us/global -> us-central1) and rejects "." wildcard responses', async () => {
-    expect(resolveVertexAiRegion('eu')).toBe('europe-west1');
+  it('routes synthesizeExclusionRuleWithGemini to regional Vertex AI endpoints (eu -> europe-west4, us/global -> us-central1) on gemini-3.8-flash and rejects "." wildcard responses', async () => {
+    expect(resolveVertexAiRegion('eu')).toBe('europe-west4');
     expect(resolveVertexAiRegion('us')).toBe('us-central1');
     expect(resolveVertexAiRegion('global')).toBe('us-central1');
+    expect(resolveVertexAiRegion('ca')).toBe('northamerica-northeast1');
     expect(resolveVertexAiRegion('europe-west4')).toBe('europe-west4');
 
     mockedGapi.mockResolvedValueOnce({
@@ -125,7 +126,7 @@ describe('FloorSettingsAndSanitizeTester & Model Armor Regional/Wildcard Hardeni
 
     expect(euResult.recommendedRuleType).toBe('REGEX');
     expect(mockedGapi.mock.calls[0][0]).toBe(
-      'https://europe-west1-aiplatform.googleapis.com/v1/projects/eu-proj-1/locations/europe-west1/publishers/google/models/gemini-2.5-flash:generateContent',
+      'https://europe-west4-aiplatform.googleapis.com/v1/projects/eu-proj-1/locations/europe-west4/publishers/google/models/gemini-3.8-flash:generateContent',
     );
 
     // Adversarial Gemini output returning "." single-char wildcard must be rejected

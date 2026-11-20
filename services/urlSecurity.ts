@@ -99,13 +99,18 @@ export const isGoogleHostedRuntime = (rawUrl: string): boolean => {
 };
 
 /**
- * Whether it is acceptable to attach the caller's Google OAuth bearer token to
- * a request for `rawUrl`.
+ * Whether it is acceptable to automatically attach the caller's Google OAuth
+ * bearer token (`cloud-platform` scope) to a request for `rawUrl`.
  *
- * This is the direct, hardened replacement for the old substring check.
+ * SECURITY (CWE-522 / confused deputy): ONLY first-party Google API endpoints
+ * (`*.googleapis.com`) may automatically receive the admin's OAuth token.
+ * Multi-tenant customer runtimes (`*.run.app`, `*.cloudfunctions.net`) can be
+ * deployed by any GCP customer (including an attacker) and must NEVER silently
+ * receive the caller's `cloud-platform` token unless an explicit bearer token
+ * is supplied by the user.
  */
 export const mayReceiveGoogleCredentials = (rawUrl: string): boolean =>
-  isGoogleApiEndpoint(rawUrl) || isGoogleHostedRuntime(rawUrl);
+  isGoogleApiEndpoint(rawUrl);
 
 /**
  * Joins a validated HTTPS base URL with a fixed path.

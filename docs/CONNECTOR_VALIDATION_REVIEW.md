@@ -1,6 +1,6 @@
 # Gemini Enterprise Connector Validation & Diagnostics Forensic Review
 
-> **Audit Scope**: All **156 Connector Checklists** (`57` core vendor profiles in `connectorRequirementsCatalog.ts` + `99` extended enterprise connectors across `connectorCatalogPart2.ts` through `connectorCatalogPart5.ts`), **1,324 Validation Items**, **424 Automated Probes**, and the **Unified Connector Diagnostics Pipeline** (`connectorDiagnostics.ts`, `probeRunner.ts`, `services/api/iam.ts`, `DynamicConnectorVerification.tsx`, `ConnectorDetailsModal.tsx`, verified via `node scripts/syncChecklists.mjs --check-only`).
+> **Current Catalog Totals (`v0.1120.x`)**: **159 Connector Checklists** across 5 deterministic JSON catalog files (`components/connectors/checklist/catalog/*.json` via `checklistRegistry.ts`), **1,352 Validation Items**, **433 Automated Probes**, and the **Unified Connector Diagnostics Pipeline** (`connectorDiagnostics.ts`, `probeRunner.ts`, `services/api/iam.ts`, `DynamicConnectorVerification.tsx`, `ConnectorDetailsModal.tsx`, verified via `node scripts/syncChecklists.mjs --check-only`). *(Initial forensic audit F-01–F-06 below was performed on the 57-core-connector baseline prior to Nov 2026 catalog expansion.)*
 
 ---
 
@@ -57,20 +57,20 @@ When Google Cloud Discovery Engine returns a `DataConnector` resource via `proje
 
 ---
 
-## 4. Catalog Architecture (156 Connectors Across 5 Catalog Modules) & Core 57-Connector Matrix
+## 4. Catalog Architecture (159 Connectors Across 5 JSON Catalogs) & Core Matrix
 
-The complete validation catalog spans **156 connector profiles**, **1,324 validation items**, and **424 automated diagnostic probes** across 5 catalog modules synchronized via `scripts/syncChecklists.mjs`:
+The complete validation catalog spans **159 connector profiles**, **1,352 validation items**, and **433 automated diagnostic probes** across 5 human-editable JSON catalog files (`components/connectors/checklist/catalog/*.json`) loaded by `checklistRegistry.ts` and synchronized with [CONNECTOR_VALIDATION_CATALOG.md](./CONNECTOR_VALIDATION_CATALOG.md) via `scripts/syncChecklists.mjs`:
 
-| Catalog Module | Connector Count | Coverage |
-| :--- | :---: | :--- |
-| `connectorRequirementsCatalog.ts` (+ `catalog/*.json`) | **57** | Core Google Cloud & Workspace, Microsoft 365 & Entra ID, Atlassian & DevTools, Enterprise CRM/ITSM/ERP, Collaboration & Storage, and `BYO_MCP` |
-| `connectorCatalogPart2.ts` | **29** | Enterprise Databases, Data Warehouses, Cloud Storage & Analytics |
-| `connectorCatalogPart3.ts` | **30** | CRM, ERP, Finance, HRIS & Customer Support Platforms |
-| `connectorCatalogPart4.ts` | **30** | DevOps, Security, Observability, Content Management & Collaboration |
-| `connectorCatalogPart5.ts` | **10** | Vertical SaaS, Healthcare, Legal & Specialized Enterprise Systems |
-| **Total** | **156** | **1,324 Validation Items · 424 Automated Probes** |
+| JSON Catalog File | Connectors | Validation Items | Automated Probes | Domain Coverage |
+| :--- | :---: | :---: | :---: | :--- |
+| `google-cloud-workspace.json` | **22** | **146** | **49** | Google Cloud, Google Workspace, Stitch, Looker, NotebookLM, Dataplex, Custom Connector & `BYO_MCP` |
+| `microsoft-enterprise.json` | **8** | **147** | **23** | Microsoft SharePoint, OneDrive, Outlook, Teams, Entra ID, Dynamics 365 & Microsoft Learn |
+| `atlassian-devtools.json` | **26** | **260** | **73** | Atlassian Jira/Confluence, GitHub, GitLab, Linear, PagerDuty, Sourcegraph, Grafana, Databricks, Snowflake & DevTools |
+| `crm-itsm-erp.json` | **48** | **412** | **140** | ServiceNow, Salesforce, Zendesk, Workday, Freshservice, HubSpot, Intercom, Shopify, Stripe, NetSuite, SAP & ERP/CRM |
+| `collaboration-productivity.json` | **55** | **387** | **148** | Slack, Box, Dropbox, Notion, Asana, Monday, Miro, Smartsheet, DocuSign, iManage, Productivity & Universal Fallback |
+| **Total** | **159** | **1,352** | **433** | **Verified via `node scripts/syncChecklists.mjs --check-only`** |
 
-Below is the detailed audit matrix for the 57 core vendor profiles (`components/connectors/checklist/catalog/*.json`):
+Below is the baseline audit matrix for the 57 core vendor profiles evaluated during the initial F-01–F-06 review:
 
 ### 4.1 Google First-Party & MCP (`google-cloud-workspace.json` — 14 Connectors)
 

@@ -129,6 +129,8 @@ const AuthorizationsPage: React.FC<AuthorizationsPageProps> = ({
   }), [projectNumber, projectId, region]);
 
   const scanAbortRef = useRef<AbortController | null>(null);
+  const lastFetchedRegionRef = useRef<string | null>(null);
+  const loadedProjectRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
@@ -184,8 +186,9 @@ const AuthorizationsPage: React.FC<AuthorizationsPageProps> = ({
       
       // Query default_collection directly (skipping DataConnector collections, which never contain App Engines)
       // and cap background concurrency to protect customer Discovery Engine quotas.
+      // Scope the usage cache key by project + discoveryLocations so switching to any DRZ location never serves stale global-only cache.
       const agentPromise = getOrLoadProjectAgentsUsage(
-        apiConfig.projectId || projectNumber,
+        `${apiConfig.projectId || projectNumber}::${discoveryLocations.join(',')}`,
         async () => {
           const agentsList: Agent[] = [];
           const enginesToScan: Array<{ loc: string; appId: string }> = [];
@@ -301,6 +304,8 @@ const AuthorizationsPage: React.FC<AuthorizationsPageProps> = ({
 
       setAuthorizations(allAuths);
       setPartialFailures(failures);
+      loadedProjectRef.current = projectNumber;
+      lastFetchedRegionRef.current = region;
       setHasLoaded(true);
       
       const usageMap: Record<string, Agent[]> = {};
@@ -339,15 +344,23 @@ const AuthorizationsPage: React.FC<AuthorizationsPageProps> = ({
 
   useEffect(() => {
     if (projectNumber) {
-      if (!hasLoaded) {
-          fetchData();
-        }
+      const projectChanged = loadedProjectRef.current !== projectNumber;
+      if (projectChanged) {
+        lastFetchedRegionRef.current = null;
+        loadedProjectRef.current = projectNumber;
+      }
+      if (!hasLoaded || projectChanged || lastFetchedRegionRef.current !== region) {
+        lastFetchedRegionRef.current = region;
+        fetchData();
+      }
     } else {
-        setAuthorizations([]); // Clear if no project number is set
-        setAuthUsage({});
+      lastFetchedRegionRef.current = null;
+      loadedProjectRef.current = '';
+      setAuthorizations([]); // Clear if no project number is set
+      setAuthUsage({});
       setHasLoaded(false);
     }
-  }, [fetchData, projectNumber, hasLoaded, setAuthorizations, setAuthUsage, setHasLoaded]);
+  }, [fetchData, projectNumber, region, hasLoaded, setAuthorizations, setAuthUsage, setHasLoaded]);
   
   const handleToggleSelect = (authId: string) => {
     setSelectedIds(prev => {

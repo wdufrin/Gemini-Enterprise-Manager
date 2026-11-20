@@ -1,40 +1,44 @@
 # Chapter 2 — Knowledge, Resources, and Testing
 
-**Who this chapter is for** — Administrators who need to get content *into* Gemini Enterprise, keep an eye on what that content costs in quota, then prove the whole thing actually answers questions correctly.
+**Who this chapter is for** — Administrators who need to get content *into* Gemini Enterprise, keep an eye on quota limits and real Cloud Billing spend, configure or audit engines and branded vanity URLs, benchmark `:streamAssist` latency, and map project topology end to end.
 
 **What you'll be able to do**
 
-- Create a Discovery Engine **data store**, import documents into it, and query it without leaving the app.
-- Diagnose a broken third-party connector (Jira, SharePoint, Salesforce, …) and read its real failure reason.
-- Model your pooled Gemini Enterprise quota against your licence count and see live 24-hour usage.
-- Open any engine in a live chat playground, restrict it to specific data stores, and inspect the citations and tool calls behind an answer.
-- Scan the whole project and see a topology graph of every agent, engine, data store, runtime, and authorization — and how they link.
+- Create a Discovery Engine **data store**, manage Data Store IAM permissions, upload/import documents through GCS, and run raw search queries (Default or WIF) without leaving the app.
+- Provision a custom **BYO-MCP connector**, inspect GCS dead-letter queues, deploy Cloud Monitoring sync/quota alerts, and diagnose third-party connector sync or OAuth failures using the 159-connector validation catalog.
+- Model pooled daily quotas across **8 Gemini Enterprise editions**, simulate GA single-user quota caps, and query actual month-to-date net Cloud Billing spend (`cost + credits`) in BigQuery with a zero-cost dry-run and 5 GiB safety guardrail.
+- Configure engines, assistants, Model Armor safety templates, Banned Phrases, SDP policies, Agent telemetry enforcement, 5-pillar configuration audits, and public/private **Domains & Vanity URLs** (with declarative `main.tf` Terraform export).
+- Benchmark live `:streamAssist` latency waterfalls (`TTFB`, `TTFT`, `TTFA`, total), run controlled **Before vs. After Skill A/B** comparisons, and inspect multi-store/BYOMCP fan-out bottlenecks.
+- Scan your project and explore an interactive dependency graph (plus WCAG accessible matrix table) across projects, engines, assistants, agents, agent runtimes, data stores, authorizations, and Cloud Run services.
 
 **Before you start**
 
 | Requirement | Why | Where it bites if missing |
 |---|---|---|
-| Project **ID** *and* **Number** configured | Almost every call needs the number for `X-Goog-User-Project`; console deep links need it too | All four tabs show `Not set (configure on Agents page)` |
-| `discoveryengine.googleapis.com` enabled | Data stores, engines, assistants, agents | Every list call 403s |
-| `roles/discoveryengine.admin` (or editor) | Create / edit / delete data stores and engines | Create + Delete buttons return 403 |
-| `roles/discoveryengine.viewer` **and** `roles/resourcemanager.organizationViewer` | Detecting whether ACL-aware (identity-restricted) data stores are supported | **Connected DataStores** tab silently disappears — see [checkDataStoreAclSupport](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L106-L117) |
-| `monitoring.timeSeries.list` | Live quota usage numbers | Every quota card reads **Unavailable** |
-| `roles/storage.objectAdmin` on a staging bucket + a CORS rule on it | Browser-side upload of documents before import | Upload dies with a CORS error; the app prints the exact `gcloud` fix |
-| `logging.logEntries.list` | Connector diagnostics pulls recent error logs | Diagnostics warns `Could not fetch Cloud Logging entries.` |
-| `roles/run.viewer` | Cloud Run services appear in the architecture scan | Scan logs `NOTE: Could not scan Cloud Run in <loc>: <msg>` and simply omits them |
+| Project **ID** *and* **Number** configured in top bar | Almost every Discovery Engine, Cloud Monitoring, and Cloud Build call needs the project context and `X-Goog-User-Project` header | Global workspace `ScopeBar` selectors and `PageHeader` Console deep links cannot target your project |
+| `discoveryengine.googleapis.com` enabled | Data stores, collections, connectors, engines, assistants, agents, `:streamAssist` | List and mutation calls return 403 |
+| `roles/discoveryengine.admin` (or editor) | Create / edit / delete data stores, patch engines/assistants, deploy Skills, patch BYO-MCP connectors | Mutations return 403 PERMISSION_DENIED |
+| `roles/discoveryengine.viewer` **and** `roles/resourcemanager.organizationViewer` | Probing project-level DataStore Access Control (`dataStoreAccessControlEnabled`) | **Connected DataStores** tab remains visible, but an amber diagnostic warning banner appears because ACL support could not be verified (`services/api/dataStores.ts`, `pages/AssistantPage.tsx`) |
+| `monitoring.timeSeries.list` & `serviceconsumermanagement.quota.get` | Live pooled quota usage cards and Cloud Monitoring alert policies | Quota cards show **Unavailable** with `Requires monitoring.timeSeries.list & serviceconsumermanagement.quota.get` |
+| `bigquery.jobs.create` & read access on billing export table | **FinOps Cloud Billing (BigQuery)** dry-run estimates and MTD net spend queries | `FinOps` tab queries fail permission checks |
+| `roles/storage.objectAdmin` on a staging bucket + bucket CORS rule | Browser-side uploads before import; inspecting GCS dead-letter prefixes | Upload dies with a CORS error until you apply the printed `gcloud` fix; Dead-Letter Inspector cannot read `gs://...` objects |
+| `logging.logEntries.list` | Connector diagnostics pulls recent Cloud Logging error entries | Diagnostics records a warning: `Could not fetch Cloud Logging entries.` |
+| `roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, `roles/dns.admin` (on Cloud Build / Compute SA) | Deploying HTTP `302` branded redirect load balancers and Private PSC DNS zones via **Domains & Vanity URLs** | Banner warns **Cloud Build Service Account IAM Roles Needed**; click **Grant Cloud Build IAM Roles** |
+| `roles/run.viewer` | Discovering Cloud Run services in the Architecture scan | Scan logs `NOTE: Could not scan Cloud Run in <loc>: <msg>` and omits Cloud Run nodes |
 
 ---
 
 ## At a glance
 
-These four tabs are the "content in, answers out" half of the product. Two of them live under **Knowledge & Resources** and two under **Testing & Analysis**:
+These five modules cover content ingestion, FinOps & quota capacity, conversational app configuration, live latency benchmarking, and topology mapping across four sidebar groups (`components/Sidebar.tsx`):
 
-| Tab | Group | One-line job |
-|---|---|---|
-| **Connectors & Data Stores** | Knowledge & Resources | Where your content lives and how it gets indexed |
-| **Quota & Cost Estimator** | Knowledge & Resources | How much of your pooled daily quota you're burning |
-| **Engines & Assistants** | Testing & Analysis | Configure the app your users talk to, and talk to it yourself |
-| **Architecture** | Testing & Analysis | A map of everything and how it's wired |
+| Tab | Sidebar Group | Route | One-line job |
+|---|---|---|---|
+| **Connectors & Data Stores** | Knowledge & Integrations | `#/datastores` (`?tab=datastores\|connectors`) | Index documents, inspect data stores, provision/diagnose connectors and BYO-MCP servers |
+| **Quota & Cost Estimator** | Operations & FinOps | `#/quota` (`?tab=quota\|finops`) | Simulate pooled/single-user quotas across 8 editions and query MTD BigQuery Cloud Billing net spend |
+| **Engines & Assistants** | Apps & Agents | `#/assistant` | Configure engines/assistants, run 5-pillar evaluations, deploy Skills & Vanity URLs, test in Playground |
+| **Architecture** | Apps & Agents | `#/architecture` | Scan regional/global GCP resources to map topology, edge lineage, and orphaned references |
+| **Latency Testing Lab** | Build & Evaluation | `#/latency-lab` (`?tab=benchmark\|skill-ab\|fan-out`) | Benchmark live `:streamAssist` waterfalls, run Before/After Skill A/B labs, and inspect fan-out |
 
 ### How an answer actually gets made
 
@@ -42,89 +46,89 @@ This is the path your content takes, end to end. Every arrow below corresponds t
 
 ```mermaid
 flowchart TD
-  src["Source content (GCS bucket, Jira, SharePoint, MCP server...)"]
+  src["Source content (GCS bucket, Jira, SharePoint, BYO-MCP server...)"]
   imp["Import / sync (documents:import or DataConnector sync)"]
-  ds["Data Store (indexed documents)"]
-  eng["Engine / App (engine.dataStoreIds)"]
-  asst["Assistant (default_assistant)"]
-  tools["toolsSpec: vertexAiSearchSpec (which data stores this turn may read)"]
-  sa["streamAssist (v1alpha, streaming)"]
-  ans["Answer bubble + LLM REASONING panel"]
+  ds["Data Store (indexed documents) / BYO-MCP Connector (tools/list)"]
+  eng["Engine / App (engine.dataStoreIds + attached connectors)"]
+  asst["Assistant (default_assistant) + Organizational Routing Skills"]
+  tools["toolsSpec: vertexAiSearchSpec.dataStoreSpecs (optional store scoping)"]
+  sa["streamAssist (v1alpha, streaming chunks)"]
+  ans["Answer bubble + LLM Reasoning panel"]
   cite["Citations (textGroundingMetadata.references)"]
-  det["Response Details: data sources accessed + tool execution log"]
+  det["Response Details & :streamAssist Trace / Latency Lab Waterfall"]
 
   src --> imp --> ds
   ds --> eng
   eng --> asst
   asst --> sa
   tools --> sa
-  ds -. "selected in the Filters popover" .-> tools
+  ds -. "Playground Filters or Latency Lab Advanced Scope" .-> tools
   sa --> ans
   sa --> cite
   sa --> det
 ```
 
-**Reading it in plain English:** content is imported into a **data store**; a **data store** is attached to an **engine**; an engine exposes an **assistant**; when you ask a question the assistant is told which data stores it is allowed to read this turn, it retrieves matching passages, the model writes an answer from those passages, and the passages it used come back as **citations**. "Grounding" is exactly that: forcing the model to answer *from retrieved text* instead of from memory. A citation is the receipt.
+**Reading it in plain English:** content is imported into a **data store** (or exposed live via a **BYO-MCP** or federated connector); data stores and connectors are attached to an **engine**; an engine exposes an **assistant** whose planner matches user prompts against **Skills**, **DataStores**, and connector **instructions**; when you ask a question, `:streamAssist` streams intermediate planner thought chunks (`TTFT`) followed by grounded answer chunks (`TTFA`), citations (`textGroundingMetadata.references`), and structured tool calls.
 
 > [!NOTE]
-> The sidebar shows 15 tabs. Three pages exist in the code but are **not** in the sidebar and are still reachable: **MCP Servers** at `#/mcp-servers` ([AppRoutes.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/layout/AppRoutes.tsx#L95-L96)), **A2A Tester** at `#/a2a-tester` (also reachable from the Architecture details panel), and **Test G.E. Agent**. `Page.CHAT` and `Page.A2A_TESTER` are explicitly commented out of the nav in [Sidebar.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/Sidebar.tsx#L128-L129).
+> `components/layout/AppRoutes.tsx` redirects legacy routes (`#/mcp-servers`, `#/a2a-tester`, `/cloud-run-agents`, and `/dialogflow-agents`) to `/runtimes` (`Agent Runtimes`). There is no standalone `McpServersPage` or separate sidebar-hidden MCP discovery page.
 
 ---
 
 ## Connectors & Data Stores
 
-Route: `#/datastores` (the alias `#/connectors` also lands here). Source: [DataStoresPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DataStoresPage.tsx).
+Route: `#/datastores` (the alias `#/connectors` lands here and can be deep-linked directly with `?tab=connectors`). Sidebar group: **Knowledge & Integrations**, with expandable sub-links **Data Stores** (`?tab=datastores`) and **Enterprise Connectors** (`?tab=connectors`). Source: `pages/DataStoresPage.tsx` and `pages/ConnectorsPage.tsx`.
 
 ### What it's for
 
-A **data store** is a labelled bucket of indexed content. You put documents in it; Gemini Enterprise searches it. Nothing your users ask can be answered from your own content unless that content is in a data store that is attached to their engine.
+A **data store** is a labelled container of indexed content. Content must live in a data store (or a federated/MCP connector) attached to an engine before Gemini Enterprise can ground answers on it.
 
-This tab has two sub-tabs. **Data Stores** manages the containers and the documents inside them. **Connectors** manages *collections* — the plumbing that pulls content in from a third-party system like Jira or SharePoint on a schedule.
+This module has two sub-tabs:
+- **Data Stores (`?tab=datastores`)**: manages unstructured Discovery Engine data stores, GCS-staged document imports, Data Store IAM permissions, and direct `:search` testing.
+- **Enterprise Connectors (`?tab=connectors`)**: manages third-party and custom **collections** (`DataConnector` resources), **BYO-MCP** (`custom_mcp`) creation and configuration, diagnostics, SLA monitoring, GCS dead-letter inspection, and Cloud Monitoring alerts.
 
 ### The screen, explained
 
-At the top is a configuration panel, then a sub-tab switcher, then the list.
-
-**Configuration panel** ([DataStoresPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DataStoresPage.tsx#L465-L521))
+At the top sits a shared `PageHeader` (`pages/DataStoresPage.tsx`) with the Cloud Console button (`console.cloud.google.com/gen-app-builder/data-stores?project=<projectNumber>`), a **Refresh** action, and `<Tabs>` syncing `?tab=datastores` or `?tab=connectors`. Below the tabs sits a unified `ScopeBar` (`components/layout/ScopeBar.tsx`):
 
 | Control | Behaviour |
 |---|---|
-| **Project ID** / **Project Number** | Read-only here. Placeholder is `Not set (configure on Agents page)` — set them on **GE Agent Manager** |
-| **Location** | `global`, `us`, or `eu`. Changing it re-queries |
-| **Collection ID** | A dropdown *only* if the project has more than one collection; otherwise read-only text |
-| **Fetch Data Stores** | Runs the list call |
-| Cloud Console button | Opens `console.cloud.google.com/gen-app-builder/data-stores?project=<projectNumber>` |
+| **Global Project Context** (top bar) | Project ID and Project Number come from the top-bar workspace selector; there is no per-page project input box or placeholder |
+| **Location** | `global`, `us`, or `eu`. Selecting a location syncs `WorkspaceScopeContext` and re-queries collections and data stores |
+| **Collection ID** | Dropdown when multiple collections exist (or read-only when only `default_collection` is present) |
 
-**Sub-tabs** — **Data Stores** and **Connectors** ([L411-L442](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DataStoresPage.tsx#L411-L442)). You can deep-link straight to the second one with `?tab=connectors`.
+> [!NOTE]
+> If custom collections cannot be listed (for example due to missing permissions), `pages/DataStoresPage.tsx` no longer fails silently: it renders an amber dismissible banner reading **`Collection Discovery Notice: Could not list custom collections (<msg>). Defaulting to default_collection.`**
 
-**The list** ([DataStoreList.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/DataStoreList.tsx)) has a checkbox column, **Display Name**, **Data Store ID**, **Solution Types**, and **Actions** (View, Edit, Delete). Above it sit **Create New** (green) and **Delete Selected** (red) plus an `N selected` counter. With no results you get `No data stores found for the provided configuration.`
+**The Data Stores list** (`components/datastores/DataStoreList.tsx`) provides:
+- Client-side **search filter** (`Filter data stores...`) with a live `N / M` match count badge.
+- Primary blue **Create New** button and red **Delete Selected** button (with `N selected` count).
+- Table columns: Checkbox, **Display Name**, **Data Store ID**, **Solution Types**, and **Actions** (**View**, **Edit**, **IAM** in amber, **Delete**).
+- Empty state: `No data stores found for the provided configuration.`
+- **Fixed pagination indicator**: renders `Page {currentPage}` starting cleanly at `Page 1` (1-indexed via `currentPageIndex = 1` in `pages/DataStoresPage.tsx`).
 
-> [!WARNING]
-> The pager is off by one. The footer renders `Page {currentPage + 1}` at [DataStoreList.tsx#L206](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/DataStoreList.tsx#L206) while the page index already starts at `1` ([DataStoresPage.tsx#L89](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DataStoresPage.tsx#L89)). **The first page of results is labelled "Page 2."** Cosmetic only — the data is correct.
-
-![Connectors & Data Stores — The Data Stores sub-tab showing project configuration, collection selector, and indexed data store table with solution type badges.](../assets/14-data-stores.png)
+![Connectors & Data Stores — The Data Stores sub-tab showing the Location and Collection ScopeBar, search filter, IAM and CRUD controls, and indexed data store table.](../assets/14-data-stores.png)
 
 ### How to: create a data store
 
-1. Confirm **Location** and **Collection ID** are the ones you want — a data store cannot be moved afterwards.
-2. Click **Create New**.
-3. Enter a **Display Name** (what humans see).
-4. Enter a **Data Store ID**. Lowercase letters, digits and hyphens only, 1–63 characters. The hint reads *"A unique ID for the data store. Must use lowercase, numbers, and hyphens."* This ID is permanent.
-5. Choose a **Default Parser**. The three options are labelled verbatim:
+1. Confirm **Location** and **Collection ID** in the `ScopeBar` — a data store cannot be moved between locations or collections later.
+2. Click **Create New** (`components/datastores/CreateDataStoreModal.tsx`).
+3. Enter a **Display Name** (editable later).
+4. Enter a **Data Store ID** (lowercase letters, digits, hyphens; max 63 characters; hint: *"A unique ID for the data store. Must use lowercase, numbers, and hyphens."* — **permanent**).
+5. Choose a **Default Parser**:
    - `Digital Parser - Default for all file types unless overridden.`
    - `Layout Parser - Recommended for HTML, PDF, or DOCX files for RAG.`
    - `OCR Parser - For scanned PDFs or PDFs with text inside images.`
-6. Optionally set **Parser Overrides** per file type — `pdf`, `docx`, `xlsx`, `pptx`, `html`. Each defaults to `Use Default ({defaultParser})`.
-7. Click create. You'll see `Submitting data store creation request...` then `Provisioning Data Store in Google Cloud... (this may take 2-4 minutes)`.
+6. Optionally set **Parser Overrides** per file type (`pdf`, `docx`, `xlsx`, `pptx`, `html`, each defaulting to `Use Default ({defaultParser})`).
+7. Click Create. You see `Submitting data store creation request...` followed by `Provisioning Data Store in Google Cloud... (this may take 2-4 minutes)`.
 
-**Expected result:** the modal closes and the new store appears in the list. The app polls the long-running operation every 5 seconds for up to 60 attempts (5 minutes); if it's still going you get `Data Store creation is taking longer than expected. It is still provisioning in Google Cloud: <operation>` — which is informational, not a failure.
+**Expected result:** the UI polls the LRO every 5 seconds for up to 60 attempts (5 minutes), then refreshes the table. If polling hits 5 minutes it reports `Data Store creation is taking longer than expected. It is still provisioning in Google Cloud: <operation>`.
 
 > [!IMPORTANT]
-> **This app can only create one kind of data store: an unstructured, generic, search-solution store.** The creation payload is hard-coded at [CreateDataStoreModal.tsx#L111-L117](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/CreateDataStoreModal.tsx#L111-L117) to `industryVertical: 'GENERIC'`, `solutionTypes: ["SOLUTION_TYPE_SEARCH"]`, `contentConfig: "CONTENT_REQUIRED"`.
-> There is **no** option anywhere in this UI to create a BigQuery-backed, website/sitemap, structured, media, healthcare, or third-party-connector data store. For those, use the Google Cloud Console. Existing stores of any type will still be *listed*, *queried* and *deleted* here.
+> **This modal only creates generic unstructured search data stores.** `components/datastores/CreateDataStoreModal.tsx` sends `industryVertical: 'GENERIC'`, `solutionTypes: ["SOLUTION_TYPE_SEARCH"]`, and `contentConfig: "CONTENT_REQUIRED"`. BigQuery, website/sitemap, structured, media, healthcare, or third-party connector stores must be created in Google Cloud Console (or via **+ Create BYO MCP Connector** on the Enterprise Connectors tab), though existing stores of any type can be viewed, queried, and deleted here.
 
 <details>
-<summary>Under the hood — the API call this makes</summary>
+<summary>Under the hood — createDataStore API request</summary>
 
 ```http
 POST https://discoveryengine.googleapis.com/v1beta/projects/{project}/locations/{location}/collections/{collection}/dataStores?dataStoreId={dataStoreId}
@@ -140,864 +144,548 @@ POST https://discoveryengine.googleapis.com/v1beta/projects/{project}/locations/
 }
 ```
 
-Source: [createDataStore](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L128-L137). Returns a long-running operation which the UI polls.
+Source: `createDataStore` in `services/api/dataStores.ts`. Returns a long-running operation polled by the modal.
 </details>
 
-### How to: import documents into a data store
+### How to: import documents and manage Data Store IAM
 
-Click **View** on a row to open [DataStoreDetails.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/DataStoreDetails.tsx). The detail view shows **Full Resource Name**, **Data Store ID**, **Industry Vertical**, **Solution Types** and **Content Config**, three buttons (**Query Data Store** teal, **Edit** indigo, **Delete Data Store** red), an import panel and the document list.
+Click **View** on any row to open `components/datastores/DataStoreDetails.tsx`. The header shows metadata (**Full Resource Name**, **Data Store ID**, **Industry Vertical**, **Solution Types**, **Content Config**) and four action buttons:
+- **Query Data Store** (teal) — opens raw `:search` modal.
+- **Edit** (indigo) — opens `components/datastores/EditDataStoreModal.tsx` (Display Name only).
+- **IAM Permissions** (amber) — opens `components/assistants/SetDataStoreIamPolicyModal.tsx` (also accessible directly from the amber **IAM** button on each table row) to inspect or update Data Store IAM bindings (`getDataStoreIamPolicy` / `setDataStoreIamPolicy`).
+- **Delete Data Store** (red) — deletes the store after typed/explicit confirmation (`This action cannot be undone and will delete all documents within the store(s).`).
 
-The import panel is two steps:
-
-1. **Step 1: Select GCS Bucket for Staging** — pick a bucket and click **Load**. Every import goes through Cloud Storage; there is no direct browser→index path.
-2. **Step 2: Select or Upload Document** — two sub-tabs:
-   - **Select Existing File** — optionally type a prefix (placeholder `Folder path (optional, e.g., my-docs/)`), click **Load Files**, pick one.
-   - **Upload New File** — choose a local file. Accepted extensions: `.pdf .txt .html .htm .md .markdown .csv .json .xlsx .docx .pptx`. The same list filters what's shown from the bucket ([L164-L166](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/DataStoreDetails.tsx#L164-L166)).
-3. Click the import button — it reads **Import Selected File**, **Upload & Import New File**, or **Importing...** depending on state.
-4. Watch the **Import Log**. It polls every 5 seconds up to 60 times, logging `Polling operation status... (n/60)`.
-
-**Expected result:** the log reports success and the document appears in the list below (100 per page, with **Load More Documents**). Indexing can lag the operation by a few minutes.
+To import documents:
+1. **Step 1: Select GCS Bucket for Staging** — pick a Cloud Storage bucket and click **Load**.
+2. **Step 2: Select or Upload Document**:
+   - **Select Existing File** — optionally filter by folder prefix (`Folder path (optional, e.g., my-docs/)`) and click **Load Files**.
+   - **Upload New File** — choose `.pdf`, `.txt`, `.html`, `.htm`, `.md`, `.markdown`, `.csv`, `.json`, `.xlsx`, `.docx`, or `.pptx`.
+3. Click **Import Selected File** or **Upload & Import New File**.
+4. Watch the **Import Log**. It polls every 5 seconds up to 60 attempts (`Polling operation status... (n/60)`). When the LRO finishes, the detail view parses partial import counters (`failureCount`, `successCount`, and up to 3 `errorSamples`) rather than assuming silent success. Documents list 100 per page with **Load More Documents**.
 
 > [!CAUTION]
-> Browser uploads to GCS require a CORS rule on the bucket. If it's missing, the upload fails and the app prints the exact fix into the log before throwing `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.` The printed remedy ([L196-L206](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/DataStoreDetails.tsx#L196-L206)) is:
+> **Browser uploads to GCS require a CORS rule permitting `OPTIONS` and `Authorization`.** If CORS blocks the upload, `components/datastores/DataStoreDetails.tsx` logs `❌ GCS Upload blocked by browser CORS policy.`, prints the exact `gcloud` fix, and throws `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.`:
 > ```bash
-> echo '[{"origin":["*"],"method":["GET","PUT","POST","HEAD"],"responseHeader":["Content-Type"],"maxAgeSeconds":3600}]' > cors.json
+> echo '[{"origin":["*"],"method":["GET","PUT","POST","OPTIONS"],"responseHeader":["Content-Type","Authorization"],"maxAgeSeconds":3600}]' > cors.json
 > gcloud storage buckets update gs://<bucket> --cors-file=cors.json
 > ```
-> `"origin":["*"]` is broad. Narrow it to the origin you serve this app from before using it on a bucket that holds anything sensitive.
+> Replace `"origin":["*"]` with your exact console origin before applying this to buckets containing sensitive data.
 
 <details>
-<summary>Under the hood — the import call</summary>
+<summary>Under the hood — documents:import call</summary>
 
 ```http
 POST .../dataStores/{dataStoreId}/branches/default_branch/documents:import
 ```
+
 ```json
 {
   "reconciliationMode": "INCREMENTAL",
   "gcsSource": { "inputUris": ["gs://bucket/path/file.pdf"], "dataSchema": "content" }
 }
 ```
-`INCREMENTAL` means *add/update*, never delete. Source: [importDocuments](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L560-L577). Documents are listed via `GET .../branches/default_branch/documents?pageSize=100`.
+
+Source: `importDocuments` in `services/api/dataStores.ts`. Documents are listed via `GET .../branches/default_branch/documents?pageSize=100`.
 </details>
-
-### How to: rename or delete a data store
-
-**Rename** — click **Edit**. Only **Display Name** is editable; the ID is shown read-only ([EditDataStoreModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/EditDataStoreModal.tsx)). The PATCH builds its `updateMask` from whatever keys are in the payload ([updateDataStore](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/dataStores.ts#L139-L154)).
-
-**Delete** — tick rows and click **Delete Selected**, or use **Delete Data Store** in the detail view. You get a confirmation that says, verbatim: `This action cannot be undone and will delete all documents within the store(s).`
-
-> [!CAUTION]
-> Deleting a data store destroys every document in it. If an engine still references it, that engine keeps a dangling ID — the Architecture scan will flag it as a placeholder node. Detach it from the engine first. Partial failures surface as `Failed to delete N data store(s):` followed by one line per store.
 
 ### How to: query a data store directly
 
-Click **Query Data Store**. The modal ([DataStoreQueryModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/query/DataStoreQueryModal.tsx)) gives you a query box, a **Results per query** control, an **Auth** toggle (**Default** or **WIF**) and a code icon tooltipped `View exportable code snippets`.
+Click **Query Data Store** (`components/datastores/query/DataStoreQueryModal.tsx`) to run raw retrieval (`POST .../servingConfigs/default_serving_config:search`, bypassing any engine or LLM synthesis). You can configure **Results per query**, switch auth between **Default** and **WIF** (Workforce Identity Federation token testing for document ACL verification), and click the code icon (`View exportable code snippets`) backed by `components/datastores/query/QueryCodeGenerator.tsx`.
 
-This bypasses the engine and the model completely — it's raw retrieval. Use it to answer "is this content even indexed?" before you blame the assistant.
+### The Enterprise Connectors sub-tab
 
-<details>
-<summary>Under the hood — the search call</summary>
+Source: `pages/ConnectorsPage.tsx`, `hooks/useConnectorsPage.ts`, `components/connectors/ConnectorConfigHeader.tsx`, and `components/connectors/ConnectorCollectionTable.tsx`.
 
-`POST .../dataStores/{id}/servingConfigs/default_serving_config:search` — see [QueryCodeGenerator.tsx#L79](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/datastores/query/QueryCodeGenerator.tsx#L79). The **WIF** option signs the request with a Workforce Identity Federation token so you can test what a *specific end user* is allowed to see, rather than what your admin account can see.
-</details>
+**Header & Action Toolbar:**
+- `ConnectorConfigHeader.tsx`: **Location** (`global`, `us`, `eu`), **Log Scan Duration (Hours)** (default `2`, minimum `1`), **Scan Collections** (blue), and **Run Bulk Diagnosis** (emerald).
+- Action Toolbar (`pages/ConnectorsPage.tsx`):
+  - **`+ Create BYO MCP Connector`** — launches the 3-step `CreateByoMcpModal` wizard.
+  - **`GCS Dead-Letter Inspector`** — launches `DeadLetterInspectorModal` to inspect Cloud Storage import error files.
+  - **`Cloud Monitoring Alerts`** — launches `ConnectorAlertPolicyModal` to deploy `connector_sync_failure` and `daily_quota_threshold` policies.
+- Table Header & Filter Controls (`ConnectorCollectionTable.tsx`):
+  - `Collections (N)` with **`Clone [Experimental]`** toggle (enabled by default), live search filter (`Search collections or apps...`), and status filter (`All Statuses`, `PASS`, `FAIL`, `SLA Stale`, `N/A`, `Not Checked`).
+  - Columns: **Display Name** (inline editable via pencil icon), **Collection ID**, **Status** (plus `SLA Stale` indicator badge when applicable), **Associated App**, and **Action**.
+  - Per-row buttons: **Run Diagnostics**, **Details** (`Opening...`), and **`RowActionMenu`** (`More actions for <name>`) containing:
+    - **Dead-Letter** (shows a `GCS` badge when diagnostics detected an import error prefix)
+    - **Alert** (opens `ConnectorAlertPolicyModal` pre-targeted to that connector)
+    - **Clone** (`Exp` badge, shown when `Clone [Experimental]` is on and the connector meets expanded clone eligibility)
+    - **Delete** (danger item; hidden for `default_collection`)
 
-### The Connectors sub-tab
+> [!NOTE]
+> **Associated App Discovery & API Warnings:** `getAssociatedApps` (`hooks/useConnectorsPage.ts`) discovers associations across collections and connectors by matching full resource paths, `collections/<id>/` prefixes, `colObj.dataStores`, `connectorObj.entities`, and `<collectionId>_*` / `<collectionId>-*` store names. If engine or data-store list calls fail during discovery, `pages/ConnectorsPage.tsx` displays an amber **`Association Discovery Warning`** banner and renders `Unverified (API Warning)` in the **Associated App** cell rather than failing silently.
 
-Source: [ConnectorsPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ConnectorsPage.tsx) over [useConnectorsPage.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useConnectorsPage.ts).
+> [!NOTE]
+> **Sync SLA Stale Detection:** `evaluateConnectorSyncSla` (`components/connectors/ConnectorCollectionTable.tsx`) inspects recent sync operations and `refreshInterval`. If the latest run ended in `FAILED` / `error`, or elapsed time since the latest sync exceeds `2x` the configured `refreshInterval` (`>2x` warning, `>4x` or failed run error), the row renders an **`SLA Stale`** badge and appears under the `SLA Stale` filter.
 
-A **collection** is the wrapper around a connector. The header card (`Connector Configuration`) has editable **Project ID** / **Project Number**, a **Location**, a **Log Scan Duration (Hours)** box (default `2`, minimum `1`), and two buttons: **Scan Collections** (blue) and **Run Bulk Diagnosis** (green).
+### How to: create a BYO-MCP connector (`+ Create BYO MCP Connector`)
 
-The table is headed `Collections (N)` with columns **Display Name** (editable inline via a pencil icon, with Save/Cancel), **Collection ID**, **Status**, **Associated App**, **Action**. Status renders as `PASS`, `FAIL`, `N/A`, `CHECKING`, or italic `Not checked`. Per-row actions: **Run Diagnostics**, **Details**, **Duplicate**, **Delete** — Delete is hidden for `default_collection`.
+Click **`+ Create BYO MCP Connector`** (`components/connectors/CreateByoMcpModal.tsx`) to provision a new `custom_mcp` connector collection in three guided steps:
 
-> [!WARNING]
-> The **Associated App** column is a guess, not a lookup. [getAssociatedApps](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useConnectorsPage.ts#L146-L170) matches any data store whose ID `startsWith` or `includes` the collection ID, then finds engines referencing those stores. `default_collection` is hard-coded to return `["Default Search"]`. Worse, the data-store lookup it searches only ever queries `collectionId: "default_collection"` ([L96-L99](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useConnectorsPage.ts#L96-L99)). Treat this column as a hint; confirm real linkage on the **Architecture** tab.
+1. **Step 1 — Endpoint & Identity**:
+   - **Collection ID** (`[a-z0-9][a-z0-9_-]{1,62}`), **Display Name**, and **Location** (`global`, `us`, `eu`).
+   - **HTTPS Endpoint URL** (validated against `isDisallowedMcpHost` SSRF rules rejecting localhost, loopback, link-local metadata `169.254.169.254`, and RFC 1918 private IPs).
+   - **Auth Mode**: `none`, `oauth`, or `bearer` (with optional OAuth/Bearer fields).
+2. **Step 2 — Probe Tools, Guidance & RFC 6901 Citations**:
+   - Click **`Probe tools/list`** to inspect live MCP tools directly from your endpoint.
+   - Configure **`mcp_server_description`** (what domain queries route here), **`mcp_agent_instructions`** (how the planner chains tools and filters parameters), and **RFC 6901** JSON Pointer **`citation_mappings`** (`items`, `uri`, `title`, `snippet`, `id`).
+3. **Step 3 — Review Payload & Provision**:
+   - Inspect the secret-redacted `:setUpDataConnector` JSON payload preview, then click **`Provision BYO MCP Connector`**.
 
-### How to: diagnose a failing connector
+### How to: inspect GCS dead-letter errors and deploy Monitoring alerts
 
-1. Set **Log Scan Duration (Hours)** to cover the period you care about.
-2. Click **Run Diagnostics** on one row, or **Run Bulk Diagnosis** for all of them.
-3. Read the **Status** badge, then click **Details** for the full story.
+- **`GCS Dead-Letter Inspector`** (`components/connectors/DeadLetterInspectorModal.tsx`): Enter any `gs://bucket/prefix` (or click **Dead-Letter** in a connector row's `RowActionMenu` to auto-populate the detected GCS error prefix). The inspector scans objects under the prefix, parses JSONL or JSON error arrays, maps gRPC status codes (`0` through `16`, e.g., `7 PERMISSION_DENIED`, `3 INVALID_ARGUMENT`, `13 INTERNAL`) with actionable hints, and flags unparseable files with `MALFORMED_JSONL` notices so corrupt error logs never pass silently.
+- **`Cloud Monitoring Alerts`** (`components/connectors/ConnectorAlertPolicyModal.tsx`): Create GCP Cloud Monitoring alerting policies directly in your project (`1-click deploy`) or copy the equivalent `gcloud` commands for:
+  - **`connector_sync_failure`** — alerts on Discovery Engine connector sync failure logs.
+  - **`daily_quota_threshold`** — alerts on high daily connector sync/quota utilization.
+  Lists existing notification channels and deployed alert policies (with one-click delete).
 
-Diagnostics runs a fixed sequence ([connectorDiagnostics.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/connectors/connectorDiagnostics.ts)):
+### How to: diagnose a failing connector and read the 5-tab Details modal
 
-| Step | What it checks |
+1. Set **Log Scan Duration (Hours)** (default `2`, min `1`).
+2. Click **Run Diagnostics** on a row or **Run Bulk Diagnosis** for all collections.
+3. Click **Details** (`components/ConnectorDetailsModal.tsx`) to open the **5-tab** inspection modal:
+
+| Tab | Contents & Behavior |
 |---|---|
-| `Fetch DataConnector` | Connector exists; reports `Connector Active`, `Connector State: FAILED`, `Sync Error: <msg>` or `Connector Error: <msg>` |
-| `Fetch Recent Operations` | Recent sync operations; `Sync Failures Detected: N failed operations in the last 24h.` |
-| `Operation Failed: <name>` | One entry per failed operation; may add `Import errors written to GCS prefix: <prefix>` |
-| `Verify MCP Connectivity` | **Only** when `dataSource === 'custom_mcp'`. Can report `MCP Server returned empty tools list` or `MCP Connectivity Failed: <msg>` |
-| `Fetch Recent Error Logs` | Cloud Logging over your chosen window; `Validation Failed: N Recent Errors` |
+| **Diagnostics** | Summary banner, automated remediation card, **Filter** status bar, **MCP Tools & Citations** bar (with `Configure BYOMCP Settings →` and `Refresh Tools from MCP` for `custom_mcp`), step-by-step table (`Fetch DataConnector`, `Fetch Recent Operations` within last 24h, `Operation Failed: <name>`, `Verify MCP Connectivity` for `custom_mcp`, `Fetch Recent Error Logs`), and a quick-jump link to **Logs & Raw State**. |
+| **Validation Checklist** | `ConnectorVerificationTab.tsx` backed by the **159-connector** validation catalog (**1,352** validation checkboxes and **433** automated diagnostic probes across 5 JSON catalog files verified by `node scripts/syncChecklists.mjs --check-only`). |
+| **Filters** | `ConnectorFiltersTab.tsx` managing inclusion/exclusion filtering rules (`Indexing Filters: N active rules configured` vs `None configured (indexing all accessible data)`), with vendor-specific field definitions (`components/connectors/filters/filterDefinitions.ts`, such as SharePoint `Path`, `Site`, `Folder`, `InformationProtectionLabelId`, `FileType`). |
+| **Configuration** | Relabelled **BYOMCP Settings & JSON** when `dataSource === 'custom_mcp'`. Holds the live BYO-MCP form sections plus raw connector JSON viewer/editor. |
+| **Logs & Raw State** | Badge shows `recentErrorLogsCount + failedOpsCount`. Houses collapsible panels for **Raw Data Connector State**, **Recent Operations (N)** (`(Failures Detected)` if any op failed), and **Recent Error Logs (N)**. |
 
-`default_collection` short-circuits to `N/A` with `Not Applicable for Default Connector` / `Default connector does not require validation.`
+> [!NOTE]
+> **Fixed Diagnostic Accuracy & 9-Rule Remediation Engine (`components/connectors/connectorDiagnostics.ts`):**
+> - **No false `FAIL` on recovered `ACTIVE` connectors:** Operations are strictly filtered to the last 24 hours and scoped to the target collection. When a connector is in `ACTIVE` state with no `latestRun.error` or `errorConfig.error`, historical Cloud Logging error entries (or errors logged prior to the latest healthy sync timestamp) are surfaced as **`info` steps and warnings** — they no longer force the overall status to `FAIL`. Only unhealthy/errored connectors (or `FAILED` states / recent failed ops) flip the verdict to `FAIL`. Diagnostics still retains up to `recentOps.slice(0, 5)` recent operations.
+> - **9 Remediation Rules (`deriveConnectorRemediation`):** Automatically classifies failures across 9 categories — Microsoft Entra ID (`AADSTS700016` / `AADSTS65001` / `AADSTS7000215`), OAuth (`invalid_grant` / `redirect_uri_mismatch`), ServiceNow ACLs/roles, Salesforce Connected App/IP restrictions, Atlassian 3LO scopes (`JIRA_INVALID_AUTH`), Discovery Engine Service Agent GCP IAM, BYOMCP / Cloud Run connectivity, generic HTTP `401`/`403`/`429`, and structured fallback — displaying target portal links (`targetPortal`, `targetSurface`), step-by-step fix steps, and an **Open Checklist →** shortcut.
 
-> [!WARNING]
-> **Any** error log entry inside the scan window flips the overall verdict to `FAIL` ([L257-L266](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/connectors/connectorDiagnostics.ts#L257-L266)), even if the connector is syncing perfectly. A long **Log Scan Duration** makes false FAILs more likely. Also, only the **first 5** operations are retained (`recentOps.slice(0, 5)`), so a busy connector's older failures are invisible here.
+![Connectors sub-tab — Enterprise Connectors table showing collection statuses, Sync SLA monitoring, associated apps, BYO-MCP creation, dead-letter inspection, and alerting controls.](../assets/15-connectors.png)
 
-### The connector Details modal
+### Validation Checklist Catalog (159 Connectors)
 
-[ConnectorDetailsModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx) — four tabs:
+The **Validation Checklist** tab (`components/connectors/ConnectorVerificationTab.tsx`) loads five JSON catalog files under `components/connectors/checklist/catalog/` (kept deterministic by `node scripts/syncChecklists.mjs --check-only`):
 
-- **Diagnostics** — the step list above, plus collapsibles for **Raw Data Connector State**, **Recent Operations (N)** (auto-opens and gains the suffix `(Failures Detected)` if any op errored) and **Recent Error Logs (N)**. Three canned remediations are matched on the error text ([L151-L175](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx#L151-L175)): `JIRA_INVALID_AUTH` → *Jira Authentication Error*; `FORBIDDEN`/`403`/`PERMISSION_DENIED` → *Access Denied (403)*; `NOT_FOUND`/`404` → *Resource Not Found (404)*. Anything else gets no advice.
-- **Validation Checklist** — headed `Connector Validation & Readiness Checklist` ([ConnectorVerificationTab.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/connectors/ConnectorVerificationTab.tsx)). Powered by the **156-connector validation catalog** (`1,324` validation items and `424` automated diagnostic probes across 5 catalog files: `connectorRequirementsCatalog.ts` and `connectorCatalogPart2.ts` through `connectorCatalogPart5.ts`, verified by `scripts/syncChecklists.mjs --check-only`). Audits live authentication, Domain-Wide Delegation (DWD), Discovery Engine Service Agent IAM roles, API scopes, and endpoint connectivity for existing connectors across Google Cloud & Workspace, Enterprise SaaS, Databases & Warehouses, Collaboration & Knowledge, Identity & Security, and **BYOMCP** (`custom_mcp`). It distinguishes `INGESTION` from `FEDERATED` data modes for connectors that support both, with interactive action scope checklists and sign-off exports.
-- **Filters** — indexing include/exclude rules, with a badge counting active rules. The banner reads `Indexing Filters: N active rules configured` or `None configured (indexing all accessible data)`. Available keys are per-vendor ([filterDefinitions.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/connectors/filters/filterDefinitions.ts)) — SharePoint offers `Path`, `Site`, `Folder`, `InformationProtectionLabelId`, `FileType`; OneDrive offers `Path`, `User`, `Folder`, `FileType`.
-- **Configuration** — relabelled **BYOMCP Settings & JSON** when `dataSource === 'custom_mcp'` ([L233](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx#L233)). Holds auth settings, agent guidelines, advanced params, discovered tools, RFC 6901 citation mappings, and a raw JSON editor.
+| Catalog File | Connectors | Validation Items | Automated Probes | Domain Coverage |
+|---|---:|---:|---:|---|
+| `google-cloud-workspace.json` | 22 | 146 | 49 | Google Drive/Workspace, BigQuery, GCS, Cloud SQL, Spanner, AlloyDB, BYO-MCP |
+| `microsoft-enterprise.json` | 8 | 147 | 23 | SharePoint, OneDrive, Teams, Outlook, Entra ID, Dynamics 365 |
+| `atlassian-devtools.json` | 26 | 260 | 73 | Jira, Confluence, GitHub, GitLab, Azure DevOps, Bitbucket |
+| `crm-itsm-erp.json` | 48 | 412 | 140 | Salesforce, ServiceNow, Workday, SAP, Oracle, Zendesk |
+| `collaboration-productivity.json` | 55 | 387 | 148 | Slack, Box, Dropbox, Notion, Linear, Asana, Smartsheet |
+| **Total** | **159** | **1,352** | **433** | **All supported ingestion, federated, actions, & BYOMCP connectors** |
 
-![Connectors sub-tab — Enterprise data connector list and diagnostic inspection controls.](../assets/15-connectors.png)
+### Connector credentials & cross-project cloning
 
-### Connector credentials, and how they relate to Authorizations
+Connector credentials live inside `dataConnector.params` and `actionConfig.actionParams`, completely separate from `projects/*/locations/*/authorizations/*` (which belongs to agent tool OAuth under **Authorizations**). The in-modal **Token Help** panel links to `docs/Connectors_Auth_Guide.md` (covering Atlassian and Microsoft OAuth 3LO setups requiring `offline_access`).
 
-Connector credentials (client ID, client secret, refresh token, instance/tenant IDs) are stored inside the connector itself, under `dataConnector.params` and `actionConfig.actionParams`. **Nothing on this tab reads or writes `projects/*/locations/*/authorizations/*`.** The **Authorizations** tab governs a different resource — OAuth clients that *agents* use for *tool* calls. The two are unrelated except that the Architecture scanner draws Agent → Authorization edges.
-
-The in-modal **Token Help** panel points at [docs/Connectors_Auth_Guide.md](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/docs/Connectors_Auth_Guide.md), which covers Atlassian (Jira / Confluence) and Microsoft (SharePoint / Teams / Outlook) OAuth 3LO setup — both requiring the `offline_access` scope so a refresh token is issued — alongside the 156-connector validation catalog in the **Validation Checklist** tab.
-
-### How to: clone a connector to another project
-
-For a supported vendor, **Copy cURL** produces a ready-to-run `:setUpDataConnector` request ([L584-L699](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx#L584-L699)). It builds `{ collectionId: "<id>-clone", collectionDisplayName: "Cloned <id>", dataConnector: {...} }`, redacts `client_id`, `client_secret`, `refresh_token`, `instance_id`, `tenant_id` and `azure_tenant` to `[YOUR_...]` placeholders, strips `static_ip_enabled`, and leaves a literal `PROJECT_ID` for you to substitute. The button appears only for a 28-vendor allowlist (jira, confluence, sharepoint, onedrive, ms-onedrive, outlook, ms-outlook, teams, ms-teams, entraid, entra, azure_active_directory, salesforce, servicenow, slack, box, dropbox, notion, zendesk, github, gitlab, hubspot, linear, monday, shopify, asana, smartsheet, trello, workday).
+- **Copy cURL** (`components/ConnectorDetailsModal.tsx`): Generates a `:setUpDataConnector` command for a 29-entry vendor allowlist (`jira` through `workday`), redacting `client_id`, `client_secret`, `refresh_token`, `instance_id`, `tenant_id`, and `azure_tenant` to `[YOUR_...]` placeholders and stripping `static_ip_enabled`.
+- **Clone (`DuplicateConnectorModal` / `duplicateFieldUtils.ts`)**: Expanded beyond legacy federated sources (`components/connectors/duplicate/duplicateFieldUtils.ts`). Eligible connectors include:
+  - **34** headless ingestion sources (`HEADLESS_INGESTION_SOURCES`, including Entra ID, Teams, Outlook, ServiceNow, Workday, Notion, Linear, Shopify, SAP S/4HANA, Concur, NetSuite, Oracle Fusion, PeopleSoft, PagerDuty, Airtable, `custom_mcp`, `bigquery_mcp`, `looker_mcp`, `geminidataanalytics_mcp`, Google Workspace/GCP stores)
+  - All non-Google-managed `THIRD_PARTY_FEDERATED`, `FEDERATED`, and `ACTIONS` connectors
+  - Any connector using headless `authType` (`OAUTH_TWO_LEGGED`, `API_KEY`, `PAT`, `BASIC`, `BASIC_AUTH`, `PASSWORD`, `NO_AUTH`, `SERVICE_ACCOUNT`)
+  - `slack_federated_search` when using API Token or Google-managed OAuth
+  - Legacy V1 Google sources (`google_mail`, `google_drive`, `google_calendar`, `google_chat`) in `DATA_INGESTION` mode when Domain-Wide Delegation (`DOMAIN_WIDE_DELEGATION`) is configured.
 
 > [!CAUTION]
-> The redaction applies to the **cURL button only**. The raw JSON block rendered below it on the Configuration tab is **not** redacted — real secrets are visible on screen. Do not screen-share or screenshot that panel.
+> **Raw connector JSON is unredacted.** Copy cURL redacts secret keys, but the raw JSON editor on the **Configuration** tab displays stored secret fields on screen when returned by the API. Avoid screen-sharing that view.
 
-**Duplicate** (the table action) is stricter than the cURL button. It refuses unless `connectorType === 'THIRD_PARTY_FEDERATED'` **and** the source is one of `jira, confluence, sharepoint, onedrive, ms-onedrive, teams, ms-teams, outlook, ms-outlook` ([L235-L258](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useConnectorsPage.ts#L235-L258)).
+### BYO-MCP (Bring Your Own MCP Server)
 
-### BYO-MCP (bring your own MCP server)
+For `custom_mcp` connectors, the **BYOMCP Settings & JSON** tab (`components/connectors/BYOMCPConfigTab.tsx`, backed by `hooks/useBYOMCPConfig.ts` and `components/connectors/byomcp/*`) edits Discovery Engine's live `actionConfig` schema cleanly:
 
-If a connector's `dataSource` is `custom_mcp`, the Configuration tab becomes **BYOMCP Settings & JSON** ([BYOMCPConfigTab.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/connectors/BYOMCPConfigTab.tsx)) with structured visual builders for authentication, query-routing metadata, tool schema overrides, and RFC 6901 citation mappings:
+1. **Agent Guidelines & Templates (`components/connectors/byomcp/AgentGuidelinesSection.tsx`)**:
+   - Edits **`actionConfig.actionParams.mcp_server_description`** and **`actionConfig.actionParams.mcp_agent_instructions`** (saved via `PATCH` with `updateMask=action_config.action_params`).
+   - Offers **4 domain archetype templates** (`Enterprise Search`, `Database / SQL Query Server`, `Issue Tracker & Project Management`, `General Enterprise Knowledge Server` in `components/connectors/byomcp/types.ts`) plus **`✨ Auto-Generate from Tools`** (`generateByomcpGuidance`) which inspects discovered tool names and parameters to synthesize planner guidance.
+2. **RFC 6901 JSON Pointer Citation Mappings (`CitationMappingsSection.tsx` & `citationPointerUtils.ts`)**:
+   - Reads and writes **`actionConfig.actionParams.citation_mappings`**, allowing grounded answers from MCP tool outputs to display clickable titles, URLs, snippets, and IDs.
+   - Supported roles per tool entry: **`items`** (root array pointer), **`uri`** (source link), **`title`**, **`snippet`**, and **`id`**.
+   - Validated against **RFC 6901** JSON Pointer syntax: empty string `""` targets the root object; non-empty pointers must start with `/` (max 512 chars, `~0` / `~1` escaping); supports up to **101** keys (up to 100 named tools plus the `""` default entry).
+   - Includes **Live Citation Preview** (renders sample citations from raw tool JSON) and **Auto-Discover from Live Tool** (invokes live `tools/call` or falls back to `outputSchema` to infer JSON Pointers automatically).
+3. **Tool Discovery (`Fetch Tools` vs `Refresh Tools from MCP`)**:
+   - **`Fetch Tools`** inside **BYOMCP Settings & JSON** (`DiscoveredToolsSection.tsx`): runs `handleRefreshToolsFromEndpoint`, **merges** newly discovered tools while preserving existing enabled/disabled tool selections and MCP tool annotations (`Read-Only`, `Destructive`, `Idempotent`, `Open-World`, `HITL`), and stages `bap_config` (`enabledActions`) until you click Save.
+   - **`Refresh Tools from MCP`** on the **Diagnostics** tab (`components/ConnectorDetailsModal.tsx`): calls `:refreshDataConnectorTools` (for Google-internal endpoints) or `listMcpTools`, marks **every** discovered tool `enabled: true`, and **immediately PATCHes** `dynamic_tools` and `bap_config` with no confirmation or diff.
+   - **3-tier CORS fallback (`services/api/mcp.ts`)**: `tools/list` attempts (1) direct JSON POST, (2) credential-free simple `text/plain;charset=UTF-8` POST (avoiding preflight 404s on first-party endpoints), and (3) same-origin `/api/mcp-proxy` middleware, decoding both `application/json` and `text/event-stream` SSE payloads.
+4. **OAuth, PKCE, Agent Gateway & VPC-SC (`AuthSettingsSection.tsx` & `AdvancedParamsSection.tsx`)**:
+   - **Credential-Safe OAuth PATCH**: When `client_id` and `client_secret` are untouched/blank (`!authChanged`), saving omits all `OAUTH_ACTION_PARAM_KEYS` so masked secrets in Discovery Engine are preserved and `400 INVALID_ARGUMENT` rejections are prevented.
+   - **PKCE & HTTP Basic Override**: Toggles for **Enable OAuth 2.0 PKCE** (`pkce_support_enabled`) and **HTTP Basic Secret Override** (`client_secret_basic_override`).
+   - **Agent Gateway & Service Directory**: Supports **Enable Agent Gateway Private Egress** (`use_agent_gateway_egress`, `agent_gateway_engine`, `egress_fqdns`) and **Service Directory Service Name (VPC-SC)** (`actionConfig.serviceName`, `updateMask=action_config.service_name`).
 
-1. **Dynamic Tool Discovery (`tools/list`)**:
-   - Clicking **Refresh Tools** ([handleRefreshMcpTools](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx#L82-L144)) queries the MCP server via JSON-RPC 2.0 `tools/list`, populates `dynamicTools`, and updates `bapConfig.enabledActions`.
-2. **Smart Routing & Evaluation Advisor (`AgentGuidelinesSection.tsx`)**:
-   - Configures `params.custom_mcp_Metadata.mcp_server_description` (**MCP Server Description**) and `params.custom_mcp_Metadata.mcp_agent_instructions` (**Agent Instructions**), which the Gemini Enterprise query planner uses to decide **when** to invoke this MCP server vs. sibling search data stores.
-   - Includes a **Smart Routing & Evaluation Advisor** with 6 domain archetype presets (`Database / SQL`, `Issue Tracker / ITSM`, `CRM / ERP / Finance`, `DevOps & Infrastructure`, `Knowledge & Document Search`, `General MCP Tooling`) and an **Auto-Generate from Discovered Tools** button (`inferByomcpRoutingProposal`) that inspects live tool names and JSON-Schema parameters to synthesize routing descriptions and instructions.
-   - **Credential-Safe Metadata-Only `PATCH`**: Saving routing metadata sends `updateMask=params.custom_mcp_Metadata` while explicitly stripping `client_id` and `client_secret` from the `PATCH` payload so masked `"*****"` OAuth secrets are never overwritten in Google Cloud.
-3. **Discovered Tools & Schema Override Builder (`DiscoveredToolsSection.tsx`)**:
-   - Inspects every discovered tool's description and `inputSchema` (`jsonSchema` or `parameters`).
-   - Provides a visual **Override Schema** builder (`actionConfig.actionParams.mcp_tools_schema`) to add, edit, or mark required JSON-Schema parameters (`STRING`, `NUMBER`, `INTEGER`, `BOOLEAN`, `ARRAY`, `OBJECT`) and per-field descriptions when an upstream MCP server exposes incomplete parameter schemas.
-4. **RFC 6901 JSON Pointer Citation Mappings (`CitationMappingsSection.tsx`)**:
-   - Configures `actionConfig.actionParams.mcp_tools_citation_keys` so Gemini Enterprise can extract grounded source titles and clickable links from MCP tool JSON responses.
-   - Each citation rule specifies:
-     - **`tool_names`** — array of MCP tool names the rule applies to (selectable via chips from discovered tools).
-     - **`title_key`** — **RFC 6901** JSON Pointer path to the citation title in the tool's JSON response (must start with `/`, e.g., `/results/0/title` or `/title`).
-     - **`url_key`** — **RFC 6901** JSON Pointer path to the citation URL in the tool's JSON response (must start with `/`, e.g., `/results/0/url` or `/url`).
-     - **`url_Match_pattern`** — optional regex pattern to validate or filter extracted URLs (e.g., `^https://.*`).
+### Field reference — Create Data Store & Connector Configuration
 
-> [!WARNING]
-> **Refresh Tools has no confirmation and no diff.** [handleRefreshMcpTools](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/ConnectorDetailsModal.tsx#L82-L144) queries the MCP server, marks **every** discovered tool `enabled: true`, and **replaces** `bapConfig.enabledActions` with the complete list. Any deliberate disabling you had configured is silently undone. Success reads `Tools refreshed successfully! Updated dynamicTools and bapConfig.`
-
-<details>
-<summary>Under the hood — how tools are discovered</summary>
-
-[listMcpTools](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/mcp.ts#L66-L111) posts JSON-RPC `{"jsonrpc":"2.0","id":0,"method":"tools/list"}`. For first-party Google endpoints it deliberately sends **no credentials** and uses `Content-Type: text/plain;charset=UTF-8` to dodge a CORS preflight those endpoints answer with 404 — there's a long comment explaining this at [L80-L99](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/mcp.ts#L80-L99). Failures surface as `MCP endpoint <url> returned HTTP <status>: <body>`.
-
-The separate **MCP Servers** page (`#/mcp-servers`, not in the sidebar) is a discovery helper: pick a **GCP Region** from 9 options and click **Scan for Services** to find Cloud Run services that might be MCP servers. See [McpServersPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/McpServersPage.tsx).
-</details>
-
-### Field reference — Create Data Store
-
-| Field | What to enter | Required | Notes / Default |
+| Surface | Field | What to enter | Notes / Default |
 |---|---|---|---|
-| **Display Name** | Human-readable name | Yes | Editable later |
-| **Data Store ID** | `[a-z0-9-]{1,63}` | Yes | **Permanent** |
-| **Default Parser** | Digital / Layout / OCR | Yes | Digital |
-| **Parser Overrides** | Per-type parser for `pdf`, `docx`, `xlsx`, `pptx`, `html` | No | `Use Default ({defaultParser})` |
-
-### Field reference — Connector Configuration header
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Project ID** | GCP project ID | Yes | Editable here |
-| **Project Number** | Numeric project number | Yes | Needed for `X-Goog-User-Project` |
-| **Location** | `global` / `us` / `eu` | Yes | `global` |
-| **Log Scan Duration (Hours)** | Hours of Cloud Logging to scan | Yes | `2`, minimum `1` |
+| Create Data Store | **Display Name** | Human-readable label | Editable later via **Edit** |
+| Create Data Store | **Data Store ID** | `[a-z0-9-]{1,63}` | **Permanent** |
+| Create Data Store | **Default Parser** | Digital / Layout / OCR | Defaults to Digital |
+| Create Data Store | **Parser Overrides** | `pdf`, `docx`, `xlsx`, `pptx`, `html` | Defaults to `Use Default` |
+| Connector Header | **Location** | `global` / `us` / `eu` | Re-scans collections on change |
+| Connector Header | **Log Scan Duration (Hours)** | Integer hours ≥ 1 | Default `2` |
 
 ### Known limitations & gotchas
 
-- **Only generic unstructured search stores can be created here.** No GCS-source, BigQuery, website, structured, media, or connector store types. See the IMPORTANT callout above.
-- **Pagination label is off by one** — first page says "Page 2".
-- **Collection fetch failures are swallowed** to `console.warn` ([DataStoresPage.tsx#L133-L135](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/DataStoresPage.tsx#L133-L135)). If collections can't be listed you just see a read-only Collection ID and no explanation.
-- **Engine and data-store fetch failures on the Connectors tab are swallowed** to `console.error` ([useConnectorsPage.ts#L90-L103](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useConnectorsPage.ts#L90-L103)), which is why **Associated App** can be silently empty.
-- **Raw connector JSON is unredacted** on screen.
-- **Refresh Tools re-enables everything** without asking.
-- Only the **first 5** operations are shown in diagnostics.
-- [DiscoveryActionsCard.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/discovery/DiscoveryActionsCard.tsx) is **dead code** — imported nowhere. Its "List Engines" / "List Agents" buttons are not reachable in the app. Ignore any older documentation that mentions a "Discovery Actions" card.
+- **Create Data Store modal only creates generic unstructured search stores** (`GENERIC`, `SOLUTION_TYPE_SEARCH`, `CONTENT_REQUIRED`).
+- **`Refresh Tools from MCP` on the Diagnostics tab has no confirmation** and immediately enables all discovered tools; use **Fetch Tools** inside **BYOMCP Settings & JSON** when you need staged merging.
+- **Diagnostics keeps only `recentOps.slice(0, 5)`** recent operations in the UI detail panel.
+- **Raw connector JSON is unredacted** on screen (unlike Copy cURL and the BYO-MCP wizard preview).
+- `components/discovery/DiscoveryActionsCard.tsx` remains dead code (imported nowhere in the app).
 
 ### Troubleshooting
 
-| Symptom / exact error | Cause | Fix |
+| Symptom / exact message | Cause | Fix |
 |---|---|---|
-| `No data stores found for the provided configuration.` | Wrong Location or Collection ID, or genuinely none | Try `global`, `us`, `eu` in turn; confirm the collection |
-| First page reads "Page 2" | Off-by-one in the pager | Cosmetic; ignore |
-| `Data Store creation is taking longer than expected. It is still provisioning in Google Cloud: <op>` | Provisioning exceeded 5 min of polling | Wait, then click **Fetch Data Stores** again |
-| `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.` | Bucket has no CORS rule | Apply the printed `gcloud storage buckets update` command |
-| `Failed to delete N data store(s):` | Permissions, or store in use | Read the per-store lines; detach from engines first |
-| `MCP endpoint <url> returned HTTP <status>: <body>` | MCP server down, wrong URL, or auth rejected | Verify the URL responds to `tools/list`; check the auth settings |
-| `MCP Server returned empty tools list` | Server reachable but exposes nothing | Fix the server's tool registration |
-| Status `FAIL` but the connector looks fine | Any log error in the window forces FAIL | Lower **Log Scan Duration (Hours)**; read the actual log entries |
-| **Associated App** empty for a working connector | Heuristic matching + swallowed fetch errors | Confirm linkage on **Architecture** |
+| `No data stores found for the provided configuration.` | Wrong Location/Collection, or none exist | Try `global`, `us`, `eu`; verify Collection ID |
+| `Collection Discovery Notice: Could not list custom collections (<msg>). Defaulting to default_collection.` | Missing collection list permission | Safe fallback to `default_collection`; grant viewer if custom collections exist |
+| `Association Discovery Warning: Could not verify Associated Apps...` | Engine/DataStore list lookup failed while mapping connectors | Verify permissions; check **Architecture** for full project wiring |
+| `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.` | Missing CORS rule or missing `OPTIONS` / `Authorization` headers | Apply the printed `gcloud storage buckets update` command |
+| `SLA Stale` badge on a connector row | Latest sync run failed or exceeded `2x` configured `refreshInterval` | Click **Run Diagnostics** and inspect **Logs & Raw State** or **GCS Dead-Letter Inspector** |
+| `MCP endpoint <url> returned HTTP <status>: <body>` | Endpoint unreachable, SSRF blocked, or auth rejected | Verify public HTTPS URL and `tools/list` auth configuration |
+| `MALFORMED_JSONL` in Dead-Letter Inspector | Corrupt JSON line inside GCS error file | Inspect raw line reported by the dead-letter parser |
 
 ---
 
 ## Quota & Cost Estimator
 
-Route: `#/quota`. Source: [GEQuotaUsagePage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/GEQuotaUsagePage.tsx) → [CostsUI.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx).
+Route: `#/quota` (supports `?tab=quota` and `?tab=finops`). Sidebar group: **Operations & FinOps**, with sub-links **Quota & Capacity Simulator** and **FinOps Cloud Billing**. Source: `pages/GEQuotaUsagePage.tsx` → `components/dashboard/CostsUI.tsx`.
 
 ### What it's for
 
-Gemini Enterprise quota is **pooled**: your daily allowance for each capability is your licence count multiplied by a per-licence rate. This tab lets you enter (or auto-fill) your licence count and edition, then shows your modelled daily ceiling next to the last 24 hours of real usage pulled from Cloud Monitoring.
+This module combines two operational views behind `<Tabs>`:
+1. **Quota & Capacity Simulator (`?tab=quota`)**: Models daily pooled quota limits and per-user caps across **8 Gemini Enterprise editions**, then compares them against live daily usage pulled from Cloud Monitoring (`America/Los_Angeles` Pacific midnight reset window).
+2. **FinOps Cloud Billing (BigQuery) (`?tab=finops`)**: Queries **real month-to-date (MTD) net spend (`cost + credits`)**, gross spend, and credits directly from your Cloud Billing BigQuery export table.
 
-> [!WARNING]
-> **Despite the tab name, this page contains no cost, price, or currency logic of any kind.** There is nothing in [CostsUI.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx) that reads a price list, a billing SKU, or a rate card. It estimates **quota units**, not money.
-> Further, every per-licence multiplier is a **hard-coded constant in the front-end source** ([L246-L267](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L246-L267)) — not fetched from any API. If Google changes an entitlement, this page keeps showing the old number until someone edits the code and redeploys.
-> **Never use this page as billing truth, a contractual limit, or evidence in a support case.** Confirm real entitlements with your Google Cloud account team and real spend in Cloud Billing.
-
-Note also that the in-page heading is `Gemini Enterprise Quota Usage`, which does not match the sidebar label **Quota & Cost Estimator**.
-
-### The screen, explained
+### Tab 1: Quota & Capacity Simulator (`?tab=quota`)
 
 | Region | Contents |
 |---|---|
-| Header | Title `Gemini Enterprise Quota Usage`, subtitle *"Model and calculate your organization's pooled Gemini Enterprise quota limits."*, Cloud Console button to `console.cloud.google.com/gemini-enterprise/user-license?project=<p>` |
-| **How to Check Usage in Console** | Collapsible 4-step walkthrough for verifying numbers in the Console |
-| Auto-fill row | **Project-Local Licenses (Auto-fill)** (green) and **Auto-fill from Cloud Billing** (blue) |
-| Inputs | **Subscription Profile**, **Project Region (Auto-fill)**, **Gemini Enterprise Edition**, **Number of User Licenses** |
-| Panel | Heading `Gemini Enterprise Quota Usage` with a `Project Level` badge |
-| Cards | Three groups: `Data & actions`, `Unified search & assistant`, `Agents` |
-| Footer | **How Quota Pooling Works** explainer |
+| Header | Title **`Quota & Cost Estimator`**, **Refresh** button (triggers fresh license discovery + Cloud Monitoring queries), and Cloud Console link (`console.cloud.google.com/gemini-enterprise/user-license?project=<p>`) |
+| Auto-fill row | **Project-Local Licenses (Auto-fill)** and **Auto-fill from Cloud Billing** (`listBillingAccounts` → `listBillingAccountLicenseConfigs`) |
+| Inputs | **Subscription Profile**, **Project Region (Auto-fill)** (`All Regions (Total Pooled)`, `Global`, `US`, `EU`), **Gemini Enterprise Edition** (**8 editions**), **Number of User Licenses** |
+| **Limit any single-user's quota (`GA`)** | Toggle + whole-number multiplier ≥ `1` (defaults to `10`, quick presets `1x`, `5x`, `10x`, `20x`) computing per-user daily caps and `usersToExhaustPool` |
+| **Live Quota Cards (7 cards)** | Live Cloud Monitoring daily usage vs. pooled daily ceiling (colored blue `<75%`, yellow `>75%`, red `>90%`) |
+| **Edition Entitlements & Pooled Allocations (Calculated)** | 3 entitlement cards: **No-code agent building tools (Create)** (`1`/`10` per seat/day), **Storage + data indexing** (`30`/`75` GiB/seat; `$5/GiB/month` prorated overage), and **AI developer tools credits** (`$10`/`$15` per seat/month, 7-day rolling pool capped on Standard/Plus) |
 
-**Project Region (Auto-fill)** offers `All Regions (Total Pooled)`, `Global`, `US`, `EU`. **Gemini Enterprise Edition** is `Standard` or `Plus`. **Number of User Licenses** has a minimum of 1.
+> [!NOTE]
+> **Key Fixes Since Earlier Versions:**
+> - **Pacific Midnight Window (`America/Los_Angeles`):** Cloud Monitoring queries now align to `getPacificMidnightStartIso` (resetting daily at 00:00 PT) rather than a rolling 24-hour window.
+> - **Live Region Re-Query & Refresh:** Selecting a specific region (`global`, `us`, `eu`) appends `AND resource.labels.location="<loc>"` and immediately re-queries live Cloud Monitoring metrics; clicking the header **Refresh** button re-runs both license discovery and metrics without reloading the page.
+> - **No Silent License Failures:** If probing project-local licenses fails, an amber **`licenseDiscoveryWarning`** banner displays the exact API error.
+> - **Card Footnote:** Unavailable cards cite both required permissions: `Requires monitoring.timeSeries.list & serviceconsumermanagement.quota.get`.
 
-![Quota & Cost Estimator — Pooled quota calculator modeling daily limits across Data & actions, Unified search & assistant, and Agents capabilities against live 24-hour Cloud Monitoring usage.](../assets/16-quota-cost.png)
+![Quota & Cost Estimator — Quota & Capacity Simulator showing edition selection, GA single-user limit multiplier, and live Pacific-midnight Cloud Monitoring cards.](../assets/16-quota-cost.png)
 
-### The multipliers (hard-coded)
+### The 8 Editions & 7 Live Quota Cards
 
-Daily limit = **licences × multiplier**.
+Source: `EDITION_QUOTA_SPECS` in `components/dashboard/CostsUI.tsx` (`Idea generation` was removed from the live card grid, leaving **7** monitored capabilities):
 
-| Capability | Card title | Unit | Standard | Plus |
-|---|---|---|---|---|
-| Tasks and actions | `Tasks and actions` | tasks / day | 160 | 200 |
-| Text answer generation | `Text answer generation` | generations / day | 160 | 200 |
-| Image generation | `Image generation` | images / day | 5 | 10 |
-| Video generation | `Video generation` | videos / day | 2 | 3 |
-| Grounding with Google Search | `Grounding with Google search` | queries / day | 160 | 200 |
-| Web grounding for enterprise | `Web grounding for enterprise` | queries / day | 160 | 200 |
-| Idea generation | `Idea generation` | ideas / day | 1 | 1 |
-| Deep research | `Deep research` | queries / day | 3 | 10 |
-
-Source: [CostsUI.tsx#L246-L281](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L246-L281).
-
-### Where the live numbers come from
-
-Each card queries one Cloud Monitoring metric of the form `discoveryengine.googleapis.com/quota/<SUFFIX>/usage`, filtered to `resource.type="discoveryengine.googleapis.com/Location"`, aligned with `ALIGN_SUM` over an `86400s` window covering the **last 24 hours**. One request per metric, fired together via `Promise.allSettled` ([L318-L326](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L318-L326)) — the Monitoring API only allows a single `metric.type` per call.
-
-| Capability | Standard metric suffix | Plus metric suffix |
-|---|---|---|
-| Tasks and actions | `tasks_and_actions_tier_enterprise_regional` | `tasks_and_actions_tier_enterprise_plus_regional` |
-| Text answer generation | `text_answer_gen_tier_enterprise_standard_regional` | `text_answer_gen_tier_enterprise_plus_regional` |
-| Image generation | `image_gen_tier_enterprise_regional` | `image_gen_tier_enterprise_plus_regional` |
-| Video generation | `video_gen_numbers_tier_enterprise_regional` | `video_gen_numbers_tier_enterprise_plus_regional` |
-| Grounding with Google Search | `grounding_with_search_tier_enterprise_regional` | `grounding_with_search_tier_enterprise_plus_regional` |
-| Web grounding | `web_grounding_for_enterprise_tier_enterprise_regional` | `web_grounding_for_enterprise_tier_enterprise_plus_regional` |
-| Idea generation | `idea_gen_start_instance_tier_enterprise_standard_regional` | `idea_gen_start_instance_tier_enterprise_regional` |
-| Deep research | `deep_research_query_total_tier_enterprise_standard_regional` | `deep_research_query_total_tier_enterprise_regional` |
-
-> [!WARNING]
-> Look at the last two rows. Six capabilities switch to a `..._plus_regional` metric on the Plus edition, but **Idea generation and Deep research do not** — their "Plus" suffix is `..._tier_enterprise_regional`, with no `_plus_` ([L293-L314](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L293-L314)). Either those two metrics genuinely have different names upstream, or this is a copy-paste bug. On a Plus tenancy, verify those two cards against the Console before trusting them.
-
-### How to: model your quota
-
-1. Click **Project-Local Licenses (Auto-fill)** to read licence configs directly from the project, or **Auto-fill from Cloud Billing** to sum licences across the billing account.
-2. If you used the billing path, pick a **Subscription Profile**.
-3. Optionally narrow **Project Region (Auto-fill)**.
-4. Confirm **Gemini Enterprise Edition** — this changes both the multipliers and which metric is queried.
-5. Adjust **Number of User Licenses** by hand if the auto-fill is wrong.
-
-**Expected result:** every card shows `used / limit` with a coloured bar — blue normally, **yellow above 75%**, **red above 90%** ([QuotaCard L391-L423](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L391-L423)). If you leave the licence box blank the denominator shows `-`.
-
-> [!IMPORTANT]
-> **There is no Refresh button and no time-range control.** The data refetches only when the **project number** or the **edition** changes ([L389](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L389)). To get fresh numbers, reload the page or toggle the edition and back. Changing licence count or region recalculates the *limit* but does **not** re-query usage.
+| Edition | Tasks / Text / Search / Web Grounding (per seat/day) | Image / Video | Deep Research | No-code Agents | Storage (GiB/seat) | Dev Credits ($/mo) | Single-User Limit Supported? |
+|---|---|---|---|---|---|---|---|
+| **Standard** | 160 | 5 / 2 | 3 | 1 | 30 | $10 | Yes |
+| **Plus** | 200 | 10 / 3 | 10 | 10 | 75 | $15 | Yes |
+| **Standard Emerging Market** | 40 | 0 / 0 | 1 | 1 | 10 | $0 | Yes |
+| **Pay-As-You-Go (Consumption Only)** | 0 | 0 / 0 | 0 | 0 | 0 | $0 | No |
+| **EDU** | 40 | 2 / 1 | 1 | 1 | 5 | $0 | No |
+| **EDU Pro** | 200 | 10 / 3 | 10 | 10 | 50 | $0 | No |
+| **Frontline Worker** | 40 | 2 / 1 | 1 | 0 | 2 | $0 | No |
+| **Frontline Starter** | 20 | 0 / 0 | 0 | 0 | 2 | $0 | No |
 
 <details>
-<summary>Under the hood — the auto-fill chain</summary>
+<summary>Under the hood — live Cloud Monitoring metric suffixes</summary>
 
-**Billing path:** `listBillingAccounts` → `listBillingAccountLicenseConfigs` → sum `licenseConfigDistributions`, filtered to `projects/<p>/locations/<loc>` when a region is selected.
+Metrics query `discoveryengine.googleapis.com/quota/<SUFFIX>/usage` with `resource.type="discoveryengine.googleapis.com/Location"` (plus optional `resource.labels.location` filter) from Pacific midnight to `now`:
 
-**Project-local path:** `listLicenseConfigsUsageStats` probed across `['global','us','eu']`, then `getLicenseConfig` for `licenseCount` and `subscriptionTier`. Tier mapping: `GEMINI_ENTERPRISE_PLUS` → Plus, `GEMINI_ENTERPRISE` → Standard, and anything matching `*internal_only_agent_space` falls back to Standard.
+| Card Title | Standard Monitoring Tier Suffix | Plus Monitoring Tier Suffix |
+|---|---|---|
+| `Tasks and actions` | `tasks_and_actions_tier_enterprise_regional` | `tasks_and_actions_tier_enterprise_plus_regional` |
+| `Text answer generation` | `text_answer_gen_tier_enterprise_standard_regional` | `text_answer_gen_tier_enterprise_plus_regional` |
+| `Image generation` | `image_gen_tier_enterprise_regional` | `image_gen_tier_enterprise_plus_regional` |
+| `Video generation` | `video_gen_numbers_tier_enterprise_regional` | `video_gen_numbers_tier_enterprise_plus_regional` |
+| `Grounding with Google search` | `grounding_with_search_tier_enterprise_regional` | `grounding_with_search_tier_enterprise_plus_regional` |
+| `Web grounding for enterprise` | `web_grounding_for_enterprise_tier_enterprise_regional` | `web_grounding_for_enterprise_tier_enterprise_plus_regional` |
+| `Deep research` | `deep_research_query_total_tier_enterprise_standard_regional` | `deep_research_query_total_tier_enterprise_regional` |
 
-Both paths hide their failures: the project-licence catch only does `console.error` ([L236-L240](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L236-L240)) and the per-region probe has a completely empty `catch (_e)` ([L188-L190](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/dashboard/CostsUI.tsx#L188-L190)). A region you lack permission on is indistinguishable from a region with zero licences.
+Note: `Plus` and `EDU Pro` share the `Plus` `monitoringTier`, and `Deep research` on `Plus` still uses `deep_research_query_total_tier_enterprise_regional` without `_plus_` — verify high Deep Research numbers against Cloud Console if needed.
 </details>
 
-### Field reference
+### Tab 2: FinOps Cloud Billing (BigQuery) (`?tab=finops`)
 
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Subscription Profile** | Billing-account licence config | No | Only populated after billing auto-fill |
-| **Project Region (Auto-fill)** | `All Regions (Total Pooled)` / `Global` / `US` / `EU` | No | All Regions |
-| **Gemini Enterprise Edition** | `Standard` / `Plus` | Yes | Standard; **re-triggers the metric fetch** |
-| **Number of User Licenses** | Integer ≥ 1 | Yes | Auto-filled or manual; changes limits only |
+Source: `components/dashboard/CostsUI.tsx` (`data-testid="finops-billing-export-section"`).
 
-### Known limitations & gotchas
+1. Enter your Cloud Billing BigQuery export table in the **Billing Export Table** input (validated against `BILLING_EXPORT_TABLE_REGEX`, e.g., `my-billing-proj.billing_export.gcp_billing_export_v1_*` or exact partition/date table).
+2. Click **`Estimate Scan (Dry Run)`** (or let **`Query MTD Net Spend`** run the automatic zero-cost dry run first via `dryRunBigQueryQuery`).
+3. If the estimated scan size is within the **`5 GiB`** (`5,120.00 MB`, `FINOPS_MAX_BYTES_BILLED = '5368709120'`) guardrail, `runBigQueryQuery` queries month-to-date (`usage_start_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)`) charges matching Discovery Engine / Gemini Enterprise / Agentspace / Vertex AI / AI Platform / BigQuery / Cloud Run SKUs and renders:
+   - **Net Spend (`cost + credits`)**
+   - **Gross Cost** and **Total Credits**
+   - Per-service and per-SKU breakdown table.
 
-- **No cost calculation exists.** The "Cost Estimator" half of the tab name is unbacked by code.
-- **All multipliers are front-end constants**, not live entitlements.
-- **No refresh control and a fixed 24-hour window.**
-- **Idea generation / Deep research Plus metrics look wrong** (missing `_plus_`).
-- **Auto-fill failures are silent** — an empty licence count may mean "none found" or "no permission".
-- Cards read `Unavailable` (amber) with the footnote `Requires monitoring.timeSeries.list` when a metric can't be fetched; a banner summarises `N metric(s) could not be fetched and are marked as Unavailable.`
+![FinOps Cloud Billing (BigQuery) — Querying real month-to-date net spend, gross cost, and credits from Cloud Billing BigQuery export with a 5 GiB scan guardrail.](../assets/30-finops-billing.png)
+
+> [!CAUTION]
+> **Per-seat multipliers in `EDITION_QUOTA_SPECS` remain front-end reference constants.** Confirm binding contractual limits with Google Cloud Console (`IAM & Admin -> Quotas`) or your account team, and rely on **FinOps Cloud Billing (BigQuery)** for authoritative MTD spend.
 
 ### Troubleshooting
 
 | Symptom / exact error | Cause | Fix |
 |---|---|---|
-| `Missing 'monitoring.timeSeries.list' permission to view live usage.` | Caller lacks Monitoring Viewer | Grant `roles/monitoring.viewer` on the project |
-| `Failed to fetch live usage metrics from Cloud Monitoring.` | API disabled or transient | Enable `monitoring.googleapis.com`; reload |
-| `Failed to load live usage metrics from Cloud Monitoring.` | Same, at initial load | As above |
-| `N metric(s) could not be fetched and are marked as Unavailable.` | Subset failed | Check which cards are amber; usually a metric that doesn't exist on your tier |
-| `Failed to load billing accounts.` | No `billing.accounts.list` | Grant Billing Account Viewer, or enter licences manually |
-| `Failed to load subscription profiles.` | No licence configs on the billing account | Enter licences manually |
-| Card shows `Unavailable` + `Requires monitoring.timeSeries.list` | That single metric failed | See rows above |
-| Limit shows `-` | Licence count blank | Enter **Number of User Licenses** |
-| Numbers look stale | No auto-refresh | Reload the page |
+| `Missing 'monitoring.timeSeries.list' permission to view live usage.` | Missing Monitoring Viewer | Grant `roles/monitoring.viewer` |
+| `Failed to fetch live usage metrics from Cloud Monitoring.` | Monitoring API disabled or request failed | Enable `monitoring.googleapis.com` and click **Refresh** |
+| `N metric(s) could not be fetched and are marked as Unavailable.` | Subset of metrics failed or unavailable on tier | Inspect amber cards; verify `monitoring.timeSeries.list` & `serviceconsumermanagement.quota.get` |
+| `Failed to auto-discover project-local licenses: <msg>` | `listLicenseConfigsUsageStats` failed across `global`/`us`/`eu` | Grant license viewer permissions or enter user license count manually |
+| `Estimated scan (<X> MB) exceeds the 5,120 MB (5 GiB) FinOps safety guardrail.` | BigQuery billing export scan exceeds 5 GiB limit | Target a narrower export view or date-partitioned table |
 
 ---
 
 ## Engines & Assistants
 
-Route: `#/assistant`. Source: [AssistantPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/AssistantPage.tsx).
+Route: `#/assistant` (`#/assistant?tab=customize` deep-links to **Domains & Vanity URLs**). Sidebar group: **Apps & Agents**, with expandable sub-links **All Engines & Apps** and **Domains & Vanity URLs**. Source: `pages/AssistantPage.tsx`, `hooks/useAssistantList.ts`, `components/assistants/page/AssistantListTable.tsx`, and `components/assistants/page/AssistantDetailView.tsx`.
 
 ### What it's for
 
-An **engine** (also called an app) is the thing your users actually talk to. It bundles a set of data stores, a set of agents, and a configuration — system instructions, web grounding, retention, safety. Every engine exposes an **assistant**, which is the conversational front door.
-
-This tab lists every engine in a location, lets you edit its configuration, run the live **Assistant Configuration & Best-Practices Evaluator**, deploy public or private redirect URLs, and **chat with it right here** to see whether it answers correctly and what it cited.
+An **Engine** (App) ties together your data stores, web app features, CMEK status, egress gateway, and IAM access; its **`default_assistant`** carries system/style instructions, retention TTL, Model Armor guardrails, banned phrases, SDP policies, Skills, User Memories, and attached agents. Here you manage them, audit production readiness, configure **Domains & Vanity URLs**, and test answers live in the **Playground**.
 
 ### The screen, explained
 
-**Project Configuration** sits at the top: Project ID, Project Number, Location, and a Cloud Console button to `console.cloud.google.com/gemini-enterprise/apps?project=<p>`. All calls from this page pin `collectionId: 'default_collection'` and `assistantId: 'default_assistant'`.
+**Engine List (`components/assistants/page/AssistantListTable.tsx`):**
+- `PageHeader` + `ScopeBar` with **Location** (`global`, `us`, `eu`) synced to `WorkspaceScopeContext`.
+- **`Columns`** dropdown button allowing admins to toggle/pin secondary columns (`Show All`, `Reset Auto`).
+- Sortable columns: **Display Name**, **Engine ID**, **App Type**, **Web Grounding**, **Instructions**, **Policy**, **Vertex Agents**.
+- Per-row actions: **Chat** (green chat-bubble icon launching Playground), **`Evaluate [Experimental]`** (launches 5-pillar Evaluation Studio directly from the table), and **`View / Edit`**.
 
-**The engine table** ([AssistantListTable.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/page/AssistantListTable.tsx)) has a search box (placeholder `Filter Engines...`), a **Refresh** button, and 10 rows per page:
-
-| Column | Meaning |
-|---|---|
-| **Display Name** | The engine's name |
-| **Engine ID** | Resource ID |
-| **App Type** | Derived, not stored — see below |
-| **Web Grounding** | Active only if `webGroundingType` is `WEB_GROUNDING_TYPE_GOOGLE_SEARCH` or `WEB_GROUNDING_TYPE_ENTERPRISE_WEB_SEARCH` |
-| **System Instructions** | Badge. Tooltip: `Custom system instructions configured (may cause issues for Gemini Enterprise). Click to view/edit.` or `No custom system instructions` |
-| **Customer Policy** | Whether a policy (e.g. retention) is set |
-| **Vertex Agents** | Count of attached Vertex AI agent configs |
-| **Actions** | Green chat-bubble icon (**Chat with Assistant**), purple **Evaluate** button (opens the **Assistant Configuration & Best-Practices Evaluator** modal), and **View / Edit** |
-
-**App Type** is computed in [determineAppType](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useAssistantList.ts#L42-L69): `SOLUTION_TYPE_CHAT` → `Chat`; `SOLUTION_TYPE_SEARCH` with `appType === 'APP_TYPE_INTRANET'` → `Gemini Enterprise`, otherwise `Search`; `SOLUTION_TYPE_RECOMMENDATION` → `Recommendation`; `SOLUTION_TYPE_GENERATIVE_CHAT` → `Gemini Enterprise`; anything else is title-cased. Empty list shows `No engines found in this location.`
-
-Every column is sortable (displayName, engineId, solutionType, webGrounding, instructions, policy, vertexAgents).
-
-### The detail view
-
-Clicking **View / Edit** opens [AssistantDetailView.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/page/AssistantDetailView.tsx), with three action buttons in the header — **Evaluate Config** (purple, opens `AssistantEvaluationModal.tsx`), **Backup Usage Logging** (blue), and **Backup Analytics** (green) — and eight sub-tabs:
-
-| Tab | Badge | Notes |
-|---|---|---|
-| **Overview** | — | Engine + assistant configuration forms |
-| **Agents** | — | Agents attached to this assistant + OpenTelemetry policy enforcement |
-| **Skills** | — | Manage organizational (`ENABLED` + `ALL_USERS`) and private (`PRIVATE` / `DISABLED`) `SKILL.md` workflow skills, display name validation (max 64 characters, `&` → `and`), and single/batch `.zip` / `.json` / `.csv` / `.md` import & export (`SkillsViewer.tsx`, `AddSkillModal.tsx`, `ExportSkillsModal.tsx`) |
-| **User Memories** | `Internal` | Visible when `isGoogleInternalProject` is detected (`AssistantDetailView.tsx:76-86`) |
-| **Connected DataStores** | `Beta` | Always visible in the sub-tab bar (`AssistantDetailView.tsx:87-91`); manage linked Search Data Stores and ACL controls |
-| **Notebooks** | — | Inspect and manage user notebooks |
-| **History** | — | Inspect user conversation sessions and turns |
-| **Customize** | — | **Deploy Redirect & Private Routing URL** provisioning, Cloud Build IAM pre-flight, Target Portal CID auto-discovery, and 1-click teardown |
-
-The **Customize** tab hosts redirect and private routing URL provisioning *and* teardown together so administrators can manage load balancers, Cloud DNS zones, and VPC-SC private endpoints from one place.
-
-### Assistant Configuration & Best-Practices Evaluator
-
-Clicking **Evaluate** on any engine row in `AssistantListTable.tsx` or **Evaluate Config** in `AssistantDetailView.tsx` opens the **Assistant Configuration & Best-Practices Evaluator** modal ([AssistantEvaluationModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/AssistantEvaluationModal.tsx), powered by [assistantEvaluationService.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/assistantEvaluationService.ts)).
-
-#### Live 6-Endpoint Probing & Top Scorecard Strip
-
-Clicking **Re-Run Live Audit** executes `runLiveAssistantEvaluation`, probing 6 live Google Cloud Discovery Engine endpoints in parallel (`getEngine`, `getAssistant`, `listAgents`, `listCollections`, `listDataStores` across all collections, and `getDataConnector` per collection to inspect `custom_mcp` connectors, `params.custom_mcp_Metadata`, `dynamicTools`, `actionConfig`, and `bapConfig`).
-
-At the top of the modal, a 4-card scorecard strip summarizes:
-1. **Best-Practice Score** (`0–100`) and letter grade (`A`, `B`, `C`, `D`, `F`).
-2. **Retrieval Latency Risk** (`LOW`, `MODERATE`, `HIGH`, `CRITICAL`) with expected P95 fan-out overhead (`+0.3s` to `+3.5s – 6.0s+`), Active Search Stores count (`<= 5` optimal), and Active 3P Federated Connectors count.
-3. **Query Optimization Skills** (`X Organizational / Y Total`, highlighting `N Private Only` skills if any lack `ALL_USERS` sharing).
-4. **BYOMCP Datastores** (`X Fully Configured / Y Total`).
-
-#### 5-Pillar Weighted Scoring Breakdown
-
-The evaluator scores the engine across **5 weighted pillars** totaling **100 points** (Retrieval & Fan-Out 25, Skills & Query Routing 20, Engine & Assistant Config 20/25, Security & Guardrails 20/15, BYOMCP Readiness 15):
-
-| Pillar | Weight (`pillarBudgets` / Spec) | Key Checks Audited |
-|---|---|---|
-| **Retrieval & Fan-Out** | **25 pts** | Search Data Store Fan-Out & Latency Budget (`retr-fanout`, optimal `1–5` stores, warning `6–8`, critical `> 8`), 3P Federated Connector Live Query Overhead (`retr-federated`), Redundant Duplicate Connector Types (`retr-duplicate-sources`), Vertex AI Search Tool Explicit Store Scoping (`retr-tool-config-alignment`), Stale or UnHealthy Connector State (`retr-connector-health`) |
-| **Skills & Query Routing** | **20 pts** | Organizational Query-Routing Skills Coverage (`skill-routing-coverage`, verifying `ENABLED` + `ALL_USERS` vs. `PRIVATE`), Skill Trigger Description Specificity (`skill-description-quality`), Skill Instruction Structure & Guardrails (`skill-instruction-depth`), Central Agent Registry Alignment (`skill-registry-alignment`) |
-| **Engine & Assistant Config** | **25 pts** (`pillarBudgets`) / **20 pts** (baseline) | Custom System Instructions Override Check (`cfg-system-instructions`), Web Grounding & Data Residency Compliance (`cfg-web-grounding`, warning on non-compliant public Google Search), Chat History Retention Policy (`cfg-retention-policy`), Web App Portal & Autocomplete Readiness (`cfg-webapp-ux`), Assistant Agent & Sub-Agent Sprawl (`cfg-agent-sprawl`) |
-| **Security & Guardrails** | **15 pts** (`pillarBudgets`) / **20 pts** (baseline) | Model Armor Prompt & Response Sanitization (`sec-model-armor`, auditing `userPromptTemplate` and `llmResponseTemplate`), OpenTelemetry & Audit Logging Coverage (`sec-telemetry-coverage`), End-User Agent Creation Governance (`sec-end-user-agent-creation`), Location Context Privacy Control (`sec-location-context`) |
-| **BYOMCP Readiness** | **15 pts** | BYOMCP Presence & Discovery (`mcp-presence`), BYOMCP Server Description (`mcp_server_description`, `>= 40` chars), BYOMCP Agent Instructions (`mcp_agent_instructions`, `>= 60` chars), BYOMCP Discovered Tool Schema Completeness (`mcp-tool-schemas`), BYOMCP Citation Key Mappings (`mcp_tools_citation_keys`), BYOMCP Companion Query-Formatting Skill (`mcp-companion-skill`) |
-
-#### Actionable-Only Diagnostic Findings (`CRITICAL` / `WARNING` / `INFO`)
-
-- **Actionable-Only Filter**: Only actionable findings (`CRITICAL`, `WARNING`, `INFO`) are displayed in the **Diagnostic Findings** list and included in the exported Markdown (`.md`) report — passing checks (`PASS`) are automatically filtered out (`activeFindings = report.findings.filter(f => f.severity !== 'PASS')`) to keep remediation focused.
-- **Category Filter Pills & Remediation**: Filter findings by `All`, `Retrieval & Fan-Out`, `Skills & Query Routing`, `Engine & Assistant Config`, `Security & Guardrails`, or `BYOMCP Readiness`. Each finding card provides a 1-click navigation button (`Open Connected DataStores`, `Open Skills Tab`, `Open Overview Config`, `Open Model Armor`, `Open Agents Tab`, `Open Connectors`) plus **Export `.md`** and **Export `.json`** report buttons in the modal header.
-
-#### BYOMCP Descriptions & Instructions Advisor
-
-When one or more `custom_mcp` connectors are detected, the **BYOMCP Descriptions & Instructions Advisor** section (`byomcpAdvisories`) inspects each connector's live `dynamicTools`, `actionConfig.actionParams`, and `params.custom_mcp_Metadata`:
-- **6-Archetype Inference**: Classifies each MCP server into `DATABASE_SQL`, `ISSUE_TRACKER_ITSM`, `CRM_ERP_FINANCE`, `DEVOPS_INFRA`, `KNOWLEDGE_SEARCH`, or `GENERAL_MCP` based on discovered tool names and JSON-Schema parameter signatures.
-- **Editable Routing Templates**: Generates tailored `mcp_server_description` and `mcp_agent_instructions` drafts that you can edit inline inside the modal.
-- **1-Click Credential-Safe `PATCH` (`Apply to Connector`)**: Clicking **Apply to Connector** calls `updateDataConnector` with `updateMask=params.custom_mcp_Metadata` while stripping `client_id` and `client_secret` from `params` so masked OAuth secrets (`"*****"`) are never overwritten.
-
-#### 1-Click Recommended Query-Routing Skills
-
-The **Recommended Query-Routing Skills** section (`recommendedSkills`) synthesizes ready-to-deploy `SKILL.md` templates tailored to your engine's live data stores and BYOMCP connectors:
-- **Enterprise DataStore Query Router and Optimizer** (`skill-datastore-router`, display name `Enterprise DataStore Query Router and Optimizer`) — teaches the assistant how to decompose complex questions into targeted sub-queries across your attached data stores and avoid fan-out dilution.
-- **Per-BYOMCP Companion Skills** (`skill-mcp-<collectionId>`) — generates a dedicated query-formatting and tool-chaining skill for each `custom_mcp` connector.
-- **Display Name Validation & 1-Click Organizational Creation**: Enforces `validateSkillDisplayName` (maximum **64 characters**, letters/numbers/spaces/hyphens only, automatic `&` → `and` normalization). Clicking **Create Organizational Skill** calls `createSkill` with `state: 'ENABLED'` and `sharingConfig: { scope: 'ALL_USERS' }` (or upgrades an existing private skill to `ALL_USERS`) so it immediately appears under **"From my organization"** for all users.
-
-### Deploy Redirect & Private Routing URL (Customize tab)
-
-Opening the **Customize** sub-tab inside `AssistantDetailView.tsx` renders the **Deploy Redirect & Private Routing URL** wizard ([VanityUrlDeploymentForm.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/VanityUrlDeploymentForm.tsx), [useVanityUrlDeployment.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useVanityUrlDeployment.ts), [vanityBuildScript.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/vanity-url/vanityBuildScript.ts)).
-
-1. **Architecture Mode Selector**:
-   - **Public Redirect (External Load Balancer)**: Provisions a Global Static IP, Google-managed SSL Certificate, URL Map (HTTP 301 redirect to `https://vertexaisearch.cloud.google.com/home/cid/{targetCid}` + HTTP-to-HTTPS redirect), Target HTTPS/HTTP Proxies, Global Forwarding Rules (ports 443 & 80), and a Cloud DNS A record.
-   - **Private Network / VPC-SC (Internal Load Balancer + Private DNS)**: Provisions a Regional Proxy-Only Subnet (`REGIONAL_MANAGED_PROXY`), Regional Internal Application Load Balancer (`INTERNAL_MANAGED`), Regional Self-Managed TLS Certificate, Regional URL Map (301 redirect), Private Cloud DNS Zone + A record, and an optional **VPC-SC Private Google Access & PSC Bundle** (`private.googleapis.com` `199.36.153.8/30` + Private Service Connect endpoint for `*-discoveryengine.googleapis.com`).
-2. **Cloud Build Default Service Account IAM Pre-Flight (`Grant Cloud Build IAM Roles`)**:
-   - Before submitting a Cloud Build job, the wizard inspects your project IAM policy for both `{projectNumber}-compute@developer.gserviceaccount.com` and `{projectNumber}@cloudbuild.gserviceaccount.com` across three required roles:
-     - `roles/compute.loadBalancerAdmin`
-     - `roles/compute.networkAdmin`
-     - `roles/dns.admin`
-   - If any binding is missing, an amber **Cloud Build Service Account Missing Networking / DNS Roles** banner lists each missing role and provides a 1-click **Grant Cloud Build IAM Roles** button (`handleGrantCloudBuildRoles`). Clicking **Deploy Redirect Infrastructure** also runs this IAM check and automatically grants missing roles before launching the build.
-3. **Partial Cloud Networking Discovery Warning & 1-Click API Enablement**:
-   - If `compute.googleapis.com` or `dns.googleapis.com` is disabled or unreachable during discovery, a **Partial Cloud Networking Discovery** banner displays the exact probe errors alongside a 1-click **Enable Networking & DNS APIs** button (`compute.googleapis.com`, `dns.googleapis.com`, `cloudbuild.googleapis.com`) and **Retry Discovery**.
-4. **Target Portal CID (Web App Workspace) Auto-Discovery & Web App Initialization**:
-   - Automatically discovers the engine's **Target Portal CID** (`default_search_widget_config`) via `getWidgetConfig`.
-   - Supports pasting a full `https://vertexaisearch.cloud.google.com/home/cid/...` URL into the **Target Portal CID (Web App Workspace)** input (automatically extracting the CID slug).
-   - If the engine's Web App has not been initialized yet (`cidStatus === 'missing'`), a 1-click **Auto-Initialize Web App** button enables `enableWebApp = true` on the engine and polls until Google Cloud generates the portal CID.
-5. **Cross-Project Cloud DNS Host Project ID (`dnsProjectId`)**:
-   - Both Public Mode ([PublicRoutingConfig.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/vanity-url/PublicRoutingConfig.tsx)) and Private Mode ([PrivateRoutingConfig.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/vanity-url/PrivateRoutingConfig.tsx)) include an optional **Cloud DNS Host Project ID (Optional — if DNS zone is in another project)** field (`dnsProjectId`, e.g., `my-shared-dns-host-project`).
-   - When set, managed zone discovery and Cloud Build `gcloud dns` provisioning/teardown commands pass `--project="${DNS_PROJECT}"` so shared-VPC/shared-DNS hub projects are supported seamlessly.
-6. **Idempotent Cloud Build Provisioning & 1-Click Teardown (`vanityBuildScript.ts`, `ProvisionedRedirectList.tsx`)**:
-   - The generated bash script uses idempotent `provision_resource` (detecting `alreadyExists` and reusing existing resources cleanly), `delete_if_present`, and `emitSummary` (`=== DEPLOYMENT SUMMARY ===`) helpers.
-   - Deployed redirect stacks are listed in **Provisioned Redirects** (`ProvisionedRedirectList.tsx`) with live SSL status badges and a 1-click **Delete / Teardown** action.
-
-### Key configuration fields
-
-**Assistant editor** ([AssistantDetailsForm.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/AssistantDetailsForm.tsx)):
-
-| Field | What to enter | Required | Notes / Default |
-|---|---|---|---|
-| **Display Name (Read-only)** | — | — | Disabled input |
-| **Web Grounding Type** | `Disabled` / `Google Search (not Data Residency compliant)` / `Enterprise Web Search (Data Residency compliant)` | No | See warning below |
-| **System & Style Instructions** | Free text | No | Orange warning: *User-added instructions may impact Gemini Enterprise behavior* |
-| **Chat History Retention (Days)** | Integer | No | Stored in the Customer Policy |
-| Model Armor section | Safety templates | No | |
-| Feature management | `enableEndUserAgentCreation`, `disableLocationContext`, `defaultWebGroundingToggleOff`, `vertexAiSearchToolConfig` | No | |
-| **App-level IAM Permissions** | Collapsible viewer | — | |
-| **Attached Vertex AI Agent Configs** | Remove only | — | **You cannot add one here** |
-
-Before saving, an **API Command Preview (Pending Changes)** block shows the exact request with a copy button, captioned *"This command reflects the changes you are about to save."* Then click **Save Changes**.
-
-> [!WARNING]
-> **Web Grounding Type has a data-residency consequence and the UI says so in the option label itself.** `Google Search (not Data Residency compliant)` sends queries to public Google Search. If you are bound by EU/US data-residency commitments, use `Enterprise Web Search (Data Residency compliant)` or `Disabled`.
-
-**Engine editor** ([EngineDetailsForm.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/EngineDetailsForm.tsx)) adds `marketplaceAgentVisibility` (5 options including `Show All Marketplace Agents`), a **Disable Analytics** checkbox, model configuration, search engine config (`searchTier`, `requiredSubscriptionTier`, `searchAddOnLlm`), web-app UI settings (`enableWebApp`, `enableAutocomplete`, `enableQualityFeedback`), mobile access (`mobile-app-access`, `qr-code-widget`), IdP configuration, a collapsible **Connected DataStores & Permissions (Beta)**, **Prompt Chips Administration**, and a **Raw GE App Configuration JSON** viewer.
-
-### Attached Agents & Observability Policy Enforcement
-
-Source: [AgentListForAssistant.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/assistants/AgentListForAssistant.tsx).
-
-When you click the **Agents** tab inside an engine's detail view, the console inspects all attached Vertex AI and Discovery Engine agents and assesses their telemetry posture.
-
-#### The Two-Tier Telemetry Reality
-
-In Google Cloud Gemini Enterprise, telemetry is split into two distinct boundaries:
-1. **App-Level Telemetry (App Engine)**: Controls logging for end-user chat queries, search requests, and high-level assistant turns into `discoveryengine_googleapis_com_gemini_enterprise_user_activity`.
-2. **Agent-Level Telemetry (Individual Agents)**: Controls whether an agent's internal reasoning chains, sub-agent delegations, and tool invocations emit OpenTelemetry spans into Cloud Logging (`gen_ai.*` streams) and BigQuery.
-
-> [!IMPORTANT]
-> **Out of the box in Google Cloud Console, newly created agents start with telemetry disabled.** Google treats prompt logging and trace ingestion as separate billing and consent boundaries. If you only enable logging at the App Engine level, you will capture top-level user questions, but will receive **zero** visibility into which tools the agents called, reasoning step latencies, or sub-agent errors.
-
-#### Visual Coverage Indicators
-
-- **`Telemetry: X / Y Monitored`**: Real-time coverage pill showing how many attached agents have OpenTelemetry enabled, with a breakdown into **Full** (traces + sensitive payload logging) and **Partial** (traces enabled, sensitive logging disabled).
-- **`App Telemetry: OFF` Warning Pill**: Displayed in amber when the parent App Engine has audit logging disabled. This alerts administrators that although individual agents may be configured to emit traces, top-level user prompts and search interactions are not currently being captured.
-
-#### Policy Enforcement Controls
-
-- **`Enforce Telemetry Policy` Button**: One-click synchronization that updates all non-compliant child agents to enable OpenTelemetry.
-- **Guardrail Disabled State**: If App-level telemetry is turned OFF on the parent App Engine, this button is greyed out. Hovering displays a tooltip reminding you to enable usage logging on the App Engine first, or to configure individual agents manually below.
-- **`Include Sensitive Data` Checkbox**: Allows administrators to specify whether bulk enforcement includes sensitive data logging (prompts, tool inputs/outputs). By default, this checkbox mirrors the parent App Engine's sensitive logging setting.
-- **`All Agents Monitored` State**: When every attached agent already conforms to the desired policy, the button automatically disables to prevent redundant API calls.
-
-#### Granular Agent Controls & Migration Support
-
-- **Per-Agent Telemetry Badges & Modal**: Each row displays an interactive badge (`Telemetry ON` / `Telemetry OFF`). Clicking the badge opens a configuration modal allowing you to independently toggle OpenTelemetry traces and Sensitive Data logging for that specific agent.
-- **Legacy Schema Handling**: Certain older agents created via legacy Dialogflow CX workflows contain a deprecated `agent.authorizations` schema that Google Cloud APIs reject during updates. The console detects this condition, flags the agent, and offers a **Download Config** action so you can safely export the JSON specification and re-create the agent under the modern schema without crashing batch updates.
-
-### How to: chat with an engine (the playground)
-
-1. Click the green chat-bubble icon on an engine row.
-2. A floating chat window opens bottom-right (450 × 600).
-3. Optionally click **Filters (N)** and choose which data stores this conversation may read.
-4. Type a question and press Enter, or click **Send**.
-5. Click the **(i)** icon on any response to open **Response Details**.
-
-**Expected result:** an answer bubble appears. If the model produced reasoning, it renders above the answer in an italic **LLM REASONING** panel. Citations render from the response's grounding metadata.
-
-Source: [ChatWindow.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/ChatWindow.tsx).
-
-**Window controls:** the header shows the engine display name, a **Default | WIF** auth toggle, a **Filters (N)** popover, a purple **Memories** button, an info **(i)** button (tooltip `Show Assistant API commands (streamAssist)`) and a close `×`.
-
-**The Filters popover** is headed `Active Data Stores` with **Select All** and **Clear All**. It resolves the engine's linked stores by intersecting `engine.dataStoreIds` with the project's data store list; if nothing matches you see `No linked data stores found.` **All stores are selected by default.**
-
-> [!WARNING]
-> **"Clear All" does the opposite of what you'd expect.** The retrieval restriction (`toolsSpec`) is only built when at least one store is selected; with zero selected it is sent as `undefined` ([ChatWindow.tsx#L253-L257](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/ChatWindow.tsx#L253-L257)). So clearing every checkbox **removes the restriction entirely** and lets the assistant use all of its data stores, rather than none. To test "no grounding", disable grounding on the engine instead.
-
-#### Grounding and citations, in plain English
-
-- **Grounding** means the assistant is required to find real passages in your indexed content, and write its answer from those passages.
-- A **citation** is the record of which passage was used. In the response payload they arrive as `answer.replies[].groundedContent.textGroundingMetadata.references`.
-- If an answer has no citations, it was not grounded in your content — it came from the model's general knowledge or from web grounding. That's the single most useful signal in this playground.
-
-> [!IMPORTANT]
-> The answer bubble is rendered as **plain text** with `white-space: pre-wrap`. There is **no markdown rendering, no clickable links, and no inline citation markers** in the bubble. To see which sources were used, open **Response Details** — that is the only place the grounding is surfaced in a readable form.
-
-#### Response Details
-
-[ResponseDetailsModal.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/ResponseDetailsModal.tsx), titled **Response Details**, has two sections:
-
-- **Data Sources Accessed** (green) — one entry per data store, showing the data store ID and its full resource path.
-- **Tool Execution Log** (blue) — one entry per tool call, with an `Input:` code block and an `Output:`.
-
-If neither is present: `No detailed tool or data store information was found for this response.`
-
-> [!WARNING]
-> Two caveats on this modal. First, tool names are **inferred by regex** — it matches `print\(([^.]+)\.search` in the generated code and labels the result `Tool: <var>`, falling back to `Code Execution`. Second, any data store whose tool output contains `permission_denied` or `access was denied` is **removed from the Data Sources Accessed list** ([L109-L123](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/ResponseDetailsModal.tsx#L109-L123)). A store the assistant tried and was blocked on looks identical to a store it never touched — which makes ACL misconfiguration genuinely hard to spot here. Check Cloud Logging when an answer is inexplicably thin.
+**Assistant Detail Header & Sub-Tabs (`components/assistants/page/AssistantDetailView.tsx`):**
+- **5 header action buttons**:
+  1. **`Open Playground`** (emerald) — opens the live streaming `:streamAssist` chat drawer.
+  2. **`Latency Lab`** (indigo) — jumps straight into **Latency Testing Lab** pre-scoped to this engine.
+  3. **`Evaluate Config` `[Experimental]`** (purple) — opens the **5-Pillar Assistant Evaluation Studio**.
+  4. **`Backup Usage Logging`** (blue) — opens `AuditLoggingModal` for BigQuery/Cloud Logging export & setup.
+  5. **`Backup Analytics`** (gray) — opens `ExportMetricsModal` to export/inspect analytics metrics.
+- **8 sub-tabs** (URL-synced via `?tab=`): **`Overview`**, **`Agents`**, **`Skills`** (`Capabilities` badge), **`User Memories`** (`Internal` badge, shown only when `isGoogleInternal` is detected), **`Connected DataStores`** (`Beta` badge — **always visible**; if the ACL support probe fails, `pages/AssistantPage.tsx` shows an amber warning banner `assistant-diagnostics-warning` instead of hiding the tab), **`Notebooks`**, **`History`**, and **`Domains & Vanity URLs`** (`id: 'customize'`, `?tab=customize`).
 
 ````carousel
-![Engines & Assistants — Discovery Engine applications table showing linked assistants, grounding data stores, and test playground launcher.](../assets/17-engines-assistants.png)
+![Engines & Assistants — Discovery Engine applications table with column customization, per-row Evaluate button, and Playground launcher.](../assets/17-engines-assistants.png)
 <!-- slide -->
-![Assistant Detail & Configuration — Inspecting assistant grounding, system instructions, and connected agents.](../assets/18-assistant-detail.png)
+![Assistant Detail & Configuration — Live header with 5 quick actions (Playground, Latency Lab, Evaluate Config, Backup Usage Logging, Backup Analytics) and the Overview engine/assistant editors.](../assets/18-assistant-detail.png)
 ````
 
-<details>
-<summary>Under the hood — the streaming call</summary>
+### Engine & Assistant Editors (`Overview` tab)
 
-```http
-POST https://discoveryengine.googleapis.com/v1alpha/projects/{p}/locations/{l}/collections/{c}/engines/{e}/assistants/{a}:streamAssist
-Authorization: Bearer <token>
-Content-Type: application/json
-X-Goog-User-Project: <projectNumber>
-```
-```json
-{ "query": { "text": "..." }, "toolsSpec": { "...": "..." }, "session": "projects/.../sessions/..." }
-```
+**Engine Editor (`components/assistants/EngineDetailsForm.tsx`):**
+- **`Procurement Contact Emails (GA)`** (`engine.procurementContactEmails`)
+- **`Default Egress Agent Gateway (GA)`** (`engine.agentGatewaySetting.defaultEgressAgentGateway.name`)
+- **`Associated Agent Registry`** (read-only binding status for `engine.associatedAgentRegistry`)
+- **`Encryption / CMEK Status`** (`CMEK (ACTIVE)` with KMS key or `Google-Managed`, explicitly warning that frontier models such as Gemini 4 Neon and Gemini 4 Carbon are unavailable on CMEK-encrypted engines)
+- **`Disable Analytics`** (`disableAnalytics`) & **`Cross-Domain Document Grounding`** (`engine.includeCrossDomainDocuments`)
+- Model selection (`ModelConfigurationSection`), Search Engine config (`searchTier`, `requiredSubscriptionTier`, `searchAddOnLlm`), Web App UI settings, Mobile Access, IdP config, `FeatureManagementSection`, `AdvancedEngineControlsSection`, Prompt Chips, and Raw GE App JSON viewer.
 
-Source: [streamChat](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/api/vertexReasoning.ts#L173-L220). Errors are thrown as `Chat API Error: <status> <statusText> - <first 500 chars of body>...`.
+**Assistant Details Editor (`components/assistants/AssistantDetailsForm.tsx`):**
+- **Display Name** (read-only), **Web Grounding Type** (`Disabled`, `Google Search`, `Enterprise Web Search`).
+- **GA Generation Config**: **Default Language** (`generationConfig.defaultLanguage`) and **Default Model ID** (`generationConfig.defaultModelId`).
+- **System & Style Instructions** (`additionalSystemInstruction`).
+- **Chat History Retention (Days)**: persisted on **`Engine.sessionConfig.sessionTtl`** with quick preset day chips plus **`Indefinite (Google Internal)`** when internal enrollment is active.
+- **`ModelArmorSection` (`components/assistants/form/ModelArmorSection.tsx`)**:
+  - Amber **Assistant Model Armor Screening Scope** banner clarifying that Assistant Model Armor screens **Core Assistant**, **Workflow Builder agents**, **Google-made agents**, **OOTB connectors**, and **file uploads** — **not** custom ADK, A2A, or Dialogflow agents.
+  - Input/Output Model Armor template pickers and **Failure Mode** (`FAIL_CLOSED` vs `FAIL_OPEN`).
+  - **Banned Phrases (GA)** (`SIMPLE_STRING_MATCH` / `WORD_BOUNDARY_STRING_MATCH`, `Ignore Diacritics`).
+  - **Sensitive Data Protection (SDP) Content Policy (GA)** (`customerPolicy.dataProtectionPolicy`).
+  - **Hide Agent Reasoning / AI Thinking Traces** (`Internal / Trusted Tester`, `customerPolicy.agentReasoningHidden`).
+- **`FeatureManagementSection` (`components/assistants/form/FeatureManagementSection.tsx`)**:
+  - **Dataplex Knowledge Catalog Integration — Preview** (`knowledgeCatalogEnabled`), **Enable End-User Agent Creation** (`v1alpha Legacy`), **Disable Location Context**, **Default Web Grounding to Off**, plus Trusted Tester **Maps Grounding Type**, **Default Maps Grounding to Off**, and **`vertexAiSearchToolConfig`**.
+- **App-level IAM Permissions** and **Attached Vertex AI Agent Configs** (removal supported; attaching new configs is done via GE Agent Manager).
 
-The response is a stream, decoded by [streamParser.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/services/streamParser.ts), which copes with NDJSON, streamed JSON arrays, SSE envelopes (`data:`, `event:`, `id:`, `retry:`, comments, `[DONE]`), escaped quotes and braces inside strings, and objects split across network chunks.
+### 5-Pillar Assistant Evaluation Studio
 
-The handler reads `sessionInfo.session` (to keep the conversation), `answer.diagnosticInfo` (when `answer.state === 'SUCCEEDED'`), `answer.assistSkippedReasons`, the grounding references, and `groundedContent.content` — where a part with both `.thought` and `.text` becomes the **LLM REASONING** panel and a plain `.text` part becomes the answer.
+Source: `services/assistantEvaluationService.ts` and `components/assistants/AssistantEvaluationModal.tsx`. Launch via **`Evaluate`** on any engine row or **`Evaluate Config`** in the detail header.
 
-**Sessions:** a session is created before the first message with `userPseudoId` set to your email, so history is attributed to you. If that fails it silently falls back to anonymous auto-creation with only a `console.warn` ([L296-L298](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/agents/ChatWindow.tsx#L296-L298)).
-</details>
+The evaluator runs live project probes (`getEngine`, `listResources('dataStores')`, `listCollections`, `getEngineIamPolicy`, `getDiscoveryProjectConfig`, `fetchModelArmorTemplates`, and `getDataConnector` per candidate collection) and scores the assistant out of **100 points** across **5 weighted pillars** (`pillarBudgets` in `services/assistantEvaluationService.ts`):
 
-### How to: test as a specific end user (WIF)
+| Pillar | Weight | What it audits (key finding IDs) |
+|---|---:|---|
+| **Retrieval & Fan-Out** | **25** | Critical fan-out latency (`>10` stores: `datastore-critical-fanout-latency`, lighter penalty when `>=2` active Skills exist), moderate fan-out (`6–10` stores: `datastore-moderate-fanout-latency`), unscoped search tool config (`datastore-unscoped-search-tool-config`), web grounding always-on (`latency-web-grounding-always-on`), cross-domain grounding (`latency-cross-domain-grounding`) |
+| **Skills & Query Routing** | **20** | Missing skills for attached stores (`skills-missing-for-datastores`), low coverage (`skills-low-coverage-ratio`), direct corpus skill coverage (`skills-direct-datastore-coverage`), private/disabled skill traps (`skills-private-or-disabled-trap`), missing description / thin instructions (`skills-missing-description`, `skills-thin-instructions`), assistant/connector conflicts, overlap, or system-override anti-patterns |
+| **Engine & Assistant Config** | **25** | Bloated or fan-out-encouraging system instructions (`config-bloated-system-instructions`, `config-fanout-anti-pattern-instruction`), search tier/LLM add-on (`config-search-tier-or-llm-addon`), legacy preview models (`config-legacy-preview-models`), observability disabled (`config-observability-disabled`) |
+| **Security & Guardrails** | **15** | Model Armor template input/output & fail mode (`security-model-armor-*`), Web Grounding data residency (`security-web-grounding-residency`), public IAM principals `allUsers`/`allAuthenticatedUsers` (`security-public-iam-principal`), multi-store ACL status (`security-datastore-acl-disabled`) |
+| **BYOMCP Readiness** | **15** | Audits every attached `custom_mcp` connector (`byomcp-config-<collectionId>`): enforces `>= 30` chars `mcp_server_description`, `>= 50` chars `mcp_agent_instructions`, `1–15` enabled tools, tool descriptions, and citation mappings. When 0 BYOMCP connectors are attached, this pillar scales proportionally to the other 4 pillars. |
 
-Switch the header toggle from **Default** to **WIF**. The panel tries to auto-discover your workforce pool from the engine's ACL config (`idpConfig.externalIdpConfig.workforcePoolName`), then lists pools and providers, fetches the provider's OIDC discovery document, opens a sign-in popup, and exchanges the resulting token via STS. Click **Apply & Close**.
+**Three interactive Studio tabs & Markdown Export:**
+1. **Diagnostic Findings**: Displays `CRITICAL`, `WARNING`, and `INFO` cards with jump links to the relevant config tab. (`PASS` items are filtered out of the UI tab for clarity, **while `Export .md` includes the full `## Verified Controls (PASS) (N)` section** alongside scorecard, metrics, findings, and recommendations.)
+2. **BYOMCP Descriptions** (`BYOMCP Descriptions & Instructions Advisor`):
+   - Inspects enabled tools and parameter schemas for each attached BYOMCP connector.
+   - Offers **`✨ Tailor with Gemini`** (`synthesizeByomcpWithGemini` via `gemini-2.5-flash`/`gemini-2.5-pro`), `Load Recommended Template`, **`Apply + Default Citations`**, `Apply to Connector`, and bulk **`Apply All Fixes (N)`**.
+   - Patches `actionConfig.actionParams` (`updateMask=action_config.action_params`) cleanly while stripping `client_id`, `client_secret`, and `instance_uri`.
+3. **Recommended Query-Routing Skills**:
+   - Generates tailored `Enterprise DataStore Query Router and Optimizer` skills (for direct ingested DataStores), per-direct-datastore Corpus Skills (when `1–6` direct stores coexist with multiple sources), and BYOMCP Companion Skills.
+   - Supports **`✨ Tailor with Gemini`**, `Create Organizational Skill (1-Click)`, `🔄 Update Skill & Full A/B Re-Test`, `📂 Import .md` / `⬇️ Export SKILL.md` / `💾 Save SKILL.md`, and an expandable inline **`⚡ Test Performance`** panel with **`🔧 Apply Suggested Fix to Skill Draft`**.
 
-If auto-discovery can't work, expand **Advanced: paste token manually** and supply a token yourself.
+### Domains & Vanity URLs (`?tab=customize`)
 
-This is how you verify document-level ACLs: sign in as a user who *shouldn't* see a document and confirm they don't.
+Source: `components/assistants/VanityUrlDeploymentForm.tsx`, `hooks/useVanityUrlDeployment.ts`, `components/assistants/vanity/*`, and `utils/terraformExporter.ts`.
 
-### Known limitations & gotchas
+Creates an HTTP **`302` (`FOUND`)** redirect from a branded custom domain (`https://ai.yourcompany.com`) to `https://vertexaisearch.cloud.google.com/u/0/home/cid/{widgetConfigId}` in **Public Mode** (Global External HTTPS Load Balancer, Google-Managed SSL Certificate, URL Map `302 FOUND`, HTTPS Proxy, optional Cloud DNS A-record) or **Private Mode** (Private Service Connect endpoint, optional Cloud DNS private zones for `googleapis.com` / `cloud.google` / `cloud.google.com`, plus when a custom domain is entered: a **Regional Proxy-Only Subnet** `REGIONAL_MANAGED_PROXY` `10.129.0.0/23`, **Regional URL Map (`302 FOUND`)**, **Regional Target HTTP Proxy**, **Internal Managed Forwarding Rule on port `80`**, and Private DNS A-record).
 
-- **"Clear All" in the data-store filter disables the restriction** instead of blocking everything.
-- **Answers render as plain text** — no markdown, no links, no inline citations.
-- **Blocked data stores are hidden** from Response Details rather than flagged.
-- **Tool names are regex-guessed** from generated code.
-- **There is no Stop button** — a long stream must run to completion or you close the window.
-- The message input submits on the deprecated React `onKeyPress` event, which can misbehave in some browsers/IMEs.
-- **You cannot attach a new Vertex AI agent config from the assistant editor** — only remove existing ones.
-- **Display Name is read-only** in the assistant editor.
-- Session-creation failure degrades silently to an anonymous session.
-- Clicking a row for an engine with no assistant shows: `This engine (<name>) has not been fully initialized with an assistant yet. Please open the Assistant configuration or check Discovery Engine status.`
+Key capabilities on this tab:
+- **Portal CID auto-discovery & initialization**: Resolves `widgetConfigId` (`default_search_widget_config`) or offers 1-click Web App initialization.
+- **`dnsProjectId` (`Cloud DNS Host Project ID`)**: Supported in both Public and Private routing modes so Cloud Build (and generated Terraform) can create DNS zones/records in a separate Shared VPC / host DNS project.
+- **Pre-flight IAM & API Recovery**:
+  - Checks `{projectNumber}@cloudbuild.gserviceaccount.com` and `{projectNumber}-compute@developer.gserviceaccount.com` for `roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, and (when DNS is automated or custom private domain is set) `roles/dns.admin` (including cross-project on **`dnsProjectId`**). Surfaces **`Grant Cloud Build IAM Roles`** in the **`Cloud Build Service Account IAM Roles Needed`** banner.
+  - If Compute or DNS APIs are disabled, surfaces **`Enable Networking & DNS APIs`**.
+- **`Export Terraform (main.tf)`**: Generates complete `main.tf` HCL via `generateVanityUrlTerraform` (`utils/terraformExporter.ts`) with **`Copy HCL`**, **`Download main.tf`**, and a Private Mode opt-in checkbox to manage shared `*.googleapis.com.` Private DNS zones safely.
+- **Provisioned Redirects List (`ProvisionedRedirectList.tsx`)**: Lists existing `-fwd-rule` and `-internal-fwd-rule` deployments in the project (including redirects for other service names so nothing is orphaned) with one-click Cloud Build teardown.
+
+![Domains & Vanity URLs — Configuring 302 branded portal redirects, cross-project dnsProjectId, Cloud Build IAM pre-flight grants, Terraform main.tf export, and Private PSC routing.](../assets/29-domains-vanity-urls.png)
+
+### Attached Agents & Observability Policy (`Agents` tab)
+
+Source: `components/assistants/AgentListForAssistant.tsx`.
+
+- Customizable columns (`Columns` dropdown) including **Display Name**, **Status**, **Agent Owner**, **Sharing Scope** (`All Users`, `Restricted IAM`, `Private`), **Telemetry**, **Agent Type**, **Agent ID**, **Last Modified**.
+- Badges highlight **`Google Built-in`** (protected first-party agents) and **`Legacy Schema`** (older agents using deprecated `agent.authorizations`, blocking in-place updates; use **Download** to export JSON and recreate).
+- **Telemetry Coverage & Enforcement**: Status pills distinguish **`All Enabled (Full)`**, **`Part Enabled (Traces Only)`**, **`Disabled (Legacy Blocked)`**, and **`Disabled`**. Includes per-row **`1. Traces: ON|OFF`** & **`2. Sensitive: ON|OFF`** quick toggles, a **`Configure Agent Telemetry`** modal, and bulk **`Enforce Telemetry Policy`** (`All Agents Monitored` when already compliant; disabled with tooltip if App-level observability on the parent Engine is OFF).
+
+### Playground (`Open Playground`) & `:streamAssist` Trace
+
+Source: `components/agents/ChatWindow.tsx` and `components/agents/ResponseDetailsModal.tsx`.
+
+1. Click **Open Playground** (or the green row chat icon) to launch the chat drawer (supports **Default** and **WIF** identity testing, **Filters (`N`)** store restriction, and **Memories** when `isGoogleInternal` is active).
+2. Non-fatal initialization failures (such as linked-tools fetch failures, WIF pool/provider lookup errors, or session creation fallbacks) no longer disappear into the console — they appear in an amber **`Playground Diagnostics:`** banner at the top of the drawer.
+3. Click **`(i)`** on any assistant message to open **`Response Details & :streamAssist Trace`**:
+   - **Side-by-Side Request vs. Response** view comparing `Request Query & Grounding Spec` against `:streamAssist Backend Response`.
+   - **`Planner Reasoning Steps (N)`**, **`Data Sources Accessed`** (note: data stores returning `permission_denied` / `access was denied` are still filtered out of `Data Sources Accessed`), and **`Tool Execution Log`** supporting **both** `executableCode` (regex-labeled `Tool: <var>` or `Python / Code Execution`) and structured **`functionCall`** / **`functionResponse`** (`Function: <name>`).
+
+> [!WARNING]
+> **"Clear All" in Playground `Filters` removes the `dataStoreSpecs` restriction** rather than setting zero stores (`ChatWindow.tsx` sends `toolsSpec: undefined` when zero boxes are ticked, allowing the assistant to use all attached stores).
 
 ### Troubleshooting
 
-| Symptom / exact error | Cause | Fix |
+| Symptom / exact message | Cause | Fix |
 |---|---|---|
-| `No engines found in this location.` | Wrong location, or none exist | Try `global`, `us`, `eu`; click **Refresh** |
-| `This engine (<name>) has not been fully initialized with an assistant yet. Please open the Assistant configuration or check Discovery Engine status.` | Engine has no `default_assistant` | Finish provisioning in the Console |
-| `Failed to load agents for this assistant.` | Agent list call failed | Check `discoveryengine` permissions |
-| `Chat API Error: <status> <statusText> - <body>...` | streamAssist rejected the call | Read the body; usually IAM, a bad `toolsSpec`, or an unprovisioned assistant |
-| `Failed to get response from agent.` | Stream failed or produced nothing | Retry; check the network tab |
-| `[The agent ignored the greeting as it was not a direct question. Please ask a specific question to get a response.]` | `NON_ASSIST_SEEKING_QUERY_IGNORED` | Ask a real question, not "hi" |
-| `[The agent processed your request but did not provide a response. Please try rephrasing or ask something else.]` | Empty reply | Rephrase; confirm content is indexed |
-| `No linked data stores found.` | Engine has no `dataStoreIds`, or they don't resolve | Attach data stores to the engine |
-| `This provider is not configured for OIDC. Only OIDC providers support automatic sign-in.` | SAML workforce provider | Use **Advanced: paste token manually** |
-| `Sign-in failed.` / `Token exchange failed.` | Popup blocked, or STS rejected the token | Allow popups; verify the workforce pool config |
-| **Cloud Build Service Account Missing Networking / DNS Roles** banner on Customize tab | `{projectNumber}-compute@developer.gserviceaccount.com` or `{projectNumber}@cloudbuild.gserviceaccount.com` lacks `roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, or `roles/dns.admin` | Click **Grant Cloud Build IAM Roles** in the Customize banner |
-| Answer has no citations | Not grounded in your content | Check the store is attached, indexed, and selected in **Filters** |
+| `No engines found in this location.` | Wrong Location or no engines exist | Switch `global`, `us`, `eu` in `ScopeBar` |
+| `This engine (<name>) has not been fully initialized with an assistant yet...` | Missing `default_assistant` | Open configuration or finish provisioning in Cloud Console |
+| **Cloud Build Service Account IAM Roles Needed** banner on Domains & Vanity URLs | Cloud Build / Compute SA lacks `compute.loadBalancerAdmin`, `compute.networkAdmin`, or `dns.admin` (including on `dnsProjectId`) | Click **`Grant Cloud Build IAM Roles`** in the banner |
+| Partial BYOMCP connector errors during `Evaluate Config` | Connector missing `mcp_server_description`, `mcp_agent_instructions`, or too many tools | Open **`BYOMCP Descriptions`** tab, run **`✨ Tailor with Gemini`** + **`Apply All Fixes`** |
+| **Playground Diagnostics:** banner appears | WIF discovery, session creation, or tool fetch returned non-fatal warning | Read bulleted warning inside the drawer; verify IAM / WIF pool config |
 
 ---
 
 ## Architecture
 
-Route: `#/architecture`. Source: [ArchitecturePage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ArchitecturePage.tsx).
+Route: `#/architecture`. Sidebar group: **Apps & Agents**. Source: `pages/ArchitecturePage.tsx`, `hooks/useArchitectureScanner.ts`, `components/architecture/DetailsPanel.tsx`, `components/architecture/ArchitectureGraph.tsx`, `components/architecture/ArchitectureMatrixTable.tsx`, and `components/architecture/Node.tsx`.
 
 ### What it's for
 
-This tab crawls your project and draws a map of everything Gemini Enterprise is using — projects, locations, collections, engines, assistants, agents, agent runtimes, data stores, authorizations and Cloud Run services — with lines showing what is wired to what. It is the fastest way to answer "what is this engine actually connected to?" and "is anything orphaned?"
+Crawls your active project across Discovery Engine (`global`, `us`, `eu`), Vertex AI Reasoning Engines (9 locations), and Cloud Run (5 locations) to visualize dependency wiring across **10 node types** and highlight orphaned references or unlinked resources.
 
 ### The screen, explained
 
-**Top bar:** Project ID, Project Number, a **Scan Project** button (which becomes `Scanning... (Ns)` with a live timer), a red **Cancel Scan** button that appears only while scanning, and an info button that opens the cURL reference for the scan.
+- **`PageHeader` (`pages/ArchitecturePage.tsx`)**: Displays title **`Architecture`**, Cloud Console link, **`Info`** icon (`CurlInfoModal`), **`Scan Project`** (`Scanning... (Ns)`), and **`Cancel Scan`** while active. Uses the shared top-bar project selector (no separate Project ID/Number inputs).
+- **Metric cards**: Counts **Agents**, **Agent Engines** (`ReasoningEngine`), **Data Stores**, and **Cloud Run Services**.
+- **Scan Log**: Auto-expands on scan start and stays open if an error occurs. Logs tri-region `listAuthorizations` failures individually as `WARNING: Could not fetch authorizations in <loc>: <msg>`.
+- **Canvas Toolbar**: **`Graph`** vs **`Table (WCAG)`** segmented toggle, **`Filter resources...`** input, and **Full Screen** toggle (pressing **`Escape`** exits fullscreen canvas mode).
+- **Details Panel (`components/architecture/DetailsPanel.tsx`)**: Selecting a node opens the right-hand drawer showing metadata, **`Edge Lineage (N Upstream / N Downstream)`**, a **`Raw Backend Resource JSON`** toggle (`data-testid="toggle-architecture-raw-json"`), **View in Cloud Console**, and type-specific actions:
+  - `Agent` → **`Test in Playground`** (navigates to `Engines & Assistants` for that engine)
+  - `ReasoningEngine` → **`Direct Query`**
+  - `CloudRunService` → **`Test A2A Endpoint`** (navigates to `Page.A2A_TESTER`, which redirects to **`Agent Runtimes`** at `/runtimes` per `components/layout/AppRoutes.tsx`)
 
-**Metric cards:** **Agents**, **Agent Engines**, **Data Stores**, **Cloud Run Services**.
+![Architecture Topology Canvas — Interactive node graph grouped by resource layer with edge lineage inspection, WCAG table toggle, and raw backend JSON inspection.](../assets/19-architecture.png)
 
-> [!NOTE]
-> Only 4 of the 10 node types get a metric card ([L241-L256](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/ArchitecturePage.tsx#L241-L256)). Engines, assistants, authorizations, collections and locations are drawn on the canvas but not counted. "Agent Engines" counts `ReasoningEngine` nodes — the same resource the sidebar calls **Agent Runtimes**.
+### Node types, scan scope, and known caveats
 
-**Scan Log:** a collapsible panel that auto-expands when a scan starts and auto-collapses when it finishes. Read it — it is where every partial failure is reported.
-
-**Floating toolbar:** a view switcher with **Graph** and **Table (WCAG)** (aria-label `Accessible Table Matrix View (WCAG 2.1.1)`), a search box (placeholder `Filter resources...`) with a clear `×`, and a full-screen toggle.
-
-Before your first scan the canvas reads `No Architecture to Display` / `Click "Scan Project" to begin.` During a scan it reads `Scanning project resources...`.
-
-### What gets discovered, and where
-
-[useArchitectureScanner.ts](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useArchitectureScanner.ts) sweeps fixed location lists:
-
-| Resource | Locations scanned |
-|---|---|
-| Discovery Engine (engines, data stores, assistants, agents) | `global`, `us`, `eu` |
-| Agent Runtimes (ReasoningEngine) | `us-central1`, `us-east1`, `us-east4`, `us-west1`, `europe-west1`, `europe-west2`, `europe-west4`, `asia-east1`, `asia-southeast1` |
-| Cloud Run services | `us-central1`, `us-east1`, `us-west1`, `europe-west1`, `asia-northeast1` |
-
-> [!WARNING]
-> These lists are hard-coded. **Anything outside them is invisible** — a Cloud Run service in `asia-south1`, or an agent runtime in `australia-southeast1`, will never appear, and no warning is shown. Also, only `default_collection` is scanned ([L221-L226](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useArchitectureScanner.ts#L221-L226)), so resources in custom collections are omitted entirely.
-
-### Node types and what the colours mean
-
-| Node type | Accent colour | What it is |
-|---|---|---|
-| Project | Blue | The GCP project root |
-| Location | Emerald | A region/multi-region |
-| Collection | Gray | Always `default_collection` |
-| Engine | Violet | An app |
-| Assistant | Orange | The conversational front door |
-| Agent | Pink | An agent registered on the assistant |
-| ReasoningEngine | Red | An Agent Runtime |
-| DataStore | Cyan | Indexed content |
-| Authorization | Amber | An OAuth client for agent tools |
-| CloudRunService | Teal | A container service (often an A2A endpoint) |
-
-Each card shows an icon, the type in small caps, the label and a short ID; hovering shows the full resource name. Source: [Node.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/Node.tsx).
-
-> [!IMPORTANT]
-> **There are no health or status badges on nodes.** Nothing in [Node.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/Node.tsx) renders health, uptime, or a red/green indicator. Older documentation describing "Architecture Health Badges" is describing a feature that does not exist. Node colour encodes **type only**.
-
-### What the edges mean
-
-```mermaid
-flowchart TD
-  P["Project"] --> L["Location"]
-  L --> C["Collection (default_collection)"]
-  C --> E["Engine"]
-  C --> D["DataStore"]
-  E --> D
-  E --> A["Assistant"]
-  A --> G["Agent"]
-  G --> R["ReasoningEngine (Agent Runtime)"]
-  G --> CR["CloudRunService"]
-  G --> Z["Authorization"]
-  G --> D
-```
-
-| Edge | Derived from |
-|---|---|
-| Engine → DataStore | `engine.dataStoreIds` |
-| Agent → ReasoningEngine | `adkAgentDefinition.provisionedReasoningEngine.reasoningEngine` |
-| Agent → ReasoningEngine / CloudRunService | the `url` inside `a2aAgentDefinition.jsonAgentCard` |
-| Agent → Authorization | `authorizationConfig.toolAuthorizations` plus `authorizations` |
-| Agent → DataStore | a recursive walk of the agent view for any string containing `/dataStores/` ([L371-L379](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useArchitectureScanner.ts#L371-L379)) |
-
-That last one is a heuristic: it finds a data store reference anywhere in the agent's JSON. It catches real links that a stricter parser would miss, but it can also draw an edge from a data store ID that merely appears in a prompt or description.
-
-### How to: scan and read the graph
-
-1. Confirm Project ID and Project Number.
-2. Click **Scan Project** and watch the elapsed-time counter.
-3. When it completes, expand **Scan Log** and read any `NOTE:`, `WARNING:` or `SKIPPED_EDGE:` lines.
-4. Hover a node to highlight everything upstream and downstream of it.
-5. Click a node to *filter* the canvas down to its connected subgraph and open the details panel.
-6. Use **Filter resources...** to find something by label, ID, or type.
-
-**Expected result:** a graph laid out in horizontal rows, one row per node type, with animated `smoothstep` edges. The view auto-fits after each change.
-
-> [!NOTE]
-> **The layout is grouped by type, not by dependency.** [ArchitectureGraph.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/ArchitectureGraph.tsx#L102-L140) places all nodes of a type in one row with a fixed 320px horizontal and 200px vertical gap. Edges therefore frequently run sideways or backwards across the canvas. It is not a dependency diagram — don't read top-to-bottom as a call order.
-
-> [!WARNING]
-> **Search hides edges as well as nodes.** Any edge with a filtered-out endpoint is dropped ([L86-L89](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/ArchitectureGraph.tsx#L86-L89)), so a searched node usually appears completely isolated. That is a rendering artefact, not a finding. Clear the search and click the node instead.
-
-### How to: cancel a scan
-
-Click **Cancel Scan**.
-
-> [!CAUTION]
-> **Cancelling throws away everything the scan found.** [cancelScan](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useArchitectureScanner.ts#L79-L86) only sets a flag that is checked between loop iterations — no `AbortSignal` is passed to any API call, so in-flight requests keep running and still bill against your quota. Worse, the cancel path returns early and skips `setNodes` / `setEdges` ([L410-L411](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/hooks/useArchitectureScanner.ts#L410-L411)), so **the canvas is left empty** and all partial results are discarded. On a large project, let the scan finish.
-
-### The details panel
-
-Clicking a node opens [DetailsPanel.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/DetailsPanel.tsx) on the right. It always shows **Full Resource Name**, **Created** and **Last Updated**, plus type-specific fields:
-
-| Node type | Extra fields | Action button |
-|---|---|---|
-| Agent | Status, Description | **Test in Playground** → opens **Engines & Assistants** on that engine |
-| ReasoningEngine | Location | **Direct Query** |
-| DataStore | Content Config | — |
-| Engine | Solution Type | — |
-| Authorization | Client ID (`serverSideOauth2.clientId`) | — |
-| CloudRunService | URL, Location, Image | **Test A2A Endpoint** → opens the (sidebar-hidden) **A2A Tester** |
-
-Every node also gets a **View in Cloud Console** link, built per type in [getGcpConsoleUrl](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/DetailsPanel.tsx#L29-L72).
-
-### The Table (WCAG) view
-
-[ArchitectureMatrixTable.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/components/architecture/ArchitectureMatrixTable.tsx) renders the same topology as a sortable table (`aria-label="Architecture Topology Matrix"`, sticky header) with columns **Resource Name**, **Type**, **Called By (Inbound)**, **Connects To (Outbound)** and **Actions**.
-
-> [!TIP]
-> Use this view for anything you need to read carefully or copy out — auditing orphans, listing every consumer of a data store, or working with a screen reader. It is genuinely easier to scan than the graph.
-
-![Architecture Topology Canvas — Interactive visual graph mapping relationships across Projects, Locations, Collections, Discovery Engine Apps, Assistants, Agents, ReasoningEngines, Data Stores, and Authorizations.](../assets/19-architecture.png)
-
-### Known limitations & gotchas
-
-- **Hard-coded location lists** — resources outside them are silently invisible.
-- **Only `default_collection` is scanned.**
-- **Cancel discards all results** and does not abort in-flight requests.
-- **No export of any kind** — there is no PNG, SVG, JSON or CSV export anywhere in the architecture components.
-- **No health badges** on nodes.
-- **Layout is by type, not dependency.**
-- **Searching isolates nodes** by dropping their edges.
-- Partial failures are logged, not surfaced as banners — if you don't open **Scan Log**, a missing region looks like a missing resource.
-- Engines referencing a data store that wasn't found get a **placeholder node** plus a warning in the log — that is your orphan detector.
-
-### Troubleshooting
-
-| Symptom / exact log line | Cause | Fix |
-|---|---|---|
-| `Project ID/Number is required to scan the architecture.` | Missing project config | Set both on **GE Agent Manager** |
-| `NOTE: Could not scan Agent Engines in <loc>: <msg>` | Vertex AI API disabled or no permission in that region | Enable `aiplatform.googleapis.com`; grant viewer |
-| `NOTE: Could not scan Cloud Run in <loc>: <msg>` | Cloud Run API disabled or no `roles/run.viewer` | Enable + grant |
-| `NOTE: Could not scan for Data Stores in <loc>: <msg>` | Discovery Engine permission in that location | Grant `roles/discoveryengine.viewer` |
-| `WARNING: Could not fetch authorizations: <msg>` | No permission on authorizations | Grant viewer; Agent → Authorization edges will be missing |
-| `WARNING: Could not list assistants for engine '<n>': <msg>` | Engine not fully provisioned | Check the engine in the Console |
-| `WARNING: Could not list agents for assistant '<n>': <msg>` | Permission or provisioning | As above |
-| `WARNING: Failed to parse A2A agent card JSON for agent '<n>': <msg>` | Malformed `jsonAgentCard` | Fix the agent card; the A2A edge is skipped |
-| `WARNING: Engine '<n>' links to DataStore '<id>' which was not found in the initial scan. Adding a placeholder node.` | **Orphaned reference** — store deleted or in an unscanned location/collection | Detach it from the engine, or confirm where it lives |
-| `WARNING: Could not fetch details for DataStore <id>: <msg>` | Permission on that store | Grant viewer |
-| `NOTE: Could not get full details for engine '<n>' to find linked data stores: <msg>` | Engine get failed | Engine → DataStore edges will be missing |
-| `NOTE: Could not get agent view for <n> to find data stores: <msg>` | Agent view failed | Agent → DataStore edges will be missing |
-| `SKIPPED_EDGE: Cannot draw link from X to Y as one of the resources was not found in the scan.` | One endpoint outside the scanned scope | Usually a hard-coded-location gap |
-| `FATAL ERROR: <msg>` | Scan aborted | Read the message; typically auth expiry — reload and re-auth |
-| Canvas empty after clicking **Cancel Scan** | Results are discarded on cancel | Re-run and let it finish |
-| A node looks isolated | Search dropped its edges | Clear **Filter resources...** |
-
----
-
-## Chapter troubleshooting index
-
-Every error string this chapter's code can produce.
-
-| Error / message (verbatim) | Where | Cause | Fix |
-|---|---|---|---|
-| `Not set (configure on Agents page)` | Data Stores config panel | Project ID/Number unset | Set them on **GE Agent Manager** |
-| `No data stores found for the provided configuration.` | Data store list | Wrong location/collection | Try `global`/`us`/`eu` |
-| `This action cannot be undone and will delete all documents within the store(s).` | Delete confirm | Informational | Confirm only if intended |
-| `Failed to delete N data store(s):` | Delete | Permission or in-use | Read per-store lines |
-| `Submitting data store creation request...` | Create modal | Progress | Wait |
-| `Provisioning Data Store in Google Cloud... (this may take 2-4 minutes)` | Create modal | Progress | Wait |
-| `Data Store creation is taking longer than expected. It is still provisioning in Google Cloud: <op>` | Create modal | Poll timed out at 5 min | Re-fetch later |
-| `Polling operation status... (n/60)` | Import log | Progress | Wait |
-| `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.` | Import | Missing CORS rule | Run the printed `gcloud storage buckets update` |
-| `MCP endpoint <url> returned HTTP <status>: <body>` | MCP tools | Endpoint error | Verify URL/auth |
-| `MCP Server returned empty tools list` | Connector diagnostics | Server exposes no tools | Fix tool registration |
-| `MCP Connectivity Failed: <msg>` | Connector diagnostics | Unreachable | Check network/URL |
-| `Tools refreshed successfully! Updated dynamicTools and bapConfig.` | BYOMCP | Success — **also re-enabled every tool** | Re-disable unwanted tools |
-| `Not Applicable for Default Connector` / `Default connector does not require validation.` | Diagnostics | `default_collection` | Expected |
-| `Connector Active` | Diagnostics | Healthy | — |
-| `Connector State: FAILED` | Diagnostics | Connector in FAILED state | Re-auth / re-run setup |
-| `Sync Error: <msg>` | Diagnostics | Last sync failed | Read the message |
-| `Connector Error: <msg>` | Diagnostics | Connector-level error | Read the message |
-| `Sync Failures Detected: N failed operations in the last 24h.` | Diagnostics | Failed operations | Inspect **Recent Operations** |
-| `Import errors written to GCS prefix: <prefix>` | Diagnostics | Per-document import errors | Read the GCS error files |
-| `Validation Failed: N Recent Errors` | Diagnostics | Error logs in the window | Lower the scan window; read logs |
-| `Check Failed: <msg>` | Diagnostics | A diagnostic step threw | Read the message |
-| `Could not list operations. Diagnostics might be incomplete.` | Diagnostics | No operations permission | Grant viewer |
-| `Could not fetch Cloud Logging entries.` | Diagnostics | No `logging.logEntries.list` | Grant `roles/logging.viewer` |
-| `Indexing Filters: N active rules configured` / `None configured (indexing all accessible data)` | Filters tab | Informational | — |
-| `Project ID/Number is required to scan for services.` | MCP Servers page | Missing project config | Set it |
-| `Failed to fetch Cloud Run services.` | MCP Servers page | No `roles/run.viewer` | Grant it |
-| `Missing 'monitoring.timeSeries.list' permission to view live usage.` | Quota | No Monitoring Viewer | Grant `roles/monitoring.viewer` |
-| `Failed to fetch live usage metrics from Cloud Monitoring.` | Quota | API disabled/transient | Enable `monitoring.googleapis.com` |
-| `Failed to load live usage metrics from Cloud Monitoring.` | Quota | Same, at load | As above |
-| `N metric(s) could not be fetched and are marked as Unavailable.` | Quota | Subset failed | Check amber cards |
-| `Requires monitoring.timeSeries.list` | Quota card footnote | That metric failed | As above |
-| `Failed to load billing accounts.` | Quota | No billing list permission | Enter licences manually |
-| `Failed to load subscription profiles.` | Quota | No licence configs | Enter licences manually |
-| `No engines found in this location.` | Engines list | Wrong location | Try `global`/`us`/`eu` |
-| `This engine (<name>) has not been fully initialized with an assistant yet. Please open the Assistant configuration or check Discovery Engine status.` | Engines list | No `default_assistant` | Finish provisioning |
-| `Failed to load agents for this assistant.` | Detail view | Agent list failed | Check permissions |
-| `Chat API Error: <status> <statusText> - <body>...` | Playground | streamAssist rejected | Read the body |
-| `Failed to get response from agent.` | Playground | Stream failed | Retry |
-| `[The agent ignored the greeting as it was not a direct question. Please ask a specific question to get a response.]` | Playground | Query skipped | Ask a real question |
-| `[The agent processed your request but did not provide a response. Please try rephrasing or ask something else.]` | Playground | Empty reply | Rephrase |
-| `No linked data stores found.` | Filters popover | No resolvable `dataStoreIds` | Attach stores to the engine |
-| `No detailed tool or data store information was found for this response.` | Response Details | No diagnostic info returned | Expected for ungrounded answers |
-| `This provider is not configured for OIDC. Only OIDC providers support automatic sign-in.` | WIF panel | SAML provider | Paste a token manually |
-| `Sign-in failed.` | WIF panel | Popup blocked / auth failed | Allow popups |
-| `Token exchange failed.` | WIF panel | STS rejected the token | Check the workforce pool |
-| `Project ID/Number is required to scan the architecture.` | Architecture | Missing project config | Set it |
-| `NOTE: Could not scan Agent Engines in <loc>: <msg>` | Scan log | Region permission/API | Enable + grant |
-| `NOTE: Could not scan Cloud Run in <loc>: <msg>` | Scan log | Region permission/API | Enable + grant |
-| `NOTE: Could not scan for Data Stores in <loc>: <msg>` | Scan log | Location permission | Grant viewer |
-| `WARNING: Could not fetch authorizations: <msg>` | Scan log | No permission | Grant viewer |
-| `WARNING: Could not list assistants for engine '<n>': <msg>` | Scan log | Provisioning/permission | Check engine |
-| `WARNING: Could not list agents for assistant '<n>': <msg>` | Scan log | Provisioning/permission | Check assistant |
-| `WARNING: Failed to parse A2A agent card JSON for agent '<n>': <msg>` | Scan log | Malformed agent card | Fix the JSON |
-| `WARNING: Engine '<n>' links to DataStore '<id>' which was not found in the initial scan. Adding a placeholder node.` | Scan log | Orphaned reference | Detach or locate the store |
-| `WARNING: Could not fetch details for DataStore <id>: <msg>` | Scan log | Permission | Grant viewer |
-| `NOTE: Could not get full details for engine '<n>' to find linked data stores: <msg>` | Scan log | Engine get failed | Check permissions |
-| `NOTE: Could not get agent view for <n> to find data stores: <msg>` | Scan log | Agent view failed | Check permissions |
-| `SKIPPED_EDGE: Cannot draw link from X to Y as one of the resources was not found in the scan.` | Scan log | Endpoint out of scope | Expected for unscanned regions |
-| `Architecture scan cancelled by user.` / `Architecture scan cancelled.` | Scan log | You cancelled | Re-run; results were discarded |
-| `FATAL ERROR: <msg>` | Scan log | Scan aborted | Usually auth expiry — reload |
+- **Hard-coded scan scope (`hooks/useArchitectureScanner.ts`)**: Discovery Engine scans `global`, `us`, `eu` (only `default_collection` for data stores and engines); Agent Runtimes scan 9 regions (`us-central1`, `us-east1`, `us-east4`, `us-west1`, `europe-west1`, `europe-west2`, `europe-west4`, `asia-east1`, `asia-southeast1`); Cloud Run scans 5 regions (`us-central1`, `us-east1`, `us-west1`, `europe-west1`, `asia-northeast1`). Resources outside these lists are omitted.
+- **No status/health badges on nodes (`components/architecture/Node.tsx`)**: Node accent colors identify **type only**, not uptime.
+- **Layout is grouped by `NODE_TYPE_ORDER` rows, not topological call depth**, and **Cancel Scan** discards in-memory results without sending `AbortSignal` to in-flight HTTP calls (`pages/ArchitecturePage.tsx` / `hooks/useArchitectureScanner.ts`).
+- **Search isolates nodes**: Filtering hides edges whose endpoints are filtered out; click a node instead of filtering to inspect its full subgraph.
+- **Orphan detector**: An engine referencing a deleted or out-of-scope DataStore adds a placeholder `DataStore` node (`error: 'Not found in initial scan'`) and logs a `WARNING` in **Scan Log**.
 
 ---
 
 ## Latency Testing Lab
 
-Route: `#/latency-lab`. Source: [LatencyLabPage.tsx](file:///usr/local/google/home/wdufrin/Documents/Code/Gemini-Enterprise-Manager/pages/LatencyLabPage.tsx).
+Route: `#/latency-lab` (`?tab=benchmark`, `?tab=skill-ab`, `?tab=fan-out`). Sidebar group: **Build & Evaluation**, with sub-links **Latency Benchmark**, **Skill A/B Lab**, and **Fan-Out Inspector**. Also reachable from the **Latency Lab** button in `AssistantDetailView` or inside the Evaluation modal. Source: `pages/LatencyLabPage.tsx` and `services/assistantEvaluationService.ts`.
 
 ### What it's for
 
-The **Latency Testing Lab** is a dedicated full-screen workspace for benchmarking Gemini Enterprise `:streamAssist` latency, evaluating Time-to-First-Byte (TTFB) vs. retrieval/synthesis tail latency, running controlled **Before vs. After Skill A/B experiments**, and diagnosing multi-DataStore and BYOMCP connector fan-out bottlenecks. You can open it directly from the **Testing & Analysis** section of the sidebar, from the **Latency Lab** button on any Assistant Detail page, or from **⚡ Open Latency Lab** inside the Assistant Configuration & Best-Practices Evaluator modal.
+Provides an end-to-end performance engineering workbench for Gemini Enterprise `:streamAssist`: measuring real client-observed streaming milestones (**`TTFB`**, **`TTFT`**, **`TTFA`**, total duration), isolating multi-store fan-out latency with `dataStoreSpecs`, and measuring **Before vs. After Organizational Skill** speedups alongside 8 automated skill mistake diagnostics.
 
-### Three workspace modes
+### Shared header, ScopeBar, and Engine Telemetry Pill Strip
 
-1. **`:streamAssist` Latency Benchmark (`1. :streamAssist Latency Benchmark`)**
-   - Build a multi-query benchmark suite or use **Auto-Generate from Attached Sources** / **Load Single-Source vs. Fan-Out Probes** to populate realistic prompts targeting your engine's connected DataStores and BYOMCP tools.
-   - Click **⚡ Run Live `:streamAssist` Benchmark** to execute each prompt against `discoveryengine.googleapis.com/v1alpha/.../assistants/default_assistant:streamAssist`.
-   - Inspect summary telemetry cards (**Avg End-to-End Latency**, **P95 Latency**, **Avg Time-to-First-Byte (TTFB)**, **Avg Planner Thought Steps**, and **Grounded Citations & Routing**) and expand any row in the per-query breakdown table to inspect the planner's intermediate thought trace and grounded answer preview.
-   - Click **Export Telemetry (.json)** to download the full benchmark run for regression tracking.
+- **`PageHeader` (`pages/LatencyLabPage.tsx`)**: Includes **`🛡️ Open Full Evaluation Studio`**, **`View in Engines & Assistants`**, and **Refresh**.
+- **`ScopeBar`**: Choose **Location** (`global`, `us`, `eu`) and **Target Gemini Enterprise App Engine**.
+- **Engine Telemetry Pill Strip**: Automatically runs live 5-pillar inspection for the selected engine and displays **5 pills**: **`Architecture Grade`**, **`Fan-Out Latency Risk`**, **`Connected DataStores`**, **`BYOMCP Connectors`**, and **`Active Org Skills`**.
 
-2. **Before vs. After Skill A/B Lab (`2. Before vs. After Skill A/B Lab`)**
-   - Select any recommended query-routing skill template or existing organizational skill deployed on the engine.
-   - Follow the 3-step workflow (**1. Run Baseline (Before Skill)** → **2. Deploy / Update Skill** → **3. Run After Skill & Diagnose**) to measure exact latency deltas (`ms` and `%`), TTFB improvements, and skill trigger rates on identical queries.
-   - Review automated skill diagnostics (`TRIGGER_VOCABULARY_MISMATCH`, `BROAD_FANOUT_INSTRUCTION`, `MISSING_TARGET_SOURCE_IDENTIFIER`, `SKILL_INSTRUCTION_CONFLICT`, `BEHAVIORAL_GROUNDING_CONFLICT`, `LATENCY_REGRESSION_MULTI_HOP`) and apply recommended fixes directly to the skill draft with **✨ Apply Fix to Skill Draft**.
+![Latency Testing Lab — Live :streamAssist waterfall benchmarking, Engine Telemetry Pill Strip, and Before/After Skill A/B comparison workspace.](../assets/28-latency-lab.png)
 
-3. **DataStore & Connector Fan-Out Inspector (`3. DataStore & Connector Fan-Out Inspector`)**
-   - Inspect all DataStore IDs and BYOMCP connectors attached to the selected engine alongside active latency and routing findings, and jump straight into the A/B Lab for any recommended routing skill.
+### Tab 1: `1. :streamAssist Latency Benchmark` (`?tab=benchmark`)
 
+1. Configure benchmark queries manually, or click **`Auto-Generate from Attached Sources`** / **`Load Single-Source vs. Fan-Out Probes`**.
+2. Optionally expand **`⚙️ Advanced: DataStores & Connectors`** (`data-testid="toggle-advanced-datastore-selector"`):
+   - Check/uncheck attached Vertex AI Search DataStores (`toolsSpec.vertexAiSearchSpec.dataStoreSpecs`) or click **`1-Store Direct (<id>)`** / **`Select All`** / **`Clear (Engine Default)`** to quantify multi-store fan-out overhead.
+   - Attached BYOMCP tool servers appear in a dedicated note because they scope via Routing Skills / connector tool state rather than `dataStoreSpecs`.
+3. Click **`⚡ Run Live :streamAssist Benchmark`**.
+4. Inspect results:
+   - **Client-Observed Stream Telemetry** banner showing **`Avg 1st Wire Frame (TTFB)`** and sample count `n`.
+   - **5 Live Summary Cards**:
+     1. **Avg End-to-End Latency** (with Min/Max and Max/`P95`)
+     2. **Avg TTFT (1st Thought Chunk)** (`TTFC-Thought`)
+     3. **Avg TTFA (1st Answer Chunk)** (showing `+Planner & Retrieval` time)
+     4. **Avg Planner Thought Steps** (showing `Answer Streaming Tail`)
+     5. **Grounded Citations & Routing** (citation total, `% grounded`, and matched source count)
+   - **3-Segment Latency Waterfall** per query: **TTFT (1st Thought Chunk)** → **Planner & Retrieval (`TTFA - TTFT`)** → **Answer Streaming Tail (`Total - TTFA`)**, plus expandable **`Inspect Trace`** (`Planner Reasoning Steps (N)` and `Grounded Answer Preview`).
+   - Click **`Export Telemetry (.json)`** to download summary stats and per-query runs.
+
+### Tab 2: `2. Before vs. After Skill A/B Lab` (`?tab=skill-ab`)
+
+1. Pick a Recommended Skill template or Deployed Organizational Skill in `#abSkillSelector` and refine its Display Name, ID, Trigger Description, and `SKILL.md` Instructions.
+2. Execute the 3-step loop over identical test queries:
+   - **`1. Run Baseline (Before Skill)`**
+   - **`2. Deploy / Update Skill`**
+   - **`3. Run After Skill & Diagnose`**
+
+> [!CAUTION]
+> **`Live Production Impact Warning` (`data-testid="all-users-skill-ab-warning"`):** When `ALL_USERS` Organizational Skills are deployed on the selected engine, clicking **`1. Run Baseline (Before Skill)`** temporarily calls **`:disableAgent`** on any matching enabled skill (and re-enables it in a `finally` block afterward), and **`2. Deploy / Update Skill`** mutates live production Assistant routing across all organization users. Run live Skill A/B toggles during a maintenance window, or use **Shadow Eval Gate** in **Agent Manager** for zero-mutation evaluation.
+
+#### All 8 Automated Skill Mistake Diagnostic Codes
+
+`diagnoseSkillPerformanceAndMistakes` (`services/assistantEvaluationService.ts`) audits drafted/deployed skills and `:streamAssist` A/B runs for **8 diagnostic codes**:
+
+| Code | What triggers it |
+|---|---|
+| `NO_GROUNDED_ANSWER` | One or more benchmark queries errored, triggered `assistSkippedReasons`, or returned an empty answer body |
+| `TRIGGER_VOCABULARY_MISMATCH` | Trigger Description is `< 40` chars or misses key domain tokens present in test queries (or trigger rate `< 50%`) |
+| `BROAD_FANOUT_INSTRUCTION` | Instructions encourage searching all sources or lack an explicit Single-Source First rule |
+| `MISSING_TARGET_SOURCE_IDENTIFIER` | Target DataStore/BYOMCP IDs are omitted from `SKILL.md`, forcing planner guesswork |
+| `THIN_OR_VAGUE_INSTRUCTION` | `SKILL.md` instructions are `< 160` characters |
+| `SKILL_INSTRUCTION_CONFLICT` | Detects system-override phrasing, `"strip conversational filler"`, strict single-call caps (`at most 1 retrieval/tool`), disabled connector tools, or Assistant formatting conflicts |
+| `BEHAVIORAL_GROUNDING_CONFLICT` | Baseline queries produced citations (`> 0`), but Post-Skill queries dropped to `0` citations |
+| `LATENCY_REGRESSION_MULTI_HOP` | Post-Skill latency increased `> 5%` above Baseline |
+
+When a finding provides an automated description or instruction patch, click **`✨ Apply Fix to Skill Draft`** in **Latency Testing Lab** (`pages/LatencyLabPage.tsx`) — or **`🔧 Apply Suggested Fix to Skill Draft`** when running inline benchmarks inside **Evaluation Studio** (`components/assistants/AssistantEvaluationModal.tsx`) — to patch the draft immediately and re-run Step 2 & Step 3.
+
+### Tab 3: `3. DataStore & Connector Fan-Out Inspector` (`?tab=fan-out`)
+
+Lists all attached DataStore IDs, attached BYOMCP connector statuses (`OPTIMAL` vs `NEEDS_ATTENTION` and enabled tool counts), and filtered evaluation findings (`LATENCY_AND_DATASTORES`, `SKILLS_AND_ROUTING`, `BYOMCP_ADVISOR`). Any finding tied to a recommended routing skill includes a **`Benchmark Skill in A/B Lab →`** button that loads that skill directly into Tab 2.
+
+---
+
+## Chapter troubleshooting index
+
+Exact messages and symptoms produced by the modules in this chapter:
+
+| Error / message (verbatim or signature) | Where | Cause | Fix |
+|---|---|---|---|
+| `No data stores found for the provided configuration.` | Data Stores list | Wrong Location/Collection or none exist | Try `global`, `us`, `eu`; verify collection |
+| `Collection Discovery Notice: Could not list custom collections (<msg>). Defaulting to default_collection.` | Data Stores banner | Collection list permission failed | Safe fallback; grant viewer if needed |
+| `Data Store creation is taking longer than expected. It is still provisioning in Google Cloud: <op>` | Create Data Store modal | LRO poll reached 5 min | Wait, then click Refresh |
+| `GCS upload failed due to bucket CORS policy on gs://<bucket>. See instructions above.` | Data Store import | Missing bucket CORS (`OPTIONS` + `Authorization`) | Run the printed `gcloud storage buckets update` snippet |
+| `Failed to delete N data store(s):` | Data Store delete | Permissions or in-use reference | Read per-store error; detach from engine first |
+| `Association Discovery Warning: Could not verify Associated Apps...` | Enterprise Connectors | Engine/store lookup failed | Check permissions; confirm topology in **Architecture** |
+| `SLA Stale` | Enterprise Connectors row | Latest sync run failed or age `> 2x` refresh interval | Run diagnostics; inspect logs or Dead-Letter Inspector |
+| `MALFORMED_JSONL` | GCS Dead-Letter Inspector | Invalid JSON line in GCS dead-letter log | Inspect indicated GCS object and line |
+| `MCP endpoint <url> returned HTTP <status>: <body>` | BYO-MCP / Diagnostics | Endpoint down, SSRF-rejected, or auth failed | Verify public HTTPS endpoint and credentials |
+| `Validation Failed: N Recent Errors` | Connector Diagnostics | Unhealthy connector with recent error logs (note: `ACTIVE` connectors stay `PASS` with warnings) | Read **Logs & Raw State** and remediation card |
+| `Missing 'monitoring.timeSeries.list' permission to view live usage.` | Quota & Cost Estimator | Missing Monitoring Viewer | Grant `roles/monitoring.viewer` |
+| `Unavailable` (`Requires monitoring.timeSeries.list & serviceconsumermanagement.quota.get`) | Quota card | Monitoring metric or Service Usage check failed | Enable API and grant both permissions |
+| `Failed to auto-discover project-local licenses: <msg>` | Quota license discovery | `listLicenseConfigsUsageStats` failed across regions | Enter licenses manually or grant license viewer |
+| `Estimated scan (<X> MB) exceeds the 5,120 MB (5 GiB) FinOps safety guardrail.` | FinOps Cloud Billing | BigQuery table scan too broad | Narrow table/view or partition before querying |
+| `No engines found in this location.` | Engines & Assistants / Latency Lab | Wrong location or no apps | Switch `global`, `us`, `eu` in `ScopeBar` |
+| `Cloud Build Service Account IAM Roles Needed` | Domains & Vanity URLs | Build/Compute SA lacks Compute LB, Network, or DNS Admin (including on `dnsProjectId`) | Click **`Grant Cloud Build IAM Roles`** |
+| `Playground Diagnostics:` | Chat Playground drawer | Non-fatal warning from WIF discovery, linked tools, or session creation | Read bullet inside banner and verify IAM/WIF config |
+| `[The agent ignored the greeting as it was not a direct question...]` | Playground | `NON_ASSIST_SEEKING_QUERY_IGNORED` | Ask an information-seeking question |
+| `WARNING: Engine '<n>' links to DataStore '<id>' which was not found in the initial scan...` | Architecture Scan Log | Orphaned store or custom-collection reference | Detach store from engine or confirm location |
+| `Live Production Impact Warning` | Latency Lab (Skill A/B) | Baseline calls `:disableAgent` on matching `ALL_USERS` skill | Run during maintenance window or use **Shadow Eval Gate** in Agent Manager |
+| `NO_GROUNDED_ANSWER` / `BEHAVIORAL_GROUNDING_CONFLICT` / `LATENCY_REGRESSION_MULTI_HOP` | Latency Lab / Evaluation Studio | Skipped query, dropped citations, or Post-Skill slowdown `> 5%` | Review diagnostic card and click **`✨ Apply Fix to Skill Draft`** (or **`🔧 Apply Suggested Fix to Skill Draft`**) |

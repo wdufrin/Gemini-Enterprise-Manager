@@ -114,7 +114,25 @@ export function usePrunerDeployment(
     fetchBuckets();
   }, [isOpen, config.projectId]);
 
+  const validateDeploymentInputs = () => {
+    assertValidProjectIdentifier(config.projectId, 'Project ID');
+    assertValidGcpResourceName(config.runRegion, 'Run region');
+    assertValidGcpResourceName(config.appLocation, 'App location');
+    assertValidOpaqueId(config.userStoreId, 'User Store ID');
+    if (customSaEmail.trim()) {
+      assertValidServiceAccountEmail(customSaEmail, 'Service account');
+    }
+  };
+
   const handleCopy = (content: string) => {
+    try {
+      validateDeploymentInputs();
+      setDeployError(null);
+    } catch (err: unknown) {
+      setDeployError(toErrorMessage(err, 'Invalid deployment configuration.'));
+      return;
+    }
+
     navigator.clipboard.writeText(content).then(() => {
       setCopySuccess('Copied!');
       setTimeout(() => setCopySuccess(''), 2000);
@@ -174,16 +192,6 @@ export function usePrunerDeployment(
     customSaEmail.trim() || undefined,
     skipIamInScript,
   );
-
-  const validateDeploymentInputs = () => {
-    assertValidProjectIdentifier(config.projectId, 'Project ID');
-    assertValidGcpResourceName(config.runRegion, 'Run region');
-    assertValidGcpResourceName(config.appLocation, 'App location');
-    assertValidOpaqueId(config.userStoreId, 'User Store ID');
-    if (customSaEmail.trim()) {
-      assertValidServiceAccountEmail(customSaEmail, 'Service account');
-    }
-  };
 
   const handleDownload = async () => {
     try {

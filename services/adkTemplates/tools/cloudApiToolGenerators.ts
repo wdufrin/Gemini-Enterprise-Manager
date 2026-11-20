@@ -149,24 +149,39 @@ def check_service_health(tool_context: ToolContext, project_id: Optional[str] = 
 
   if (config.enableNetworkManagementApi) {
     code += `
+import uuid
 from google.cloud import network_management_v1
 
 def run_connectivity_test(tool_context: ToolContext, source_ip: Optional[str] = None, source_network: Optional[str] = None, destination_ip: Optional[str] = None, destination_port: Optional[int] = None, protocol: str = "TCP", project_id: Optional[str] = None) -> str:
-    """Runs a network connectivity test."""
+    """Runs a GCP Network Management connectivity test and returns reachability analysis."""
+    client = None
+    test_name = None
     try:
         project_id = project_id or os.getenv("GOOGLE_CLOUD_PROJECT")
+        if not project_id:
+            return "Error: GOOGLE_CLOUD_PROJECT not set."
+        if not source_ip and not source_network:
+            return "Error: At least one of source_ip or source_network must be provided."
+        if not destination_ip:
+            return "Error: destination_ip must be provided."
+
         credential = get_user_credentials(tool_context)
-        if not credential: return "Error: Authentication required."
+        if not credential:
+            return "Error: Authentication required."
         client = network_management_v1.ReachabilityServiceClient(credentials=credential)
         parent = f"projects/{project_id}/locations/global"
 
         endpoint_source = network_management_v1.Endpoint()
-        if source_ip: endpoint_source.ip_address = source_ip
-        if source_network: endpoint_source.network = source_network
+        if source_ip:
+            endpoint_source.ip_address = source_ip
+        if source_network:
+            endpoint_source.network = source_network
 
         endpoint_destination = network_management_v1.Endpoint()
-        if destination_ip: endpoint_destination.ip_address = destination_ip
-        if destination_port: endpoint_destination.port = destination_port
+        if destination_ip:
+            endpoint_destination.ip_address = destination_ip
+        if destination_port:
+            endpoint_destination.port = destination_port
 
         connectivity_test = network_management_v1.ConnectivityTest(
             source=endpoint_source,
@@ -174,15 +189,43 @@ def run_connectivity_test(tool_context: ToolContext, source_ip: Optional[str] = 
             protocol=protocol
         )
 
+        test_id = f"adk-conn-{uuid.uuid4().hex[:8]}"
+        test_name = f"{parent}/connectivityTests/{test_id}"
         request = network_management_v1.CreateConnectivityTestRequest(
             parent=parent,
-            test_id="adk-temp-test",
+            test_id=test_id,
             connectivity_test=connectivity_test
         )
-        # Note: Proper implementation requires polling the LRO, skipping full implementation for brevity.
-        return "Not fully implemented in template."
+        operation = client.create_connectivity_test(request=request)
+        result = operation.result(timeout=60)
+
+        details = getattr(result, "reachability_details", None)
+        reachability_result = (
+            details.result.name
+            if details and hasattr(details.result, "name")
+            else str(getattr(details, "result", "UNKNOWN"))
+        )
+        summary_lines = [
+            f"Connectivity Test ({test_id}) Result: {reachability_result}",
+            f"Protocol: {protocol}",
+        ]
+        if details and getattr(details, "error", None) and details.error.message:
+            summary_lines.append(f"Error Details: {details.error.message}")
+        if details and getattr(details, "traces", None):
+            summary_lines.append(f"Traces Analyzed: {len(details.traces)}")
+            for idx, step in enumerate(details.traces[0].steps[:10], start=1):
+                state_name = step.state.name if hasattr(step.state, "name") else str(step.state)
+                summary_lines.append(f"  {idx}. [{state_name}] {step.description}")
+        return "\\n".join(summary_lines)
     except Exception as e:
         return f"Error running connectivity test: {str(e)}"
+    finally:
+        if client and test_name:
+            try:
+                delete_op = client.delete_connectivity_test(name=test_name)
+                delete_op.result(timeout=30)
+            except Exception as cleanup_err:
+                logger.warning(f"Failed to clean up connectivity test {test_name}: {cleanup_err}")
 `;
   }
 

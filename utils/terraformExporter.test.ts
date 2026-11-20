@@ -122,6 +122,8 @@ describe('generateVanityUrlTerraform', () => {
     });
 
     expect(hcl).toContain('resource "google_compute_global_address" "vanity_ip"');
+    expect(hcl).toContain('version = ">= 6.0.0"');
+    expect(hcl).not.toContain('>= 5.35.0');
     expect(hcl).toContain('resource "google_compute_managed_ssl_certificate" "vanity_cert"');
     expect(hcl).toContain('resource "google_compute_url_map" "vanity_redirect_map"');
     expect(hcl).toContain('host_redirect          = "vertexaisearch.cloud.google.com"');
@@ -247,6 +249,8 @@ describe('generateDiscoveryProjectTerraform', () => {
     });
 
     expect(hcl).toContain('resource "google_discovery_engine_data_store" "ds_confluence-kb"');
+    expect(hcl).toContain('version = ">= 6.0.0"');
+    expect(hcl).not.toContain('>= 5.35.0');
     expect(hcl).toContain('resource "google_discovery_engine_search_engine" "engine_ent-search"');
     expect(hcl).toContain('resource "google_discovery_engine_chat_engine" "engine_ent-chat"');
     expect(hcl).toContain(

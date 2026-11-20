@@ -48,19 +48,20 @@ To get a refresh token for Microsoft connectors:
 
 ## BYO-MCP (`custom_mcp`) Connectors & RFC 6901 Citation Mappings
 
-For custom Model Context Protocol (`custom_mcp`) connectors managed in **Connectors & Data Stores → Connectors → Details → BYOMCP Settings & JSON** (`BYOMCPConfigTab.tsx`):
+For custom Model Context Protocol (`custom_mcp`) connectors managed in **Connectors & Data Stores → Enterprise Connectors → Details → Configuration (`BYOMCP Settings & JSON`)** (`BYOMCPConfigTab.tsx`):
 
-1. **Authentication & Cloud Run IAM**:
-   - Configure OAuth 2.0 credentials (`client_id`, `client_secret`, `auth_uri`, `token_uri`) or service-to-service IAM (`roles/run.invoker` granted to `service-{PROJECT_NUMBER}@gcp-sa-discoveryengine.iam.gserviceaccount.com`).
-   - Click **Refresh Tools** to invoke JSON-RPC 2.0 `tools/list` against your MCP endpoint and populate `dynamicTools` and `bapConfig.enabledActions`.
-2. **Smart Routing & Evaluation Advisor (`params.custom_mcp_Metadata`)**:
-   - Use the **Smart Routing & Evaluation Advisor** (`AgentGuidelinesSection.tsx`) or the **BYOMCP Descriptions & Instructions Advisor** in `AssistantEvaluationModal.tsx` to configure `mcp_server_description` and `mcp_agent_instructions` across 6 domain archetypes (`DATABASE_SQL`, `ISSUE_TRACKER_ITSM`, `CRM_ERP_FINANCE`, `DEVOPS_INFRA`, `KNOWLEDGE_SEARCH`, `GENERAL_MCP`).
-   - Saving routing metadata executes a credential-safe metadata-only `PATCH` (`updateMask=params.custom_mcp_Metadata`) that strips `client_id` and `client_secret` from `params` so masked `"*****"` secrets are never overwritten.
-3. **Discovered Tools Schema Overrides & RFC 6901 Citation Mappings**:
-   - **Override Schema (`mcp_tools_schema`)**: Add or refine JSON-Schema tool input parameters in `DiscoveredToolsSection.tsx`.
-   - **RFC 6901 JSON Pointer Citation Mappings (`mcp_tools_citation_keys`)**: Configure `tool_names`, `title_key` (RFC 6901 pointer starting with `/`, e.g., `/results/0/title`), `url_key` (e.g., `/results/0/url`), and optional `url_Match_pattern` in `CitationMappingsSection.tsx` so Gemini Enterprise renders grounded source links from MCP tool outputs.
+1. **Authentication & Private Networking (`AuthSettingsSection.tsx`)**:
+   - Configure OAuth 2.0 credentials (`client_id`, `client_secret`, `auth_uri`, `token_uri`, optional **PKCE** `pkce_support_enabled` and **HTTP Basic Secret Override** `client_secret_basic_override`), Bearer Token, or IAM auth (`roles/run.invoker` granted to `service-{PROJECT_NUMBER}@gcp-sa-discoveryengine.iam.gserviceaccount.com`).
+   - Optionally configure **Agent Gateway Private Egress** (`use_agent_gateway_egress`, `agent_gateway_engine`, `egress_fqdns`), **Service Directory** (`actionConfig.serviceName`), or **Static IP Routing** in `AdvancedParamsSection.tsx`.
+   - Click **Fetch Tools** (or **Refresh Tools from MCP** on Diagnostics) to invoke JSON-RPC 2.0 `tools/list` (or native `:refreshDataConnectorTools` when enrolled) against your MCP endpoint and populate `dynamicTools` and `bapConfig.enabledActions`.
+2. **Agent Guidelines & Domain Presets (`actionConfig.actionParams`)**:
+   - Use **Agent Guidelines** (`AgentGuidelinesSection.tsx`) — with **`✨ Auto-Generate from Tools`** and **4 domain Templates** — or the **BYOMCP Descriptions & Instructions Advisor** in `AssistantEvaluationModal.tsx` (`✨ Tailor with Gemini`) to configure `mcp_server_description` and `mcp_agent_instructions`.
+   - Saving routing metadata executes a credential-safe `PATCH` targeting **`actionConfig.actionParams`** (`updateMask=action_config.action_params`) via `sanitizeByomcpActionParamsForPatch`, stripping write-only/masked OAuth credentials (`client_id`, `client_secret`, `refresh_token`, `access_token`) so masked `"*****"` secrets are never overwritten.
+3. **Discovered Tools & RFC 6901 Citation Mappings**:
+   - **Discovered Tools (`DiscoveredToolsSection.tsx`)**: Inspect MCP tool annotations (`Read-Only`, `Destructive`, `Idempotent`, `Open-World`, `HITL`), toggle enabled tools (`Enable All` / `Disable All` / per-tool switch), and launch inline citation rules (`+ Citations` / `Edit Citations`).
+   - **RFC 6901 JSON Pointer Citation Mappings (`actionConfig.actionParams.citation_mappings`)**: Configure up to 101 per-tool or default (`""`) rules in `CitationMappingsSection.tsx` with `items` (with `Root ("")` toggle), **`uri`** (required), `title`, `snippet`, and `id` pointers, plus **Auto-Discover from Live Tool** and **Test in Preview**.
 
-## 156-Connector Validation & Readiness Checklist
+## 159-Connector Validation & Readiness Checklist
 
-For all **156 enterprise connector profiles** (`1,324` validation items and `424` automated diagnostic probes across Google Cloud & Workspace, Microsoft 365 & Entra ID, Atlassian, ServiceNow, Salesforce, Databases, Collaboration, Identity, and BYOMCP), open **Connectors & Data Stores (`/datastores`) → Connectors → Details → Validation Checklist**, or see [CONNECTOR_VALIDATION_REVIEW.md](./CONNECTOR_VALIDATION_REVIEW.md).
+For all **159 enterprise connector profiles** (`1,352` validation items and `433` automated diagnostic probes across 5 JSON catalog files under `components/connectors/checklist/catalog/`), open **Connectors & Data Stores (`/datastores?tab=connectors`) → Details → Validation Checklist**, or see [CONNECTOR_VALIDATION_CATALOG.md](./CONNECTOR_VALIDATION_CATALOG.md) and [CONNECTOR_VALIDATION_REVIEW.md](./CONNECTOR_VALIDATION_REVIEW.md).
 

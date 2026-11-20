@@ -17,7 +17,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import LatencyLabPage from './LatencyLabPage';
+import LatencyLabPage, { DISABLED_SKILL_JOURNAL_KEY } from './LatencyLabPage';
 import * as api from '../services/apiService';
 import * as evalService from '../services/assistantEvaluationService';
 import { AssistantEvaluationReport } from '../services/assistantEvaluationService';
@@ -607,6 +607,196 @@ describe('LatencyLabPage', () => {
       await screen.findByText(/Unverified — Check Errors/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/⚡ .* Faster/i)).not.toBeInTheDocument();
+  });
+
+  it('persists disabled skill to localStorage before disableAgent, NEVER shows green ok status when enableAgent fails, and surfaces recovery banner', async () => {
+    const storageMap: Record<string, string> = {};
+    Object.defineProperty(window, 'localStorage', {
+      value: {
+        getItem: (k: string) => (k in storageMap ? storageMap[k] : null),
+        setItem: (k: string, v: string) => {
+          storageMap[k] = String(v);
+        },
+        removeItem: (k: string) => {
+          delete storageMap[k];
+        },
+        clear: () => {
+          for (const k of Object.keys(storageMap)) delete storageMap[k];
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const existingSkillName =
+      'projects/test-proj-123/locations/global/collections/default_collection/engines/eng-alpha/assistants/default_assistant/agents/enterprise-datastore-query-optimizer';
+
+    vi.mocked(api.listResources).mockImplementation(async (resourceType: string) => {
+      if (resourceType === 'engines') {
+        return {
+          engines: [
+            {
+              name: 'projects/test-proj-123/locations/global/collections/default_collection/engines/eng-alpha',
+              displayName: 'Enterprise Alpha Search',
+              solutionType: 'SOLUTION_TYPE_SEARCH',
+              appType: 'APP_TYPE_INTRANET',
+              dataStoreIds: ['confluence_eng', 'jira_prod'],
+            },
+          ],
+        };
+      }
+      if (resourceType === 'assistants') {
+        return {
+          assistants: [
+            {
+              name: 'projects/test-proj-123/locations/global/collections/default_collection/engines/eng-alpha/assistants/default_assistant',
+              displayName: 'Default Assistant',
+            },
+          ],
+        };
+      }
+      if (resourceType === 'agents') {
+        return {
+          agents: [
+            {
+              name: existingSkillName,
+              displayName: 'Enterprise DataStore Query Router and Optimizer',
+              description: 'Routes queries.',
+              state: 'ENABLED',
+              sharingConfig: { scope: 'ALL_USERS' },
+              skillAgentDefinition: { instruction: 'Route queries.' },
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    let journalAtDisableTime: string | null = null;
+    vi.mocked(api.disableAgent).mockImplementation(async () => {
+      journalAtDisableTime = window.localStorage.getItem(DISABLED_SKILL_JOURNAL_KEY);
+      return {
+        name: existingSkillName,
+        displayName: 'Enterprise DataStore Query Router and Optimizer',
+        state: 'DISABLED',
+      };
+    });
+    vi.mocked(api.enableAgent).mockRejectedValueOnce(new Error('503 Service Unavailable'));
+
+    vi.spyOn(evalService, 'runSkillBenchmarkPhase').mockResolvedValueOnce({
+      ranAt: '2026-11-20T00:00:00.000Z',
+      avgLatencyMs: 1800,
+      avgTtfbMs: 400,
+      skillTriggerRate: 50,
+      runs: [
+        {
+          query: 'Search confluence_eng',
+          totalLatencyMs: 1800,
+          ttfbMs: 400,
+          answerPreview: 'Baseline answer.',
+          thoughtSteps: [],
+          citationsCount: 1,
+          routedSources: ['confluence_eng'],
+          skillTriggered: false,
+        },
+      ],
+    });
+
+    const addEventSpy = vi.spyOn(window, 'addEventListener');
+
+    render(
+      <LatencyLabPage
+        projectNumber="test-proj-123"
+        setProjectNumber={vi.fn()}
+        accessToken="mock-token"
+        userProfile={null}
+      />,
+    );
+
+    await screen.findByText('Grade B');
+    fireEvent.click(screen.getByRole('tab', { name: /2\. Before vs\. After Skill A\/B Lab/i }));
+    fireEvent.click(screen.getByRole('button', { name: /1\. Run Baseline \(Before Skill\)/i }));
+
+    // Status message MUST be red error (`bg-red-950/50`), NEVER green ok (`bg-emerald-950/50`)
+    const statusBox = await screen.findByRole('status');
+    expect(statusBox.textContent).toMatch(/CRITICAL: Failed to restore Skill/i);
+    expect(statusBox.textContent).toMatch(/503 Service Unavailable/i);
+    expect(statusBox.className).toContain('bg-red-950/50');
+    expect(statusBox.className).not.toContain('bg-emerald-950/50');
+
+    // Journal was persisted BEFORE api.disableAgent was invoked
+    expect(journalAtDisableTime).not.toBeNull();
+    expect(journalAtDisableTime).toContain(existingSkillName);
+
+    // beforeunload guard was attached while skill was disabled
+    expect(addEventSpy).toHaveBeenCalledWith('beforeunload', expect.any(Function));
+
+    // Orphaned recovery banner is visible and allows 1-click re-enable
+    const recoveryBanner = await screen.findByTestId('orphaned-disabled-skill-recovery-banner');
+    expect(recoveryBanner).toHaveTextContent('Enterprise DataStore Query Router and Optimizer');
+
+    vi.mocked(api.enableAgent).mockResolvedValueOnce({
+      name: existingSkillName,
+      displayName: 'Enterprise DataStore Query Router and Optimizer',
+      state: 'ENABLED',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Re-enable Skill Now/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('orphaned-disabled-skill-recovery-banner')).not.toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem(DISABLED_SKILL_JOURNAL_KEY)).toBeNull();
+    addEventSpy.mockRestore();
+  });
+
+  it('surfaces orphaned disabled skill recovery banner immediately on reload when localStorage journal is non-empty', async () => {
+    const orphanEntry = {
+      name: 'projects/test-proj-123/locations/global/collections/default_collection/engines/eng-alpha/assistants/default_assistant/agents/orphaned-router',
+      displayName: 'Orphaned Production Router',
+      projectId: 'test-proj-123',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'eng-alpha',
+      assistantId: 'default_assistant',
+      disabledAt: '2026-11-20T00:00:00.000Z',
+    };
+    const storageMap: Record<string, string> = {
+      [DISABLED_SKILL_JOURNAL_KEY]: JSON.stringify([orphanEntry]),
+    };
+    Object.defineProperty(window, 'localStorage', {
+      value: {
+        getItem: (k: string) => (k in storageMap ? storageMap[k] : null),
+        setItem: (k: string, v: string) => {
+          storageMap[k] = String(v);
+        },
+        removeItem: (k: string) => {
+          delete storageMap[k];
+        },
+        clear: () => {
+          for (const k of Object.keys(storageMap)) delete storageMap[k];
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    render(
+      <LatencyLabPage
+        projectNumber="test-proj-123"
+        setProjectNumber={vi.fn()}
+        accessToken="mock-token"
+        userProfile={null}
+      />,
+    );
+
+    const banner = await screen.findByTestId('orphaned-disabled-skill-recovery-banner');
+    expect(banner).toHaveTextContent('Orphaned Production Router');
+
+    // Negative case: if Re-enable fails, banner remains visible with explicit error
+    vi.mocked(api.enableAgent).mockRejectedValueOnce(new Error('403 PERMISSION_DENIED'));
+    fireEvent.click(screen.getByRole('button', { name: /Re-enable Skill Now/i }));
+    expect(await screen.findByText(/403 PERMISSION_DENIED/i)).toBeInTheDocument();
+    expect(screen.getByTestId('orphaned-disabled-skill-recovery-banner')).toBeInTheDocument();
   });
 });
 

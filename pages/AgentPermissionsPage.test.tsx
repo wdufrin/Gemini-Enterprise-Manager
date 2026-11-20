@@ -20,6 +20,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AgentPermissionsPage from './AgentPermissionsPage';
 import * as api from '../services/apiService';
 import { ToastProvider } from '../context/ToastContext';
+import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../utils/locations';
 
 vi.mock('../services/apiService', () => ({
   getProjectIamPolicy: vi.fn(),
@@ -175,7 +176,67 @@ describe('AgentPermissionsPage (Systemic Honesty)', () => {
     await waitFor(() => {
       expect(writeTextMock).toHaveBeenCalledTimes(1);
     });
-    expect(writeTextMock.mock.calls[0][0]).toContain('PROJECT_ID = "123456789"');
+    const copiedScript = writeTextMock.mock.calls[0][0] as string;
+    expect(copiedScript).toContain('PROJECT_ID = "123456789"');
+    expect(copiedScript).toContain('raise_for_status()');
+    expect(copiedScript).toContain('timeout=REQUEST_TIMEOUT_SECONDS');
+    expect(copiedScript).toContain('REQUEST_TIMEOUT_SECONDS = 30');
+    expect(copiedScript).toContain('nextPageToken');
+    for (const loc of GEMINI_ENTERPRISE_LOCATION_IDS) {
+      expect(copiedScript).toContain(`"${loc}"`);
+    }
+  });
+
+  it('scans all 10 GEMINI_ENTERPRISE_LOCATION_IDS including DRZ regions like europe-west2 and ca', async () => {
+    vi.mocked(api.getProjectIamPolicy).mockResolvedValue({ bindings: [] });
+    vi.mocked(api.listResources).mockImplementation(async (resourceType: string, cfg: { appLocation: string }) => {
+      if (resourceType === 'engines' && cfg.appLocation === 'europe-west2') {
+        return {
+          engines: [
+            {
+              name: 'projects/123456789/locations/europe-west2/collections/default_collection/engines/uk-app',
+              displayName: 'UK DRZ App',
+            },
+          ],
+        };
+      }
+      if (resourceType === 'assistants') {
+        return {
+          assistants: [
+            {
+              name: 'projects/123456789/locations/europe-west2/collections/default_collection/engines/uk-app/assistants/default_assistant',
+              displayName: 'Default Assistant',
+            },
+          ],
+        };
+      }
+      if (resourceType === 'agents') {
+        return {
+          agents: [
+            {
+              name: 'projects/123456789/locations/europe-west2/collections/default_collection/engines/uk-app/assistants/default_assistant/agents/uk-agent',
+              displayName: 'UK Compliance Agent',
+              agentType: 'ADK',
+            },
+          ],
+        };
+      }
+      return { engines: [] };
+    });
+    vi.mocked(api.getAgentIamPolicy).mockResolvedValue({
+      bindings: [{ role: 'roles/discoveryengine.viewer', members: ['user:uk-user@example.com'] }],
+    });
+
+    renderComponent('123456789');
+
+    expect(await screen.findByText('UK DRZ App')).toBeInTheDocument();
+    expect(screen.getByText('UK Compliance Agent')).toBeInTheDocument();
+    expect(screen.getByText('uk-user@example.com')).toBeInTheDocument();
+
+    const scannedLocations = vi.mocked(api.listResources).mock.calls
+      .filter(([type]) => type === 'engines')
+      .map(([, cfg]) => (cfg as { appLocation: string }).appLocation);
+    expect(new Set(scannedLocations)).toEqual(new Set(GEMINI_ENTERPRISE_LOCATION_IDS));
   });
 });
 

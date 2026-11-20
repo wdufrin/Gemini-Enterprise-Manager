@@ -20,7 +20,7 @@ export const DEFAULT_ADK_CONFIG: AdkAgentConfig = {
   adkVersion: '1.35.1',
   name: '',
   description: 'An agent that can do awesome things.',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
   instruction: 'You are an awesome and helpful agent.',
   tools: [],
   useGoogleSearch: false,

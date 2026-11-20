@@ -6,54 +6,51 @@ Built with **React 18**, **TypeScript**, **Vite**, and **Tailwind CSS**, communi
 
 ---
 
-## Complete Feature Matrix (15 Active Sidebar Modules Across 5 Groups + Deep-Link Views)
+## Complete Feature Matrix (17 Active Sidebar Modules Across 5 Pillars + Deep-Link Routes)
 
-The left sidebar organizes the console into **15 active modules across 5 operational groups**, backed by **20 `Page` routes** (`types.ts` and `utils/routeUtils.ts`), a global **`Jump to... ⌘K` Command Palette**, and an interactive 5-chapter **In-App User Guide (`Docs`)** modal (`UserGuideModal.tsx`).
+The left sidebar organizes the console into **17 active modules across 5 operational pillars** (`Apps & Agents`, `Knowledge & Integrations`, `Build & Evaluation`, `Security & Governance`, `Operations & FinOps`) with **12 expandable sub-tab menus (35 sub-links)**, backed by **22 `Page` routes** (`types.ts` and `utils/routeUtils.ts`), a persistent `ScopeBar` (`WorkspaceScopeContext`), a global **`Jump to... ⌘K` Command Palette**, and an interactive 5-chapter **In-App User Guide (`Docs`)** modal (`UserGuideModal.tsx`).
 
-### 🤖 Group 1: Agent Management
-1. **GE Agent Manager (`/agents`)**: Unified **`View / Edit`** console for Discovery Engine agents (`ADK`, `A2A`, `LOW_CODE`, and `WORKFLOW`):
-   - **Inline No-Code Editing & Auto-Repair**: Edit Display Name, Description, Icon, Starter Prompts, Gemini Model, System Instructions, and bound Data Connectors / Data Stores directly in the Agent Details view, with draft validation warnings and automatic `lowCodeAgentDefinition` normalization.
-   - **Embedded ADK & A2A Configuration**: Update Reasoning Engine or Cloud Run A2A backend settings, starter prompts, and `authorizationConfig.toolAuthorizations` with live `PATCH` cURL previews.
-   - **Decoupled Publish, Share & Unshare**: Publish No-Code drafts out of `Draft` state while keeping them `Private (Unshared)` (`:deployLowCode`), share with the organization (`:shareAgent`), unshare in-place (`:withdrawAgent`), transfer ownership (`:transferAgentOwner`), and one-click migrate legacy `agent.authorizations` to `authorization_config`.
-2. **Skills Registry (`/skills`)**: Centralized enterprise skills governance powered by Google Cloud Agent Registry (`agentregistry.googleapis.com`) and assistant-level `workflowAgentDefinition` skills:
-   - **Display Name Normalization & Validation**: Enforces maximum **64 characters**, letters/numbers/spaces/hyphens only (`^[A-Za-z0-9][A-Za-z0-9 -]*$`), and automatic `&` → `and` sanitization (`sanitizeSkillDisplayName`, `validateSkillDisplayName`).
-   - **Organizational vs. Private Visibility**: Distinguish and promote skills between **Organizational (`ENABLED` + `ALL_USERS`)** (visible under *"From my organization"*) and **Private (`PRIVATE` / `DISABLED`)**.
-   - **Multi-Format Export & `SKILL.md` ZIP Import/Export**: Export skills as `.csv`, `.md`, standards-compliant `SKILL.md` `.zip` archives (`<skill-slug>/SKILL.md`), or lossless `.json` backups (`gemini-enterprise-skills-v1`), and single/batch import `.md`, `.zip`, or `.json` bundles (`ExportSkillsModal.tsx`, `PublishSkillModal.tsx`).
-3. **ADK Studio (`/builder`)**: Interactive Python ADK 2.x / Cloud Run A2A project generator, curated open-source **Agent Catalog** sample browser (`google/adk-samples`), and 1-click Cloud Build deployment:
-   - **Progressive Disclosure Interface**: Organized into collapsible categories (Core Capabilities, Managed MCPs, Enterprise GCP APIs, Custom Endpoints, OAuth, and Observability).
-   - **Reasoning Depth & Thinking Budget**: Configure thinking levels (`HIGH`, `MEDIUM`, `LOW`, `MINIMAL`) and token budgets.
-   - **Code Execution & Graphviz**: Sandboxed Python execution and client-side architecture diagram rendering.
-4. **Agent Runtimes (`/runtimes`)**: Unified runtime management with 3 sub-tabs (plus direct deep-link routes `/cloud-run`, `/dialogflow`, and `/a2a-tester`):
-   - **Vertex AI Agent Engines**: View sessions, execute streaming queries, inspect traces, and delete reasoning engines.
-   - **Cloud Run Services**: Monitor health, inspect environment variables, and launch the embedded **A2A Protocol Tester** (`/.well-known/agent.json` handshake & JSON-RPC `message/send`).
-   - **Dialogflow CX Agents**: Inspect connected Conversational Agents across regions.
+### 🤖 Group 1: Apps & Agents
+1. **Engines & Assistants (`/assistant`, `/chat`)**: Configure Discovery Engine apps and default assistants across 8 detail sub-tabs (`Overview`, `Agents`, `Skills`, `User Memories`, `Connected DataStores`, `Notebooks`, `History`, **`Domains & Vanity URLs`** at `/assistant?tab=customize`), plus the streaming chat **Playground**:
+   - **Assistant Configuration & Best-Practices Evaluator (`AssistantEvaluationModal.tsx`)**: Live probe scoring (`0–100`, Grade `A–F`) across **5 weighted pillars** (**Retrieval & Fan-Out** 25, **Skills & Query Routing** 20, **Engine & Assistant Config** 25, **Security & Guardrails** 15, **BYOMCP Readiness** 15). Surfaces actionable-only findings (`CRITICAL`, `WARNING`, `INFO`), a **BYOMCP Descriptions & Instructions Advisor** (`✨ Tailor with Gemini`, saving credential-safe `actionConfig.actionParams`), and **1-Click Recommended Query-Routing Skills** (per-datastore + organizational `ALL_USERS` skills).
+   - **Domains & Vanity URLs (`/assistant?tab=customize`)**: Provision Public Global External Application Load Balancers (HTTP **302** redirect + managed SSL) or Private Internal Application Load Balancers + Private Cloud DNS + VPC-SC / PSC bundles via Cloud Build or **`Export Terraform (main.tf)`**. Features **Cloud Build service account IAM pre-flight** (`Grant Cloud Build IAM Roles`), **Target Portal CID** auto-discovery, optional cross-project **Cloud DNS Host Project ID (`dnsProjectId`)**, and idempotent provisioning/teardown (`vanityBuildScript.ts`). *(Legacy routes `/domains`, `/custom-domains`, and `/vanity-urls` redirect here automatically.)*
+   - **Agent Telemetry & Observability Enforcement (`Agents` tab)**: Real-time coverage tracking (`Observability`, `Sensitive Logging`, preview `User Principal Logging` & `Artifact GCS Bucket`), App Engine vs. Agent telemetry guardrails, and 1-click policy enforcement.
+2. **GE Agent Manager (`/agents`)**: Expandable sub-tabs for **Registered Agents** (`/agents?tab=list`) and **Bulk Update** (`/agents?tab=bulk-datasources`):
+   - **Fleet View, Lifecycle Governance & Access Proposals**: Switch between a single app or **`All Regions & Engines (Fleet View)`**, inline edit No-Code/ADK/A2A metadata with automatic `lowCodeAgentDefinition` normalization, manage **`Suspend Agent`** / **`Reject Agent`**, inspect **Agent SPIFFE Identity**, and approve/reject **Access Proposals (`AgentIamProposal`)**.
+   - **Shadow Eval Gate & 30d Adoption (BQ)**: Run non-destructive Golden Q&A `:streamAssist` regression gates (`ShadowEvalGateModal.tsx`) in ephemeral sessions or overlay 30-day BigQuery query adoption (`gem_accel_user_activity`) + `Zombie` badges.
+   - **A2A Auth Manager & Bulk Wizard**: Configure A2A **3LO Auth Manager Callback**, **A2UI Rich UI Extension**, and `authorizationConfig.toolAuthorizations`, execute the 3-step `Bulk Edit / Share / Publish` wizard or export CSV/JSONL/BQ scripts, and run decoupled publish, share (`:shareAgent`), withdraw (`:withdrawAgent`), or transfer-ownership (`:transferAgentOwner`) workflows. *(Legacy `/catalog` redirects here.)*
+3. **Agent Runtimes (`/runtimes`)**: Unified `Available Runtimes` inventory (`All | Agent Engine | Cloud Run` segmented filter), absorbing legacy `/cloud-run`, `/dialogflow`, `/a2a-tester`, and `/mcp-servers` redirects:
+   - **Vertex AI Agent Engines & Cloud Run (A2A)**: Paginated runtime discovery across 14 GCP regions, on-demand **`Load Session Counts`**, session inspection/deletion, Direct Query playground, A2A Agent Card preview (`/.well-known/agent-card.json` / `/a2a/v1/card`), and agent dependency checks before deletion (`Force Delete & Break N Agent(s)`).
+4. **Skills Registry (`/skills`)**: Centralized enterprise skills governance powered by **Google Cloud Agent Registry (`agentregistry.googleapis.com` `v1` GA)**:
+   - **Display Name & Description Validation**: Enforces max **64 characters** for Display Name (`&` → `and`, letters/numbers/spaces/hyphens) and max **1,024 characters** for Description (`utils/skillExportUtils.ts`).
+   - **Automated Security Scanning, Findings & Revision Rollback**: Configure `custom.skillsScanningEnforcement` Org Policy (`🛡️ Org Scan Policy`), run per-skill scans (`ENABLED_BLOCKING` / `ENABLED_NONBLOCKING` / `DISABLED`), triage **Security Findings**, edit `SKILL.md` inline (`Edit SKILL.md`), and roll back revisions (`Restore Revision`).
+   - **Multi-Format Export & Gallery Publishing**: Export skills as `.csv`, `.json`, `.jsonl`, or `SKILL.md` (`.md`), author inline or via Cloud Storage `.zip` (`gs://`), and publish to Gemini Enterprise Gallery (`LINK` or inline `SKILL.md` copy) as Organizational (`ALL_USERS`) or Private skills.
+5. **Architecture (`/architecture`)**: Interactive React Flow topology graph mapping Project → Locations → Collections → Engines → Assistants → Agents → Reasoning Engines → Data Stores → Authorizations, with a full **WCAG 2.1.1 Keyboard-Accessible Matrix View**, **`Edge Lineage`**, and **`Raw Backend Resource JSON`** inspector.
 
-### 📚 Group 2: Knowledge & Resources
-5. **Connectors & Data Stores (`/datastores`)**: Unified dual-tab workspace for **Search Data Stores** and **Enterprise Data Connectors**:
-   - **Search Data Stores**: Create, edit, and query unstructured search stores with Digital, Layout, and OCR parsing, GCS (`gs://`) batch import, browser file upload, and live WIF-aware search testing.
-   - **156-Connector Validation Catalog**: Interactive **Validation Checklist** tab powered by **156 connector profiles**, **1,324 validation items**, and **424 automated diagnostic probes** across 5 catalog modules (verified via `node scripts/syncChecklists.mjs --check-only`).
-   - **BYO-MCP Configuration & RFC 6901 Citation Mappings (`BYOMCPConfigTab.tsx`)**: Dynamic JSON-RPC 2.0 `tools/list` discovery, **Smart Routing & Evaluation Advisor** across 6 domain archetypes with credential-safe metadata-only `PATCH` (`params.custom_mcp_Metadata`), visual **Override Schema** builder (`mcp_tools_schema`), and **RFC 6901 JSON Pointer** citation key mappings (`mcp_tools_citation_keys`: `tool_names`, `title_key`, `url_key`, `url_Match_pattern`).
-6. **Quota & Cost Estimator (`/quota`)**: Model pooled daily Gemini Enterprise quota allowances across **Standard** and **Plus** editions (auto-filled from Project-Local License Configs or Cloud Billing) alongside live 24-hour usage from Cloud Monitoring.
+### 📚 Group 2: Knowledge & Integrations
+6. **Connectors & Data Stores (`/datastores`)**: Expandable sub-tabs for **Data Stores** (`/datastores?tab=datastores`) and **Enterprise Connectors** (`/datastores?tab=connectors`, plus `/connectors` redirect):
+   - **Data Stores**: Create, edit, and query search/chat stores (Digital, Layout, OCR parsing), GCS (`gs://`) batch import with partial failure reporting, browser file upload, per-store IAM (`SetDataStoreIamPolicyModal`), and live search testing.
+   - **159-Connector Validation Catalog & Ops Tooling**: Interactive **Validation Checklist** tab powered by **159 connector profiles**, **1,352 validation items**, and **433 automated diagnostic probes** across 5 JSON catalog files (`node scripts/syncChecklists.mjs --check-only`), **Sync SLA Stale** monitoring, **`GCS Dead-Letter Inspector`** (with formula-safe CSV export), and **`Cloud Monitoring Alerts`** (`DataConnector Sync Failure` & `Daily Quota Threshold Breach`).
+   - **BYO-MCP (`custom_mcp`) Wizard & RFC 6901 Citation Mappings**: 3-step **`+ Create BYO MCP Connector`** wizard, live JSON-RPC 2.0 `tools/list` (`Fetch Tools` / `Refresh Tools from MCP`), **4 Domain Presets & Auto-Generate from Tools** saving credential-safe metadata to **`actionConfig.actionParams`** (`mcp_server_description`, `mcp_agent_instructions`, `updateMask=action_config.action_params`), PKCE & HTTP Basic override, Agent Gateway Private Egress, and **RFC 6901 `citation_mappings`** (`items`, `uri`, `title`, `snippet`, `id`).
 
-### 🧪 Group 3: Testing & Analysis
-7. **Engines & Assistants (`/assistant`)**: Configure Discovery Engine apps and default assistants across 8 detail sub-tabs (`Overview`, `Agents`, `Skills`, `User Memories`, `Connected DataStores`, `Notebooks`, `History`, `Customize`), plus the streaming chat **Playground**:
-   - **Assistant Configuration & Best-Practices Evaluator (`AssistantEvaluationModal.tsx`)**: Live 6-endpoint diagnostic audit scoring each engine (`0–100`, Grade `A–F`) across **5 weighted pillars** (**Retrieval & Fan-Out** 25, **Skills & Query Routing** 20, **Engine & Assistant Config** 20/25, **Security & Guardrails** 20/15, **BYOMCP Readiness** 15). Surfaces actionable-only findings (`CRITICAL`, `WARNING`, `INFO`), a **BYOMCP Descriptions & Instructions Advisor** with 1-click credential-safe `PATCH`, and **1-Click Recommended Query-Routing Skills** (`Enterprise DataStore Query Router and Optimizer` + per-BYOMCP companion skills created as organizational `ALL_USERS` skills).
-   - **Deploy Redirect & Private Routing URL (`Customize` tab)**: Provision Public Global External Application Load Balancers (HTTP 301 redirect + managed SSL) or Private Internal Application Load Balancers + Private Cloud DNS + VPC-SC / PSC bundles via Cloud Build. Features **Cloud Build service account IAM pre-flight** (`roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, `roles/dns.admin`) with 1-click **Grant Cloud Build IAM Roles**, **Target Portal CID** auto-discovery & **Auto-Initialize Web App**, optional cross-project **Cloud DNS Host Project ID (`dnsProjectId`)**, and idempotent provisioning/teardown (`vanityBuildScript.ts`).
-   - **Agent Telemetry & Observability Enforcement (`Agents` tab)**: Real-time coverage pill (`Telemetry: X / Y Monitored`), App Engine vs. Agent telemetry guardrails, and 1-click `Enforce Telemetry Policy`.
-8. **Architecture (`/architecture`)**: Interactive React Flow topology graph mapping Project → Engines → Assistants → Agents → Data Stores → Cloud Run → Authorizations, with a full **WCAG 2.1.1 Keyboard-Accessible Matrix View** and `.drawio` / `.png` / `.json` export.
+### 🛠️ Group 3: Build & Evaluation
+7. **ADK Studio (`/builder`)**: Expandable sub-tabs for **ADK Agent (Engine)** (`/builder?tab=adk`) and **A2A Function (Cloud Run)** (`/builder?tab=a2a`): Python ADK 2.x / Cloud Run A2A generator across 10 regions, Gemini 3.x **Reasoning Depth** (`HIGH`, `MEDIUM`, `LOW`, `MINIMAL`), Managed MCPs, Code Execution (`BuiltInCodeExecutor`), Graphviz architecture tool, and 1-click Cloud Build deployment.
+8. **Latency Testing Lab (`/latency-lab`)**: Expandable sub-tabs for **Latency Benchmark** (`/latency-lab?tab=benchmark`), **Skill A/B Lab** (`/latency-lab?tab=skill-ab`), and **Fan-Out Inspector** (`/latency-lab?tab=fan-out`) measuring live `:streamAssist` **`Avg End-to-End`**, **`TTFT`**, **`TTFA`**, **`TTFB`**, 3-segment waterfalls, and scoped datastore benchmarks.
+9. **AI Developer Tools (`/dev-tools`)**: Govern singleton **`DevToolsConfig`** (`google/cloud/discoveryengine/v1main/dev_tools_config_service.proto`) across 6 sub-tabs (**All Policy Domains** `/dev-tools?tab=all`, **Agents & IDE** `?tab=core`, **Browser & Plugins** `?tab=governance`, **MCP Governance** `?tab=mcp`, **Models & Residency** `?tab=models`, **Telemetry & cURL** `?tab=logging`).
 
-### 🛡️ Group 4: Security & Access
-9. **Authorizations (`/authorizations`)**: Manage OAuth 2.0 configurations, client credentials, and token endpoints for agent tools, with live usage cross-referencing across `global`, `us`, and `eu`.
-10. **Agent Permissions (`/permissions`)**: Global IAM scanner sweeping every engine, assistant, and agent across `global`, `us`, and `eu`, folding in inherited project-level roles with CSV and standalone Python script export.
-11. **Model Armor (`/model-armor`)**: LLM content safety, **Exclusion Rules (`Preview`)**, and real-time streaming sanitization:
-    - **Exclusion Rules (`Preview`) & Streaming Compatibility**: Configure `DICTIONARY` (`wordList` up to 100 words × 200 chars) and `REGEX` (up to 1,000 chars) exclusion rules for `PROMPT_INJECTION_AND_JAILBREAK` and `RESPONSIBLE_AI`, with **+ DevOps False-Positive Preset**, real-time streaming compatibility checks (`MATCHING_SCOPE_PARTIAL_MATCH` vs. `MATCHING_SCOPE_FULL_MATCH`), 0.5 MB (~130,000 tokens) payload limit indicators, and `templateMetadata.logSanitizeOperations`.
-    - **Activity Logs & Evaluate for Exclusion Drawer**: Filter violation logs by **Blocked Only** or **Exclusion Overrides**, inspect `Streaming Chunk`, `Exclusion Override`, and `Exclusion Skipped (>0.5MB)` badges, and click **Evaluate for Exclusion** (`ExclusionRuleEvaluatorModal.tsx`) for automated 4-verdict classification (`LIKELY_FALSE_POSITIVE`, `REVIEW_REQUIRED`, `HIGH_RISK_TRUE_POSITIVE`, `UNSUPPORTED_FILTER`) and 1-click **Apply Exclusion to Policy** (`PATCH ?updateMask=filterConfig,templateMetadata`).
-12. **Observability (`/observability`)**: Live operational analytics powered by Cloud Logging and BigQuery (11 deployed SQL analytics views, explicit `LIVE BIGQUERY TELEMETRY` vs. `SIMULATED DEMO DATA` banner, and the **Agent Observability Policy & Telemetry Coverage Hub**).
+### 🛡️ Group 4: Security & Governance
+10. **Authorizations (`/authorizations`)**: Expandable sub-tabs for **OAuth Credentials** (`/authorizations?tab=credentials`) and **Workforce Pool Validator** (`/authorizations?tab=wif-validator`), featuring inline **Google Cloud Secret Manager** secret loading, bounded tri-region agent cross-referencing (cached 90s), and active-agent dependency warnings before deletion.
+11. **Agent Permissions (`/permissions`)**: Global tri-region IAM scanner distinguishing explicit vs. inherited roles across every engine, assistant, and agent, with Quick Search toolbar, Access Proposals visibility, CSV export, and standalone Python script export.
+12. **Model Armor (`/model-armor`)**: Expandable sub-tabs for **Activity Logs** (`/model-armor?tab=logs`), **Policy Configuration** (`/model-armor?tab=policies`), and **Floor Settings & Tester** (`/model-armor?tab=floor_and_tester`):
+    - **Exclusion Rules (`Preview`) & Gemini Synthesis**: Configure `DICTIONARY` and `REGEX` exclusions in `filterConfig.filterRuleSettings` across 5 Enterprise Formula Presets, streaming compatibility (`MATCHING_SCOPE_PARTIAL_MATCH` vs. `FULL_MATCH`), 0.5 MB payload limit checks, `dataResidencyCompliant` enforcement, and inline **Evaluate for Exclusion** (`LogEntryCard.tsx`) + **`✨ Smart Analyze with Gemini`**.
+    - **Floor Settings & Live Sanitization Tester**: Manage project/regional `floorSetting` enforcement (with regional DLP residency validation) and test live `:sanitizeUserPrompt` / `:sanitizeModelResponse` APIs.
+13. **App Config Audit (`/config-audit`)**: Expandable sub-tabs for **Drift & Parity Audit** (`/config-audit?tab=parity`, 5-pillar comparison), **Agent Promotion (dev → prod)** (`/config-audit?tab=promotion`, cross-project agent deployment with resource ID remapping), and **Cloud Audit Logs** (`/config-audit?tab=audit-logs`, querying `cloudaudit.googleapis.com` admin & policy trails with CSV export), plus secret-scrubbed **`Export Project as Terraform (.tf)`**.
 
-### ⚙️ Group 5: System
-13. **Backup & Recovery (`/backup`)**: Granular GCS (`gs://`) JSON snapshot and restore across 8 resource cards (`DiscoveryResources`, `Collections`, `Engine`, `DataStore`, `Assistant`, `Agents`, `ReasoningEngine`, `Authorization`) plus disaster recovery runbook.
-14. **App Config Audit (`/config-audit`)**: Read-only 5-pillar parity comparison (**Engines & Assistants**, **Agents**, **Enterprise Skills**, **Data Stores & Connectors**, **Authorizations & Seat Allocations**) between a Source and Target project/app.
-15. **Licenses (`/licenses`)**: Manage Discovery Engine user seat assignments and billing account license allocations, backed by an IndexedDB cache, CSV import/export, AD Group License Sync, and the serverless **Auto-Pruner** deployment wizard.
+### ⚙️ Group 5: Operations & FinOps
+14. **Observability (`/observability`)**: Expandable sub-tabs for **Live Activity** (`/observability?tab=live`), **Operational Analytics** (`/observability?tab=operational`), and **Policy & Governance** (`/observability?tab=policy`), powered by Cloud Logging sinks, BigQuery (11 deployed SQL views, **`Main Tables`** zero-write query mode, `Validate Schemas & Views`, **High-Scale Acceleration (`gem_accel_user_activity`)**, **Trace Latency Percentiles `P50 / P95 ms`**, explicit Live vs. Simulated banner, and the **Agent Observability Policy Hub** with Terraform Eventarc Auto-Enabler & Agent Gateway Guidance).
+15. **Quota & Cost Estimator (`/quota`)**: Expandable sub-tabs for **Quota & Capacity Simulator** (`/quota?tab=quota` — 8 editions, Pacific midnight PT reset, **Single-User Quota Limit GA** simulator, Edition Entitlements, and live Cloud Monitoring polling) and **FinOps Cloud Billing** (`/quota?tab=finops` — query real BigQuery Cloud Billing Export MTD net spend protected by a zero-cost dry-run scan estimator + `5 GiB` `maximumBytesBilled` guardrail).
+16. **Licenses (`/licenses`)**: Manage Discovery Engine user seat assignments and billing allocations across **5 sub-tabs** (**User Assignments** `?tab=user_licenses` with IndexedDB cache + **`+ Assign Emails / CSV`** batch import, **Allocations (Billing)** `?tab=allocations`, **Auto-Licensing & Overage** `?tab=user_store_policy`, **Group Assignments** `?tab=group_assignments` across 4 Cloud Run regions with execution reports & HTTP 412 guard, and inline **Automated Pruner** `?tab=automated_pruner`), plus CSV / BigQuery Table export.
+17. **Backup & Recovery (`/backup`)**: Granular GCS (`gs://`) JSON snapshot and selective restore across 8 resource cards (`backupSchemaValidator.ts` validation, paginated GCS, 13-field Assistant settings restore, cross-instance datastore/connector/authorization rewriting, NotebookLM `:interactSources` fallback, and disaster recovery runbook).
 
 ---
 
@@ -74,7 +71,7 @@ To enforce Google Cloud security best practices, grant users and service account
 | **Model Armor & Error Logs** | `roles/modelarmor.admin` + `roles/logging.viewer` | Create/`PATCH` safety templates, Exclusion Rules, and read sanitization logs |
 | **Quota & Cost Estimator** | `roles/monitoring.viewer` | Query metric time-series via Cloud Monitoring API |
 | **API Preflight Health Check** | `roles/serviceusage.serviceUsageConsumer` | Verify enabled APIs on project startup |
-| **Comprehensive Admin (Full Access)** | `roles/discoveryengine.admin` + `roles/aiplatform.admin` + `roles/run.admin` | Full administrative control across all 15 sidebar modules |
+| **Comprehensive Admin (Full Access)** | `roles/discoveryengine.admin` + `roles/aiplatform.admin` + `roles/run.admin` | Full administrative control across all 17 sidebar modules |
 
 ---
 
@@ -91,7 +88,7 @@ To enforce Google Cloud security best practices, grant users and service account
 3. Select **Web application**.
 4. Under **Authorized JavaScript origins**, add:
    - `http://localhost:5173` (Vite dev server)
-   - `http://localhost:3000` (production preview)
+   - `http://localhost:8080` (production preview)
 5. Copy the generated **Client ID**.
 
 ### 3. Environment Setup
@@ -120,7 +117,7 @@ Upon initial launch, you can authenticate using either:
   ```bash
   gcloud auth print-access-token
   ```
-The initial screen executes an automated **13-API preflight health check** verifying enabled Google Cloud APIs, Discovery Engine Service Agent bindings, and 11 IAM permissions.
+The Readiness Gate runs an optional 4-part **Validate APIs & Permissions** audit verifying 13 required Google Cloud APIs, Discovery Engine Service Agent bindings, 11 caller IAM permissions, and Project Feature Gates (`probeProjectEnrollment`).
 
 ---
 
@@ -173,7 +170,7 @@ The codebase includes a comprehensive unit, documentation integrity, and catalog
 # Type check without emitting
 npx tsc --noEmit
 
-# Verify 156-connector checklist catalog synchronization
+# Verify 159-connector checklist catalog synchronization
 node scripts/syncChecklists.mjs --check-only
 
 # Run Vitest test suite (including User Guide & Sidebar integrity tests)

@@ -136,12 +136,13 @@ export const checkServiceAccountPermissions = async (
   projectId: string,
   saEmail: string,
   permissions: string[],
-): Promise<{ hasAll: boolean; missing: string[] }> => {
+): Promise<{ hasAll: boolean; missing: string[]; diagnosticReason?: string }> => {
   const hasRoleIdentifiers = permissions.some((p) => p.startsWith("roles/"));
+  const trimmedSaEmail = (saEmail || "").trim();
 
-  if (saEmail || hasRoleIdentifiers) {
-    let resolvedSaEmail = saEmail;
-    if (saEmail === "discoveryengine-service-agent") {
+  if (trimmedSaEmail || hasRoleIdentifiers) {
+    let resolvedSaEmail = trimmedSaEmail;
+    if (trimmedSaEmail === "discoveryengine-service-agent") {
       if (/^\d+$/.test(projectId)) {
         resolvedSaEmail = `service-${projectId}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
       } else {
@@ -154,50 +155,65 @@ export const checkServiceAccountPermissions = async (
           if (proj?.projectNumber) {
             resolvedSaEmail = `service-${proj.projectNumber}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
           }
-        } catch {
-          // Fall back to matching any @gcp-sa-discoveryengine.iam.gserviceaccount.com binding below
+        } catch (projErr: unknown) {
+          console.warn(
+            `[IAM] Could not resolve projectNumber for ${projectId}; falling back to @gcp-sa-discoveryengine.iam.gserviceaccount.com suffix matching:`,
+            projErr,
+          );
         }
       }
     }
 
+    let policy: IamPolicy;
     try {
-      const policy = await getProjectIamPolicy(projectId);
-      const boundRoles = new Set<string>();
-      for (const binding of policy.bindings || []) {
-        const members = binding.members || [];
-        const matchesPrincipal = resolvedSaEmail
-          ? members.some((m) =>
-              resolvedSaEmail === "discoveryengine-service-agent"
-                ? m.endsWith("@gcp-sa-discoveryengine.iam.gserviceaccount.com")
-                : m === `serviceAccount:${resolvedSaEmail}` || m === resolvedSaEmail,
-            )
-          : true;
-        if (matchesPrincipal && binding.role) {
-          boundRoles.add(binding.role);
-        }
-      }
-      if (boundRoles.size > 0 || hasRoleIdentifiers) {
-        if (
-          !hasRoleIdentifiers &&
-          boundRoles.size > 0 &&
-          (saEmail === "discoveryengine-service-agent" ||
-            resolvedSaEmail.endsWith("@gcp-sa-discoveryengine.iam.gserviceaccount.com"))
-        ) {
-          boundRoles.add("roles/discoveryengine.serviceAgent");
-        }
-        const missing = permissions.filter((req) => !roleGrantsRequirement(boundRoles, req));
-        return { hasAll: missing.length === 0, missing };
-      }
-      // If boundRoles is empty for a Google-managed service agent (implicit grant not in top-level policy.bindings)
-      // and raw permissions were requested, fall through to projects:testIamPermissions below.
-    } catch (err) {
-      if (hasRoleIdentifiers) {
-        throw err;
-      }
-      // If caller cannot read project IAM policy and requested raw permissions, fall back to testIamPermissions
+      policy = await getProjectIamPolicy(projectId);
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const targetDesc = resolvedSaEmail || "project IAM bindings";
+      throw new Error(
+        `Unable to read project IAM policy for ${targetDesc} on project "${projectId}": ${detail}. ` +
+          `Grant resourcemanager.projects.getIamPolicy to verify service account permissions (will not fall back to caller testIamPermissions).`,
+      );
     }
+
+    const boundRoles = new Set<string>();
+    for (const binding of policy.bindings || []) {
+      const members = binding.members || [];
+      const matchesPrincipal = resolvedSaEmail
+        ? members.some((m) =>
+            resolvedSaEmail === "discoveryengine-service-agent"
+              ? m.endsWith("@gcp-sa-discoveryengine.iam.gserviceaccount.com")
+              : m === `serviceAccount:${resolvedSaEmail}` || m === resolvedSaEmail,
+          )
+        : true;
+      if (matchesPrincipal && binding.role) {
+        boundRoles.add(binding.role);
+      }
+    }
+
+    if (boundRoles.size === 0) {
+      return {
+        hasAll: false,
+        missing: [...permissions],
+        diagnosticReason: resolvedSaEmail
+          ? `No project IAM role bindings found for service account "${resolvedSaEmail}" on project "${projectId}".`
+          : `No matching project IAM role bindings found on project "${projectId}".`,
+      };
+    }
+
+    const missing = permissions.filter((req) => !roleGrantsRequirement(boundRoles, req));
+    return {
+      hasAll: missing.length === 0,
+      missing,
+      ...(missing.length > 0
+        ? {
+            diagnosticReason: `Service account "${resolvedSaEmail || "principal"}" is missing required permissions: ${missing.join(", ")} (bound roles: ${Array.from(boundRoles).join(", ")}).`,
+          }
+        : {}),
+    };
   }
 
+  // Only when no saEmail and no role identifiers are specified: test the human caller's own permissions.
   const response = await gapiRequest<{ permissions?: string[] }>(
     `https://cloudresourcemanager.googleapis.com/v1/projects/${projectId}:testIamPermissions`,
     "POST",
