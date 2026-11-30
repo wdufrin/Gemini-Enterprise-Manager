@@ -333,7 +333,7 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
         licenseAutoRegisterAllowedGroups: ['devs@example.com'],
         licenseAssignmentTierRules: [
           {
-            subscriptionTier: 'GEMINI_ENTERPRISE_PLUS',
+            subscriptionTier: 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT',
             licenseConfig: 'projects/999888777/locations/global/licenseConfigs/cfg-plus',
             allowedUserGroups: ['staff@example.com'],
           },
@@ -343,7 +343,7 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
         name: 'projects/999888777/locations/global/projectOverageConfig',
         prepayWalletRequired: true,
         tierOverageConfigs: [
-          { subscriptionTier: 'GEMINI_ENTERPRISE', priorityPaygEnabled: true },
+          { subscriptionTier: 'SUBSCRIPTION_TIER_ENTERPRISE', priorityPaygEnabled: true },
         ],
       });
       mockedApi.updateUserStore.mockImplementation(async (store) => ({
@@ -365,12 +365,12 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
             {
               name: 'projects/999888777/locations/global/licenseConfigs/cfg-std',
               displayName: 'Standard Pool',
-              subscriptionTier: 'GEMINI_ENTERPRISE',
+              subscriptionTier: 'SUBSCRIPTION_TIER_ENTERPRISE',
             },
             {
               name: 'projects/999888777/locations/global/licenseConfigs/cfg-plus',
               displayName: 'Plus Pool',
-              subscriptionTier: 'GEMINI_ENTERPRISE_PLUS',
+              subscriptionTier: 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT',
             },
           ]}
         />,
@@ -382,10 +382,10 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
         );
       });
 
-      // Add a second rule and force duplicate GEMINI_ENTERPRISE_PLUS tier -> must block save
+      // Add a second rule and force duplicate SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT tier -> must block save
       fireEvent.click(screen.getByTestId('add-tier-rule-btn'));
       fireEvent.change(screen.getByLabelText('Rule 2 Subscription Tier'), {
-        target: { value: 'GEMINI_ENTERPRISE_PLUS' },
+        target: { value: 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT' },
       });
 
       expect(screen.getByTestId('tier-rules-validation-error')).toHaveTextContent(
@@ -393,17 +393,44 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
       );
       expect((screen.getByTestId('save-userstore-btn') as HTMLButtonElement).disabled).toBe(true);
 
-      // Change Rule 2 to unique GEMINI_ENTERPRISE tier and save both UserStore and ProjectOverageConfig
+      // Change Rule 2 to unique SUBSCRIPTION_TIER_ENTERPRISE tier and save both UserStore and ProjectOverageConfig
       fireEvent.change(screen.getByLabelText('Rule 2 Subscription Tier'), {
-        target: { value: 'GEMINI_ENTERPRISE' },
+        target: { value: 'SUBSCRIPTION_TIER_ENTERPRISE' },
       });
       expect(screen.queryByTestId('tier-rules-validation-error')).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId('save-userstore-btn'));
       await waitFor(() => expect(mockedApi.updateUserStore).toHaveBeenCalledTimes(1));
 
+      // Negative check: custom overage tier rejects invalid email string (e.g. browser autofill)
+      fireEvent.change(screen.getByTestId('add-overage-tier-select'), {
+        target: { value: '__custom__' },
+      });
+      fireEvent.change(screen.getByTestId('custom-overage-tier-input'), {
+        target: { value: 'test2@example.com' },
+      });
+      fireEvent.click(screen.getByTestId('add-overage-tier-btn'));
+      expect(screen.getByTestId('overage-error-banner')).toHaveTextContent(
+        /Invalid subscriptionTier/i,
+      );
+
+      // Adding a valid SUBSCRIPTION_TIER_* enum from dropdown succeeds and saves clean proto enums
+      fireEvent.change(screen.getByTestId('add-overage-tier-select'), {
+        target: { value: 'SUBSCRIPTION_TIER_EDU_PRO' },
+      });
+      fireEvent.click(screen.getByTestId('add-overage-tier-btn'));
+
       fireEvent.click(screen.getByTestId('save-overage-config-btn'));
       await waitFor(() => expect(mockedApi.updateProjectOverageConfig).toHaveBeenCalledTimes(1));
+      const savedTiers =
+        mockedApi.updateProjectOverageConfig.mock.calls[0][0].tierOverageConfigs?.map(
+          (t) => t.subscriptionTier,
+        ) || [];
+      expect(savedTiers).toContain('SUBSCRIPTION_TIER_ENTERPRISE');
+      expect(savedTiers).toContain('SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT');
+      expect(savedTiers).toContain('SUBSCRIPTION_TIER_EDU_PRO');
+      expect(savedTiers).not.toContain('GEMINI_ENTERPRISE');
+      expect(savedTiers).not.toContain('test2@example.com');
     });
 
     it('displays 7-Day Grace Period badge on DEACTIVATING billing configs and once-per-day retraction notice in AllocationsTab', () => {

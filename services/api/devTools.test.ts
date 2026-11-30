@@ -171,7 +171,7 @@ describe('services/api/devTools & licensing UserStore/Overage APIs', () => {
         name: 'projects/12345/locations/global/projectOverageConfig',
         prepayWalletRequired: false,
         tierOverageConfigs: [
-          { subscriptionTier: 'GEMINI_ENTERPRISE', priorityPaygEnabled: true },
+          { subscriptionTier: 'SUBSCRIPTION_TIER_ENTERPRISE', priorityPaygEnabled: true },
         ],
       };
       gapiSpy.mockResolvedValueOnce(mockOverage).mockResolvedValueOnce(mockOverage);
@@ -203,7 +203,7 @@ describe('services/api/devTools & licensing UserStore/Overage APIs', () => {
       );
     });
 
-    it('rejects hostile userStoreId path traversal and empty updateMasks on UserStore & ProjectOverageConfig', async () => {
+    it('rejects hostile userStoreId path traversal, empty updateMasks, and invalid SubscriptionTier enums on UserStore & ProjectOverageConfig', async () => {
       await expect(
         getUserStore({ projectId: '12345', appLocation: 'global' }, '../admin_store'),
       ).rejects.toThrow(/Invalid userStoreId/i);
@@ -221,6 +221,42 @@ describe('services/api/devTools & licensing UserStore/Overage APIs', () => {
           appLocation: 'global',
         }),
       ).rejects.toThrow(/updateMask must contain at least one field/i);
+
+      await expect(
+        updateProjectOverageConfig(
+          {
+            tierOverageConfigs: [
+              { subscriptionTier: 'GEMINI_ENTERPRISE', priorityPaygEnabled: true },
+            ],
+          },
+          ['tierOverageConfigs'],
+          { projectId: '12345', appLocation: 'global' },
+        ),
+      ).rejects.toThrow(/Invalid SubscriptionTier enum/i);
+
+      await expect(
+        updateProjectOverageConfig(
+          {
+            tierOverageConfigs: [
+              { subscriptionTier: 'test2@example.com', priorityPaygEnabled: true },
+            ],
+          },
+          ['tierOverageConfigs'],
+          { projectId: '12345', appLocation: 'global' },
+        ),
+      ).rejects.toThrow(/Invalid SubscriptionTier enum/i);
+
+      await expect(
+        updateProjectOverageConfig(
+          {
+            tierOverageConfigs: [
+              { subscriptionTier: 'SUBSCRIPTION_TIER_UNSPECIFIED', priorityPaygEnabled: true },
+            ],
+          },
+          ['tierOverageConfigs'],
+          { projectId: '12345', appLocation: 'global' },
+        ),
+      ).rejects.toThrow(/Invalid SubscriptionTier enum/i);
 
       expect(gapiSpy).not.toHaveBeenCalled();
     });

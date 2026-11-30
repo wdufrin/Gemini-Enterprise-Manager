@@ -33,16 +33,95 @@ export interface UserStoreConfigTabProps {
   apiLicenseConfigs: LicenseConfig[];
 }
 
-export const KNOWN_SUBSCRIPTION_TIERS: Array<{ value: string; label: string }> = [
-  { value: 'GEMINI_ENTERPRISE', label: 'GEMINI_ENTERPRISE (Standard)' },
-  { value: 'GEMINI_ENTERPRISE_PLUS', label: 'GEMINI_ENTERPRISE_PLUS (Plus)' },
-  { value: 'GEMINI_ENTERPRISE_EMERGING', label: 'GEMINI_ENTERPRISE_EMERGING (Standard Emerging Market)' },
-  { value: 'GEMINI_ENTERPRISE_EDU', label: 'GEMINI_ENTERPRISE_EDU (EDU)' },
-  { value: 'GEMINI_ENTERPRISE_EDU_PRO', label: 'GEMINI_ENTERPRISE_EDU_PRO (EDU Pro)' },
-  { value: 'GEMINI_ENTERPRISE_FRONTLINE_WORKER', label: 'GEMINI_ENTERPRISE_FRONTLINE_WORKER (Frontline Worker)' },
-  { value: 'GEMINI_ENTERPRISE_FRONTLINE_STARTER', label: 'GEMINI_ENTERPRISE_FRONTLINE_STARTER (Frontline Starter)' },
-  { value: 'SUBSCRIPTION_TIER_CONSUMPTION_ONLY', label: 'SUBSCRIPTION_TIER_CONSUMPTION_ONLY (Pay-As-You-Go)' },
+export const KNOWN_SUBSCRIPTION_TIERS: Array<{ value: string; label: string; shortLabel: string }> = [
+  {
+    value: 'SUBSCRIPTION_TIER_ENTERPRISE',
+    label: 'SUBSCRIPTION_TIER_ENTERPRISE (Gemini Enterprise Standard)',
+    shortLabel: 'Gemini Enterprise Standard',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT',
+    label: 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT (Gemini Enterprise Plus)',
+    shortLabel: 'Gemini Enterprise Plus',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_ENTERPRISE_EMERGING',
+    label: 'SUBSCRIPTION_TIER_ENTERPRISE_EMERGING (Standard Emerging Market)',
+    shortLabel: 'Standard Emerging Market',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_CONSUMPTION_ONLY',
+    label: 'SUBSCRIPTION_TIER_CONSUMPTION_ONLY (Pay-As-You-Go / Consumption Only)',
+    shortLabel: 'Pay-As-You-Go (Consumption Only)',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_AGENTSPACE_BUSINESS',
+    label: 'SUBSCRIPTION_TIER_AGENTSPACE_BUSINESS (Gemini Business)',
+    shortLabel: 'Gemini Business',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_AGENTSPACE_STARTER',
+    label: 'SUBSCRIPTION_TIER_AGENTSPACE_STARTER (Gemini Business Starter)',
+    shortLabel: 'Gemini Business Starter',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_FRONTLINE_WORKER',
+    label: 'SUBSCRIPTION_TIER_FRONTLINE_WORKER (Frontline Worker)',
+    shortLabel: 'Frontline Worker',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_FRONTLINE_STARTER',
+    label: 'SUBSCRIPTION_TIER_FRONTLINE_STARTER (Frontline Starter)',
+    shortLabel: 'Frontline Starter',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_EDU',
+    label: 'SUBSCRIPTION_TIER_EDU (EDU)',
+    shortLabel: 'EDU',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_EDU_PRO',
+    label: 'SUBSCRIPTION_TIER_EDU_PRO (EDU Pro)',
+    shortLabel: 'EDU Pro',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_EDU_EMERGING',
+    label: 'SUBSCRIPTION_TIER_EDU_EMERGING (EDU Emerging Market)',
+    shortLabel: 'EDU Emerging Market',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_EDU_PRO_EMERGING',
+    label: 'SUBSCRIPTION_TIER_EDU_PRO_EMERGING (EDU Pro Emerging Market)',
+    shortLabel: 'EDU Pro Emerging Market',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_EDU_GOV_EMERGING',
+    label: 'SUBSCRIPTION_TIER_EDU_GOV_EMERGING (EDU Gov Emerging Market)',
+    shortLabel: 'EDU Gov Emerging Market',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_SEARCH',
+    label: 'SUBSCRIPTION_TIER_SEARCH (Search)',
+    shortLabel: 'Search',
+  },
+  {
+    value: 'SUBSCRIPTION_TIER_NOTEBOOK_LM',
+    label: 'SUBSCRIPTION_TIER_NOTEBOOK_LM (NotebookLM)',
+    shortLabel: 'NotebookLM',
+  },
 ];
+
+const KNOWN_TIER_LABEL_MAP = new Map(KNOWN_SUBSCRIPTION_TIERS.map((t) => [t.value, t.shortLabel]));
+const CUSTOM_TIER_SELECT_VALUE = '__custom__';
+const VALID_SUBSCRIPTION_TIER_REGEX = /^SUBSCRIPTION_TIER_[A-Z0-9_]+$/;
+
+export function isValidSubscriptionTier(tier: string): boolean {
+  const trimmed = (tier || '').trim();
+  return (
+    VALID_SUBSCRIPTION_TIER_REGEX.test(trimmed) &&
+    trimmed !== 'SUBSCRIPTION_TIER_UNSPECIFIED'
+  );
+}
 
 export interface TierRuleValidationResult {
   valid: boolean;
@@ -110,9 +189,9 @@ function parseGroupsInput(raw: string): string[] {
 }
 
 const DEFAULT_OVERAGE_TIERS = [
-  'GEMINI_ENTERPRISE',
-  'GEMINI_ENTERPRISE_PLUS',
-  'GEMINI_ENTERPRISE_EMERGING',
+  'SUBSCRIPTION_TIER_ENTERPRISE',
+  'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT',
+  'SUBSCRIPTION_TIER_ENTERPRISE_EMERGING',
   'SUBSCRIPTION_TIER_CONSUMPTION_ONLY',
 ];
 
@@ -150,6 +229,7 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
       priorityPaygEnabled: false,
     })),
   );
+  const [selectedNewOverageTier, setSelectedNewOverageTier] = useState<string>('');
   const [newOverageTier, setNewOverageTier] = useState<string>('');
 
   const hydrateUserStore = useCallback((store: UserStore) => {
@@ -329,18 +409,33 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
     );
   };
 
+  const handleRemoveOverageTier = (tier: string) => {
+    setOverageError(null);
+    setTierOverageConfigs((prev) => prev.filter((item) => item.subscriptionTier !== tier));
+  };
+
   const handleAddOverageTier = () => {
-    const trimmed = newOverageTier.trim();
-    if (!trimmed) return;
-    if (tierOverageConfigs.some((t) => t.subscriptionTier.toUpperCase() === trimmed.toUpperCase())) {
-      setOverageError(`Subscription tier "${trimmed}" is already listed in tierOverageConfigs.`);
+    const candidate =
+      selectedNewOverageTier === CUSTOM_TIER_SELECT_VALUE
+        ? newOverageTier.trim().toUpperCase()
+        : selectedNewOverageTier.trim().toUpperCase();
+    if (!candidate) return;
+    if (!isValidSubscriptionTier(candidate)) {
+      setOverageError(
+        `Invalid subscriptionTier "${candidate}". Must be a valid Discovery Engine SubscriptionTier enum starting with SUBSCRIPTION_TIER_ (e.g. SUBSCRIPTION_TIER_EDU_PRO).`,
+      );
+      return;
+    }
+    if (tierOverageConfigs.some((t) => t.subscriptionTier.toUpperCase() === candidate)) {
+      setOverageError(`Subscription tier "${candidate}" is already listed in tierOverageConfigs.`);
       return;
     }
     setOverageError(null);
     setTierOverageConfigs([
       ...tierOverageConfigs,
-      { subscriptionTier: trimmed, priorityPaygEnabled: true },
+      { subscriptionTier: candidate, priorityPaygEnabled: true },
     ]);
+    setSelectedNewOverageTier('');
     setNewOverageTier('');
   };
 
@@ -350,6 +445,18 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
 
     if (!projectNumber) {
       setOverageError('Project ID / Number is required.');
+      return;
+    }
+
+    const invalidTiers = tierOverageConfigs.filter(
+      (item) => !isValidSubscriptionTier(item.subscriptionTier),
+    );
+    if (invalidTiers.length > 0) {
+      setOverageError(
+        `Cannot save invalid SubscriptionTier value(s): ${invalidTiers
+          .map((t) => `"${t.subscriptionTier}"`)
+          .join(', ')}. Remove invalid entries and use valid SUBSCRIPTION_TIER_* enums.`,
+      );
       return;
     }
 
@@ -368,6 +475,11 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
       setIsSavingOverage(false);
     }
   };
+
+  const availableOverageTiersToAdd = useMemo(() => {
+    const existingSet = new Set(tierOverageConfigs.map((t) => t.subscriptionTier.toUpperCase()));
+    return KNOWN_SUBSCRIPTION_TIERS.filter((t) => !existingSet.has(t.value.toUpperCase()));
+  }, [tierOverageConfigs]);
 
   const availableConfigOptions = useMemo(() => {
     const names = new Set(apiLicenseConfigs.map((c) => c.name));
@@ -767,45 +879,104 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {tierOverageConfigs.map((tierCfg) => (
-            <label
-              key={tierCfg.subscriptionTier}
-              className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-gray-900/60 border border-gray-700 cursor-pointer"
-            >
-              <div>
-                <span className="text-sm font-mono font-medium text-gray-100 block">
-                  {tierCfg.subscriptionTier}
-                </span>
-                <span className="text-xs text-gray-400">
-                  Enable <code className="font-mono">priorityPaygEnabled</code> when pooled tier quota is exhausted.
-                </span>
+          {tierOverageConfigs.map((tierCfg) => {
+            const friendlyLabel = KNOWN_TIER_LABEL_MAP.get(tierCfg.subscriptionTier);
+            const isTierValid = isValidSubscriptionTier(tierCfg.subscriptionTier);
+            return (
+              <div
+                key={tierCfg.subscriptionTier}
+                className={`flex items-center justify-between gap-3 p-3.5 rounded-lg bg-gray-900/60 border ${
+                  isTierValid ? 'border-gray-700' : 'border-red-700/80'
+                }`}
+              >
+                <label className="flex items-center justify-between gap-3 flex-1 min-w-0 cursor-pointer">
+                  <div className="min-w-0">
+                    {friendlyLabel && (
+                      <span className="text-sm font-semibold text-white block truncate">
+                        {friendlyLabel}
+                      </span>
+                    )}
+                    <span
+                      className={`text-xs font-mono block truncate ${
+                        isTierValid ? 'text-blue-300' : 'text-red-300'
+                      }`}
+                    >
+                      {tierCfg.subscriptionTier}
+                    </span>
+                    <span className="text-xs text-gray-400">
+                      Enable <code className="font-mono">priorityPaygEnabled</code> when pooled tier quota is exhausted.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label={`Enable PAYG overage for ${tierCfg.subscriptionTier}`}
+                    checked={Boolean(tierCfg.priorityPaygEnabled)}
+                    onChange={(e) =>
+                      handleToggleOverageTier(tierCfg.subscriptionTier, e.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-gray-600 bg-gray-700 text-blue-600 shrink-0"
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-label={`Remove ${tierCfg.subscriptionTier}`}
+                  onClick={() => handleRemoveOverageTier(tierCfg.subscriptionTier)}
+                  className="px-2 py-1 rounded bg-gray-800 hover:bg-red-900/50 border border-gray-700 hover:border-red-700 text-[11px] text-gray-400 hover:text-red-200 shrink-0"
+                  title="Remove tier from overage policy"
+                >
+                  Remove
+                </button>
               </div>
-              <input
-                type="checkbox"
-                aria-label={`Enable PAYG overage for ${tierCfg.subscriptionTier}`}
-                checked={Boolean(tierCfg.priorityPaygEnabled)}
-                onChange={(e) =>
-                  handleToggleOverageTier(tierCfg.subscriptionTier, e.target.checked)
-                }
-                className="h-4 w-4 rounded border-gray-600 bg-gray-700 text-blue-600"
-              />
-            </label>
-          ))}
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-2 pt-2">
-          <input
-            type="text"
-            value={newOverageTier}
-            onChange={(e) => setNewOverageTier(e.target.value)}
-            placeholder="Add custom subscriptionTier (e.g. GEMINI_ENTERPRISE_EDU_PRO)"
-            className="flex-1 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs font-mono text-white placeholder-gray-500"
-          />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2">
+          <select
+            aria-label="Add SubscriptionTier to overage config"
+            data-testid="add-overage-tier-select"
+            value={selectedNewOverageTier}
+            onChange={(e) => {
+              setSelectedNewOverageTier(e.target.value);
+              setOverageError(null);
+            }}
+            className="flex-1 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">-- Add Subscription Tier --</option>
+            {availableOverageTiersToAdd.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+            <option value={CUSTOM_TIER_SELECT_VALUE}>
+              Enter custom SUBSCRIPTION_TIER_* enum...
+            </option>
+          </select>
+          {selectedNewOverageTier === CUSTOM_TIER_SELECT_VALUE && (
+            <input
+              type="text"
+              autoComplete="off"
+              name="custom-subscription-tier-enum"
+              aria-label="Custom SubscriptionTier enum"
+              data-testid="custom-overage-tier-input"
+              value={newOverageTier}
+              onChange={(e) => {
+                setNewOverageTier(e.target.value);
+                setOverageError(null);
+              }}
+              placeholder="SUBSCRIPTION_TIER_EDU_PRO"
+              className="flex-1 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs font-mono text-white placeholder-gray-500"
+            />
+          )}
           <button
             type="button"
+            data-testid="add-overage-tier-btn"
             onClick={handleAddOverageTier}
-            disabled={!newOverageTier.trim()}
-            className="px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 border border-gray-600 text-xs text-gray-200 disabled:opacity-40"
+            disabled={
+              !selectedNewOverageTier ||
+              (selectedNewOverageTier === CUSTOM_TIER_SELECT_VALUE && !newOverageTier.trim())
+            }
+            className="px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 border border-gray-600 text-xs text-gray-200 disabled:opacity-40 whitespace-nowrap"
           >
             Add Tier
           </button>

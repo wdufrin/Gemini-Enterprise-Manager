@@ -289,6 +289,11 @@ describe('CostsUI & GEQuotaUsagePage', () => {
     expect(resolveEditionFromTier('SUBSCRIPTION_TIER_CONSUMPTION_ONLY')).toBe(
       'Pay-As-You-Go (Consumption Only)'
     );
+    expect(resolveEditionFromTier('SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT')).toBe('Plus');
+    expect(resolveEditionFromTier('SUBSCRIPTION_TIER_ENTERPRISE')).toBe('Standard');
+    expect(resolveEditionFromTier('SUBSCRIPTION_TIER_ENTERPRISE_EMERGING')).toBe(
+      'Standard Emerging Market'
+    );
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE_PLUS')).toBe('Plus');
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE_EMERGING')).toBe('Standard Emerging Market');
     expect(resolveEditionFromTier('GEMINI_ENTERPRISE_EDU_PRO')).toBe('EDU Pro');

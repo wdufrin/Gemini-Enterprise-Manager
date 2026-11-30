@@ -56,12 +56,14 @@ describe('Project Enrollment Gate Check & Allowlist Visibility Guards', () => {
     expect(getCachedProjectEnrollment('internal-proj')?.googleInternal).toBe(true);
   });
 
-  it('gates all restricted categories to false for an external customer project where ESF strips internal fields and blocks allowlisted RPCs', async () => {
+  it('gates all restricted categories to false for an external customer project even when public experienceState is returned', async () => {
     vi.spyOn(core, 'gapiRequest').mockImplementation(async (url: string) => {
       if (url.endsWith('/v1alpha/projects/customer-proj')) {
-        // ESF strips experienceState, documentSizeQuota, quotaUsageAndLimit, vpcScConfig, oauthClientId
+        // `experienceState` is now publicly visible on external customer projects (cl/1004229409),
+        // while ESF strips documentSizeQuota, quotaUsageAndLimit, vpcScConfig, oauthClientId, gwsCustomerId.
         return {
           name: 'projects/999999',
+          experienceState: 'LEGACY_ONLY',
           serviceTermsMap: {},
           configurableBillingThreshold: 100,
         } as never;

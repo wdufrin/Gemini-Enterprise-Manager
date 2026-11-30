@@ -314,6 +314,20 @@ export const getProjectOverageConfig = async (
   return gapiRequest<ProjectOverageConfig>(url, "GET", projectId);
 };
 
+const VALID_SUBSCRIPTION_TIER_ENUM_REGEX = /^SUBSCRIPTION_TIER_[A-Z0-9_]+$/;
+
+/**
+ * Validates that a string is a legal non-unspecified Discovery Engine `SubscriptionTier` proto enum
+ * (e.g. `SUBSCRIPTION_TIER_ENTERPRISE`, `SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT`).
+ */
+export const isValidSubscriptionTierEnum = (tier: string): boolean => {
+  const normalized = (tier || "").trim();
+  return (
+    VALID_SUBSCRIPTION_TIER_ENUM_REGEX.test(normalized) &&
+    normalized !== "SUBSCRIPTION_TIER_UNSPECIFIED"
+  );
+};
+
 export const updateProjectOverageConfig = async (
   overageConfig: Partial<ProjectOverageConfig>,
   updateMask: string[],
@@ -325,6 +339,21 @@ export const updateProjectOverageConfig = async (
   }
   if (!Array.isArray(updateMask) || updateMask.length === 0) {
     throw new Error("updateMask must contain at least one field when updating ProjectOverageConfig.");
+  }
+  if (Array.isArray(overageConfig.tierOverageConfigs)) {
+    const seen = new Set<string>();
+    for (const item of overageConfig.tierOverageConfigs) {
+      const tier = (item?.subscriptionTier || "").trim();
+      if (!isValidSubscriptionTierEnum(tier)) {
+        throw new Error(
+          `Invalid SubscriptionTier enum "${tier}". Must be a valid Discovery Engine SUBSCRIPTION_TIER_* value (e.g. SUBSCRIPTION_TIER_ENTERPRISE, SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT).`,
+        );
+      }
+      if (seen.has(tier)) {
+        throw new Error(`Duplicate SubscriptionTier "${tier}" in tierOverageConfigs.`);
+      }
+      seen.add(tier);
+    }
   }
   const location = (config.appLocation || "global").trim().toLowerCase();
   const baseUrl = getDiscoveryEngineUrl(location);

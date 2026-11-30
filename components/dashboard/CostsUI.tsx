@@ -463,7 +463,11 @@ export const resolveEditionFromTier = (tier?: string, configName?: string): Gemi
     ) {
         return 'Pay-As-You-Go (Consumption Only)';
     }
-    if (normalized === 'GEMINI_ENTERPRISE_PLUS' || normalized.includes('AGENTS_ENTERPRISE_PLUS')) {
+    if (
+        normalized === 'SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT' ||
+        normalized === 'GEMINI_ENTERPRISE_PLUS' ||
+        normalized.includes('AGENTS_ENTERPRISE_PLUS')
+    ) {
         return 'Plus';
     }
     if (normalized.includes('EDU_PRO')) {

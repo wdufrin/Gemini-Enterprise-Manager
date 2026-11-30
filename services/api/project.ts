@@ -421,18 +421,24 @@ export const probeProjectEnrollment = async (
     const customerCfg = projectRes?.customerProvidedConfig as
       | Record<string, unknown>
       | undefined;
-    const hasInternalFields =
-      projectRes?.experienceState !== undefined ||
-      projectRes?.documentSizeQuota !== undefined ||
-      projectRes?.quotaUsageAndLimit !== undefined ||
-      projectRes?.vpcScConfig !== undefined ||
-      projectRes?.oauthClientId !== undefined ||
-      customerCfg?.optOutDisableDataStoreServing !== undefined;
+    // NOTE: `experienceState` was promoted to public visibility in `project.proto`
+    // (cl/1004229409) ahead of Gemini Enterprise GA, so it MUST NOT be used to
+    // infer GOOGLE_INTERNAL enrollment. Only check fields that retain
+    // `(google.api.field_visibility).restriction = "GOOGLE_INTERNAL"`.
+    const matchedInternalFields: string[] = [];
+    if (projectRes?.documentSizeQuota !== undefined) matchedInternalFields.push("documentSizeQuota");
+    if (projectRes?.quotaUsageAndLimit !== undefined) matchedInternalFields.push("quotaUsageAndLimit");
+    if (projectRes?.vpcScConfig !== undefined) matchedInternalFields.push("vpcScConfig");
+    if (projectRes?.oauthClientId !== undefined) matchedInternalFields.push("oauthClientId");
+    if (projectRes?.gwsCustomerId !== undefined) matchedInternalFields.push("gwsCustomerId");
+    if (customerCfg?.optOutDisableDataStoreServing !== undefined) {
+      matchedInternalFields.push("customerProvidedConfig.optOutDisableDataStoreServing");
+    }
 
-    if (hasInternalFields) {
+    if (matchedInternalFields.length > 0) {
       googleInternal = true;
       googleInternalReason =
-        "Verified GOOGLE_INTERNAL visibility fields returned by Discovery Engine Project API.";
+        `Verified GOOGLE_INTERNAL visibility field(s) returned by Discovery Engine Project API (${matchedInternalFields.join(", ")}).`;
     }
   } catch (err: unknown) {
     googleInternal = false;
