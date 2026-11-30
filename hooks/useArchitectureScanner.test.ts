@@ -62,32 +62,34 @@ vi.mock('../services/apiService', () => ({
   getDataStore: vi.fn(),
 }));
 
+const mockApi = api as unknown as Record<keyof typeof api, ReturnType<typeof vi.fn>>;
+
 describe('useArchitectureScanner hook', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearArchitectureScanCache();
-    (api.listAllReasoningEngines as any).mockResolvedValue([]);
-    (api.listCollections as any).mockResolvedValue({ collections: [] });
-    (api.getDataConnector as any).mockRejectedValue(new Error('404 Not Found'));
-    (api.getAclConfig as any).mockResolvedValue({});
-    (api.listLicenseConfigs as any).mockResolvedValue({ licenseConfigs: [] });
-    (api.listRegistrySkills as any).mockResolvedValue([]);
-    (api.listRegistryMcpServers as any).mockResolvedValue([]);
-    (api.listRegistryAgents as any).mockResolvedValue([]);
-    (api.listRegistryEndpoints as any).mockResolvedValue([]);
-    (api.listCmekConfigs as any).mockResolvedValue({ cmekConfigs: [] });
-    (api.listLoggingSinks as any).mockResolvedValue({ sinks: [] });
-    (api.listManagedSslCertificates as any).mockResolvedValue({ items: [] });
-    (api.listVpcNetworks as any).mockResolvedValue({ items: [] });
-    (api.listNetworkAttachments as any).mockResolvedValue({ items: {} });
-    (api.listAggregatedForwardingRules as any).mockResolvedValue({ items: {} });
-    (api.listDnsZones as any).mockResolvedValue({ managedZones: [] });
-    (api.listSecurityPolicies as any).mockResolvedValue({ items: [] });
-    (api.listAgentGateways as any).mockResolvedValue({ agentGateways: [] });
-    (api.listAuthzPolicies as any).mockResolvedValue({ authzPolicies: [] });
-    (api.discoverVpcScPerimetersForProject as any).mockResolvedValue({ perimeters: [] });
-    (api.fetchModelArmorTemplates as any).mockResolvedValue({ templates: [] });
-    (api.getFloorSetting as any).mockResolvedValue({});
+    mockApi.listAllReasoningEngines.mockResolvedValue([]);
+    mockApi.listCollections.mockResolvedValue({ collections: [] });
+    mockApi.getDataConnector.mockRejectedValue(new Error('404 Not Found'));
+    mockApi.getAclConfig.mockResolvedValue({});
+    mockApi.listLicenseConfigs.mockResolvedValue({ licenseConfigs: [] });
+    mockApi.listRegistrySkills.mockResolvedValue([]);
+    mockApi.listRegistryMcpServers.mockResolvedValue([]);
+    mockApi.listRegistryAgents.mockResolvedValue([]);
+    mockApi.listRegistryEndpoints.mockResolvedValue([]);
+    mockApi.listCmekConfigs.mockResolvedValue({ cmekConfigs: [] });
+    mockApi.listLoggingSinks.mockResolvedValue({ sinks: [] });
+    mockApi.listManagedSslCertificates.mockResolvedValue({ items: [] });
+    mockApi.listVpcNetworks.mockResolvedValue({ items: [] });
+    mockApi.listNetworkAttachments.mockResolvedValue({ items: {} });
+    mockApi.listAggregatedForwardingRules.mockResolvedValue({ items: {} });
+    mockApi.listDnsZones.mockResolvedValue({ managedZones: [] });
+    mockApi.listSecurityPolicies.mockResolvedValue({ items: [] });
+    mockApi.listAgentGateways.mockResolvedValue({ agentGateways: [] });
+    mockApi.listAuthzPolicies.mockResolvedValue({ authzPolicies: [] });
+    mockApi.discoverVpcScPerimetersForProject.mockResolvedValue({ perimeters: [] });
+    mockApi.fetchModelArmorTemplates.mockResolvedValue({ templates: [] });
+    mockApi.getFloorSetting.mockResolvedValue({});
   });
 
   it('initializes with default empty state', () => {
@@ -113,15 +115,15 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('scans architecture, populates nodes and edges, and caches results across remounts', async () => {
-    (api.listAuthorizations as any).mockImplementation((cfg: { appLocation: string }) =>
+    mockApi.listAuthorizations.mockImplementation((cfg: { appLocation: string }) =>
       cfg.appLocation === 'global'
         ? Promise.resolve({
             authorizations: [{ name: 'projects/123/locations/global/authorizations/auth-1' }],
           })
         : Promise.resolve({ authorizations: [] }),
     );
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listResources as any).mockResolvedValue({});
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listResources.mockResolvedValue({});
 
     const { result, unmount } = renderHook(() => useArchitectureScanner('123'));
 
@@ -173,9 +175,9 @@ describe('useArchitectureScanner hook', () => {
     expect(ALL_DISCOVERY_LOCATIONS).toEqual(GEMINI_ENTERPRISE_LOCATION_IDS);
     expect(ALL_DISCOVERY_LOCATIONS).toHaveLength(10);
 
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listResources as any).mockResolvedValue({});
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listResources.mockResolvedValue({});
 
     const { result } = renderHook(() => useArchitectureScanner('123'));
     await act(async () => {
@@ -185,7 +187,7 @@ describe('useArchitectureScanner hook', () => {
     expect(result.current.scannedLocations).toEqual(GEMINI_ENTERPRISE_LOCATION_IDS);
 
     const calledEngineLocations = new Set(
-      (api.listResources as any).mock.calls
+      mockApi.listResources.mock.calls
         .filter((call: unknown[]) => call[0] === 'engines')
         .map((call: unknown[]) => (call[1] as { appLocation: string }).appLocation),
     );
@@ -199,9 +201,9 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('classifies Skills distinctly from Agents, discovers Connectors & Model Armor, flags cross-region DRZ drift, and preserves unresolved external targets', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listAllReasoningEngines as any).mockImplementation(
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listAllReasoningEngines.mockImplementation(
       (cfg: { reasoningEngineLocation: string }) => {
         if (cfg.reasoningEngineLocation === 'us-central1') {
           return Promise.resolve([
@@ -215,7 +217,7 @@ describe('useArchitectureScanner hook', () => {
       },
     );
 
-    (api.listCollections as any).mockImplementation((cfg: { appLocation: string }) => {
+    mockApi.listCollections.mockImplementation((cfg: { appLocation: string }) => {
       if (cfg.appLocation === 'eu') {
         return Promise.resolve({
           collections: [
@@ -229,7 +231,7 @@ describe('useArchitectureScanner hook', () => {
       return Promise.resolve({ collections: [] });
     });
 
-    (api.getDataConnector as any).mockImplementation((cfg: { collectionId: string }) => {
+    mockApi.getDataConnector.mockImplementation((cfg: { collectionId: string }) => {
       if (cfg.collectionId === 'jira-conn-col') {
         return Promise.resolve({
           name: 'projects/123/locations/eu/collections/jira-conn-col/dataConnector',
@@ -240,7 +242,7 @@ describe('useArchitectureScanner hook', () => {
       return Promise.reject(new Error('404 Not Found'));
     });
 
-    (api.listResources as any).mockImplementation(
+    mockApi.listResources.mockImplementation(
       (type: string, cfg: { appLocation: string; collectionId?: string }) => {
         if (type === 'dataStores' && cfg.appLocation === 'eu' && cfg.collectionId === 'jira-conn-col') {
           return Promise.resolve({
@@ -310,13 +312,13 @@ describe('useArchitectureScanner hook', () => {
       },
     );
 
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/eu/collections/default_collection/engines/eu-app',
       displayName: 'EU Compliance Hub',
       cmekConfig: { name: 'projects/123/locations/eu/cmekConfigs/cmek-1', state: 'ACTIVE' },
       dataStoreIds: ['jira-issues'],
     });
-    (api.getAgentView as any).mockResolvedValue({});
+    mockApi.getAgentView.mockResolvedValue({});
 
     const { result } = renderHook(() => useArchitectureScanner('123'));
     await act(async () => {
@@ -380,14 +382,14 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('surfaces 403 PERMISSION_DENIED errors as actionable scan warnings instead of silently swallowing them', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockImplementation((_cfg: unknown, loc: string) => {
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockImplementation((_cfg: unknown, loc: string) => {
       if (loc === 'us-central1') {
         return Promise.reject(new Error('403 PERMISSION_DENIED: roles/run.viewer required'));
       }
       return Promise.resolve({ services: [] });
     });
-    (api.listResources as any).mockResolvedValue({});
+    mockApi.listResources.mockResolvedValue({});
 
     const { result } = renderHook(() => useArchitectureScanner('123'));
     await act(async () => {
@@ -400,8 +402,8 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('parses missing Cloud Run service.location from service.name, falls back safely on malformed name, and deduplicates overlapping edges', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockImplementation((_cfg: unknown, loc: string) => {
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockImplementation((_cfg: unknown, loc: string) => {
       if (loc === 'asia-northeast1') {
         return Promise.resolve({
           services: [
@@ -422,7 +424,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({ services: [] });
     });
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'dataStores' && cfg.appLocation === 'global') {
         return Promise.resolve({
           dataStores: [
@@ -445,7 +447,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({});
     });
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/eng-1',
       displayName: 'Engine One',
       dataStoreIds: ['ds-1', 'ds-1'],
@@ -519,9 +521,9 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('discovers IdentityProvider, LicensePool, VanityDomain, CmekKey, AgentGateway, TelemetrySink, and RegistrySkill from live GCP APIs', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listLoggingSinks as any).mockResolvedValue({
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listLoggingSinks.mockResolvedValue({
       sinks: [
         {
           name: 'ge-audit-bq-sink',
@@ -530,7 +532,7 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.listManagedSslCertificates as any).mockResolvedValue({
+    mockApi.listManagedSslCertificates.mockResolvedValue({
       items: [
         {
           name: 'ai-portal-cert',
@@ -538,13 +540,13 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.getAclConfig as any).mockResolvedValue({
+    mockApi.getAclConfig.mockResolvedValue({
       idpConfig: {
         idpType: 'THIRD_PARTY',
         externalIdpConfig: { workforcePoolName: 'locations/global/workforcePools/okta-corp' },
       },
     });
-    (api.listLicenseConfigs as any).mockResolvedValue({
+    mockApi.listLicenseConfigs.mockResolvedValue({
       licenseConfigs: [
         {
           name: 'projects/123/locations/global/licenseConfigs/ent-plus',
@@ -555,14 +557,14 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.listRegistrySkills as any).mockResolvedValue([
+    mockApi.listRegistrySkills.mockResolvedValue([
       {
         name: 'projects/123/locations/global/skills/sec-review',
         displayName: 'Security Review Skill',
         skillId: 'sec-review',
       },
     ]);
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'engines' && cfg.appLocation === 'global') {
         return Promise.resolve({
           engines: [
@@ -598,7 +600,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({});
     });
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/corp-hub',
       displayName: 'Corp Hub',
       cmekConfig: {
@@ -643,9 +645,9 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('resolves federated connector DataStore refs from getAgentView to parent DataConnectors without 404s, while still flagging genuinely missing DataStores', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listCollections as any).mockImplementation((cfg: { appLocation: string }) => {
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listCollections.mockImplementation((cfg: { appLocation: string }) => {
       if (cfg.appLocation === 'global') {
         return Promise.resolve({
           collections: [
@@ -669,7 +671,7 @@ describe('useArchitectureScanner hook', () => {
       return Promise.resolve({ collections: [] });
     });
 
-    (api.getDataConnector as any).mockImplementation(
+    mockApi.getDataConnector.mockImplementation(
       (cfg: { appLocation: string; collectionId: string }) => {
         if (cfg.collectionId === 'outlook-federated_1772032429786') {
           return Promise.resolve({
@@ -689,7 +691,7 @@ describe('useArchitectureScanner hook', () => {
       },
     );
 
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'engines' && cfg.appLocation === 'global') {
         return Promise.resolve({
           engines: [
@@ -723,13 +725,13 @@ describe('useArchitectureScanner hook', () => {
       return Promise.resolve({});
     });
 
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/fed-app',
       displayName: 'Federated App',
     });
 
     // getAgentView returns default_collection-normalized paths for federated entities + 1 genuinely missing store
-    (api.getAgentView as any).mockResolvedValue({
+    mockApi.getAgentView.mockResolvedValue({
       tools: [
         {
           dataStore:
@@ -745,7 +747,7 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.getDataStore as any).mockRejectedValue(new Error('DataStore deleted-store-404 not found'));
+    mockApi.getDataStore.mockRejectedValue(new Error('DataStore deleted-store-404 not found'));
 
     const { result } = renderHook(() => useArchitectureScanner('123'));
     await act(async () => {
@@ -795,8 +797,8 @@ describe('useArchitectureScanner hook', () => {
       'my-auth',
     );
 
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockImplementation((cfg: { appLocation: string }) => {
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockImplementation((cfg: { appLocation: string }) => {
       if (cfg.appLocation === 'us-central1') {
         return Promise.resolve({
           services: [
@@ -809,7 +811,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({ services: [] });
     });
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'engines' && cfg.appLocation === 'global') {
         return Promise.resolve({
           engines: [
@@ -861,11 +863,11 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({});
     });
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/a2a-app',
       displayName: 'A2A App',
     });
-    (api.getAgentView as any).mockResolvedValue({});
+    mockApi.getAgentView.mockResolvedValue({});
 
     const { result } = renderHook(() => useArchitectureScanner('123'));
     await act(async () => {
@@ -897,9 +899,9 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('aggregates private agent getAgentView permission_denied errors into one summary line while preserving non-permission errors', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'engines' && cfg.appLocation === 'global') {
         return Promise.resolve({
           engines: [
@@ -940,11 +942,11 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({});
     });
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/priv-app',
       displayName: 'Private Agents App',
     });
-    (api.getAgentView as any).mockImplementation((agentName: string) => {
+    mockApi.getAgentView.mockImplementation((agentName: string) => {
       if (agentName.endsWith('/broken-500')) {
         return Promise.reject(new Error('500 INTERNAL backend crash'));
       }
@@ -978,11 +980,11 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('discovers VPC networks, PSC-I attachments, PSC endpoints, Agent Gateways, AuthzPolicies, Cloud Armor, VPC-SC perimeters, CMEK, Model Armor floor, and Agent Registry MCP/Agents/Endpoints', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listVpcNetworks as any).mockResolvedValue({
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listVpcNetworks.mockResolvedValue({
       items: [{ name: 'corp-vpc', autoCreateSubnetworks: false }],
     });
-    (api.listNetworkAttachments as any).mockResolvedValue({
+    mockApi.listNetworkAttachments.mockResolvedValue({
       items: {
         'regions/us-central1': {
           networkAttachments: [
@@ -996,7 +998,7 @@ describe('useArchitectureScanner hook', () => {
         },
       },
     });
-    (api.listAggregatedForwardingRules as any).mockResolvedValue({
+    mockApi.listAggregatedForwardingRules.mockResolvedValue({
       items: {
         global: {
           forwardingRules: [
@@ -1011,7 +1013,7 @@ describe('useArchitectureScanner hook', () => {
         },
       },
     });
-    (api.listDnsZones as any).mockResolvedValue({
+    mockApi.listDnsZones.mockResolvedValue({
       managedZones: [
         {
           name: 'corp-private-zone',
@@ -1023,10 +1025,10 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.listSecurityPolicies as any).mockResolvedValue({
+    mockApi.listSecurityPolicies.mockResolvedValue({
       items: [{ name: 'ge-waf-policy', type: 'CLOUD_ARMOR', rules: [{ priority: 1000, action: 'allow' }] }],
     });
-    (api.listAgentGateways as any).mockResolvedValue({
+    mockApi.listAgentGateways.mockResolvedValue({
       agentGateways: [
         {
           name: 'projects/123/locations/us-central1/agentGateways/corp-agw',
@@ -1040,7 +1042,7 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.listAuthzPolicies as any).mockResolvedValue({
+    mockApi.listAuthzPolicies.mockResolvedValue({
       authzPolicies: [
         {
           name: 'projects/123/locations/us-central1/authzPolicies/agw-allow-mcp',
@@ -1052,7 +1054,7 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.discoverVpcScPerimetersForProject as any).mockResolvedValue({
+    mockApi.discoverVpcScPerimetersForProject.mockResolvedValue({
       orgId: '99999',
       perimeters: [
         {
@@ -1066,12 +1068,12 @@ describe('useArchitectureScanner hook', () => {
         },
       ],
     });
-    (api.getFloorSetting as any).mockResolvedValue({
+    mockApi.getFloorSetting.mockResolvedValue({
       name: 'projects/123/locations/global/floorSetting',
       enableFloorSettingEnforcement: true,
       integratedServices: ['AI_PLATFORM'],
     });
-    (api.listAllReasoningEngines as any).mockImplementation((cfg: { reasoningEngineLocation: string }) => {
+    mockApi.listAllReasoningEngines.mockImplementation((cfg: { reasoningEngineLocation: string }) => {
       if (cfg.reasoningEngineLocation === 'us-central1') {
         return Promise.resolve([
           {
@@ -1092,7 +1094,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve([]);
     });
-    (api.listCloudRunServices as any).mockImplementation((cfg: { appLocation: string }) => {
+    mockApi.listCloudRunServices.mockImplementation((cfg: { appLocation: string }) => {
       if (cfg.appLocation === 'us-central1') {
         return Promise.resolve({
           services: [
@@ -1110,7 +1112,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({ services: [] });
     });
-    (api.listCmekConfigs as any).mockImplementation((cfg: { appLocation: string }) => {
+    mockApi.listCmekConfigs.mockImplementation((cfg: { appLocation: string }) => {
       if (cfg.appLocation === 'global') {
         return Promise.resolve({
           cmekConfigs: [
@@ -1125,7 +1127,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({ cmekConfigs: [] });
     });
-    (api.listRegistryMcpServers as any).mockImplementation((cfg: { appLocation: string }) =>
+    mockApi.listRegistryMcpServers.mockImplementation((cfg: { appLocation: string }) =>
       cfg.appLocation === 'global'
         ? Promise.resolve([
             {
@@ -1136,7 +1138,7 @@ describe('useArchitectureScanner hook', () => {
           ])
         : Promise.resolve([]),
     );
-    (api.listRegistryAgents as any).mockImplementation((cfg: { appLocation: string }) =>
+    mockApi.listRegistryAgents.mockImplementation((cfg: { appLocation: string }) =>
       cfg.appLocation === 'global'
         ? Promise.resolve([
             {
@@ -1147,7 +1149,7 @@ describe('useArchitectureScanner hook', () => {
           ])
         : Promise.resolve([]),
     );
-    (api.listRegistryEndpoints as any).mockImplementation((cfg: { appLocation: string }) =>
+    mockApi.listRegistryEndpoints.mockImplementation((cfg: { appLocation: string }) =>
       cfg.appLocation === 'global'
         ? Promise.resolve([
             {
@@ -1157,7 +1159,7 @@ describe('useArchitectureScanner hook', () => {
           ])
         : Promise.resolve([]),
     );
-    (api.listResources as any).mockImplementation((type: string, cfg: { appLocation: string }) => {
+    mockApi.listResources.mockImplementation((type: string, cfg: { appLocation: string }) => {
       if (type === 'engines' && cfg.appLocation === 'global') {
         return Promise.resolve({
           engines: [
@@ -1170,7 +1172,7 @@ describe('useArchitectureScanner hook', () => {
       }
       return Promise.resolve({});
     });
-    (api.getEngine as any).mockResolvedValue({
+    mockApi.getEngine.mockResolvedValue({
       name: 'projects/123/locations/global/collections/default_collection/engines/ent-app',
       displayName: 'Enterprise App',
     });
@@ -1240,10 +1242,10 @@ describe('useArchitectureScanner hook', () => {
   });
 
   it('surfaces an explicit warning when Org-level IAM denies VPC-SC inspection instead of fabricating compliance', async () => {
-    (api.listAuthorizations as any).mockResolvedValue({ authorizations: [] });
-    (api.listCloudRunServices as any).mockResolvedValue({ services: [] });
-    (api.listResources as any).mockResolvedValue({});
-    (api.discoverVpcScPerimetersForProject as any).mockResolvedValue({
+    mockApi.listAuthorizations.mockResolvedValue({ authorizations: [] });
+    mockApi.listCloudRunServices.mockResolvedValue({ services: [] });
+    mockApi.listResources.mockResolvedValue({});
+    mockApi.discoverVpcScPerimetersForProject.mockResolvedValue({
       perimeters: [],
       orgId: '99999',
       accessDeniedReason: 'Org-level Access Context Manager permission required (403 PERMISSION_DENIED).',
