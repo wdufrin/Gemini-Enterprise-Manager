@@ -18,6 +18,7 @@ import React, { useState, useMemo } from 'react';
 import CollapsibleSection from './CollapsibleSection';
 import { EnterpriseModel } from './modelsCatalog';
 import { isModelSupportedInRegion } from '../../../utils/locations';
+import { useProjectEnrollment } from '../../../context/ProjectEnrollmentContext';
 
 interface ModelConfigurationSectionProps {
     modelConfigs: Record<string, boolean>;
@@ -28,6 +29,7 @@ interface ModelConfigurationSectionProps {
     showLegacyModels: boolean;
     onToggleShowLegacyModels: () => void;
     appLocation?: string;
+    googleInternalEnrollment?: boolean | null;
 }
 
 const MODEL_CATEGORIES = ['All', 'Pro / Reasoning', 'Flash / Speed', 'Vision & Image', 'Partner (3P)', 'Preview Models'];
@@ -41,17 +43,32 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
     showLegacyModels,
     onToggleShowLegacyModels,
     appLocation = 'global',
+    googleInternalEnrollment,
 }) => {
+    const { enrollment: ctxEnrollment, isGoogleInternal: ctxIsGoogleInternal } = useProjectEnrollment();
+    const allowInternalModels =
+        googleInternalEnrollment !== undefined
+            ? googleInternalEnrollment === true
+            : Boolean(ctxEnrollment?.googleInternal || ctxIsGoogleInternal);
+
     const [modelSearchQuery, setModelSearchQuery] = useState('');
     const [modelCategory, setModelCategory] = useState('All');
     const [customModelInput, setCustomModelInput] = useState('');
 
+    const visibleDynamicModels = useMemo(() => {
+        if (allowInternalModels) return dynamicModels;
+        return dynamicModels.filter(m => {
+            const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
+            return eff !== 'INTERNAL';
+        });
+    }, [dynamicModels, allowInternalModels]);
+
     const activeModelCount = useMemo(() => {
-        return dynamicModels.filter(m => modelConfigs[m.id] === true).length;
-    }, [dynamicModels, modelConfigs]);
+        return visibleDynamicModels.filter(m => modelConfigs[m.id] === true).length;
+    }, [visibleDynamicModels, modelConfigs]);
 
     const filteredModels = useMemo(() => {
-        return dynamicModels.filter(m => {
+        return visibleDynamicModels.filter(m => {
             const matchesCategory =
                 modelCategory === 'All' ||
                 (modelCategory === 'Preview Models' && (m.isPreview || m.visibility === 'PREVIEW')) ||
@@ -63,7 +80,7 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                 m.description.toLowerCase().includes(modelSearchQuery.toLowerCase());
             return matchesCategory && matchesSearch;
         });
-    }, [dynamicModels, modelCategory, modelSearchQuery]);
+    }, [visibleDynamicModels, modelCategory, modelSearchQuery]);
 
     const handleAddCustom = () => {
         const id = customModelInput.trim();
@@ -82,7 +99,7 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-700/60">
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-900/60 text-purple-300 border border-purple-700">
-                            {activeModelCount} of {dynamicModels.length} Models Enabled
+                            {activeModelCount} of {visibleDynamicModels.length} Models Enabled
                         </span>
                         <span className="text-xs text-gray-400">
                             Configure which Gemini and partner foundation models end users can select in the assistant web chat interface.
@@ -104,12 +121,12 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                     <div className="flex flex-wrap gap-1.5">
                         {MODEL_CATEGORIES.map(cat => {
                             const count = cat === 'All'
-                                ? dynamicModels.length
+                                ? visibleDynamicModels.length
                                 : cat === 'Preview Models'
-                                    ? dynamicModels.filter(m => m.isPreview || m.visibility === 'PREVIEW').length
+                                    ? visibleDynamicModels.filter(m => m.isPreview || m.visibility === 'PREVIEW').length
                                     : cat === 'Partner (3P)'
-                                        ? dynamicModels.filter(m => Boolean(m.isPartner)).length
-                                        : dynamicModels.filter(m => m.category === cat).length;
+                                        ? visibleDynamicModels.filter(m => Boolean(m.isPartner)).length
+                                        : visibleDynamicModels.filter(m => m.category === cat).length;
                             return (
                                 <button
                                     key={cat}

@@ -433,6 +433,49 @@ describe('DevToolsPage & Licensing Workstream 4 UI', () => {
       expect(savedTiers).not.toContain('test2@example.com');
     });
 
+    it('hides GOOGLE_INTERNAL group allowlist and tier rules in UserStoreConfigTab for Customer Tier projects', async () => {
+      const customerStatus: ProjectEnrollmentStatus = {
+        ...enrolledStatus,
+        projectId: 'cust-prod-123',
+        googleInternal: false,
+        trustedTester: false,
+      };
+      render(
+        <ProjectEnrollmentProvider
+          projectId="cust-prod-123"
+          projectNumber="111222333"
+          isGapiReady={true}
+          initialEnrollment={customerStatus}
+        >
+          <UserStoreConfigTab
+            projectNumber="111222333"
+            appLocation="global"
+            userStoreId="default_user_store"
+            apiLicenseConfigs={[
+              {
+                name: 'projects/111222333/locations/global/licenseConfigs/ent-cfg',
+                displayName: 'Enterprise Pool',
+                subscriptionTier: 'SUBSCRIPTION_TIER_ENTERPRISE',
+              },
+            ]}
+          />
+        </ProjectEnrollmentProvider>,
+      );
+
+      await waitFor(() => expect(mockedApi.getUserStore).toHaveBeenCalledTimes(1));
+
+      expect(screen.queryByTestId('add-tier-rule-btn')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Auto-Register Allowed Groups')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('save-userstore-btn'));
+      await waitFor(() => expect(mockedApi.updateUserStore).toHaveBeenCalledTimes(1));
+      const [sentPayload, sentMask] = mockedApi.updateUserStore.mock.calls[0];
+      expect(sentPayload.licenseAutoRegisterAllowedGroups).toBeUndefined();
+      expect(sentPayload.licenseAssignmentTierRules).toBeUndefined();
+      expect(sentMask).not.toContain('licenseAutoRegisterAllowedGroups');
+      expect(sentMask).not.toContain('licenseAssignmentTierRules');
+    });
+
     it('displays 7-Day Grace Period badge on DEACTIVATING billing configs and once-per-day retraction notice in AllocationsTab', () => {
       render(
         <AllocationsTab

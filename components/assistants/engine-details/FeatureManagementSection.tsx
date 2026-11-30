@@ -18,6 +18,7 @@ import React, { useState, useMemo } from 'react';
 import CollapsibleSection from './CollapsibleSection';
 import InfoTooltip from '../../InfoTooltip';
 import { FeatureDefinition, FEATURE_CATEGORIES, FEATURE_VISIBILITY_FILTERS, FeatureVisibilityFilter } from './featuresCatalog';
+import { useProjectEnrollment } from '../../../context/ProjectEnrollmentContext';
 
 interface FeatureManagementSectionProps {
     features: Record<string, boolean>;
@@ -27,6 +28,7 @@ interface FeatureManagementSectionProps {
     allDynamicFeatures: FeatureDefinition[];
     isDataStoreAclSupported?: boolean | null;
     isSobiLocked?: boolean;
+    googleInternalEnrollment?: boolean | null;
 }
 
 export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> = ({
@@ -37,38 +39,61 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
     allDynamicFeatures,
     isDataStoreAclSupported,
     isSobiLocked = false,
+    googleInternalEnrollment,
 }) => {
+    const { enrollment: ctxEnrollment, isGoogleInternal: ctxIsGoogleInternal } = useProjectEnrollment();
+    const allowInternalFeatures =
+        googleInternalEnrollment !== undefined
+            ? googleInternalEnrollment === true
+            : Boolean(ctxEnrollment?.googleInternal || ctxIsGoogleInternal);
+
     const [featureSearchQuery, setFeatureSearchQuery] = useState('');
     const [featureCategory, setFeatureCategory] = useState<string>('All');
     const [visibilityFilter, setVisibilityFilter] = useState<FeatureVisibilityFilter>('All');
     const [customFeatureInput, setCustomFeatureInput] = useState('');
 
+    const visibleFeatureDefs = useMemo(() => {
+        if (allowInternalFeatures) return allDynamicFeatures;
+        return allDynamicFeatures.filter(f => f.visibility !== 'INTERNAL' || f.isCustom);
+    }, [allDynamicFeatures, allowInternalFeatures]);
+
+    const availableVisibilityFilters = useMemo<readonly FeatureVisibilityFilter[]>(() => {
+        if (allowInternalFeatures) return FEATURE_VISIBILITY_FILTERS;
+        return FEATURE_VISIBILITY_FILTERS.filter(
+            tier => tier !== 'Internal / Unlaunched' && tier !== 'Customer (GA & Preview)',
+        );
+    }, [allowInternalFeatures]);
+
+    const effectiveVisibilityFilter: FeatureVisibilityFilter = availableVisibilityFilters.includes(visibilityFilter)
+        ? visibilityFilter
+        : 'All';
+
     const featureNameByKey = useMemo(() => {
         const map = new Map<string, string>();
-        allDynamicFeatures.forEach(f => map.set(f.key, f.displayName));
+        visibleFeatureDefs.forEach(f => map.set(f.key, f.displayName));
         return map;
-    }, [allDynamicFeatures]);
+    }, [visibleFeatureDefs]);
 
     const activeFeatureCount = useMemo(() => {
-        return allDynamicFeatures.filter(f => features[f.key] === true).length;
-    }, [allDynamicFeatures, features]);
+        return visibleFeatureDefs.filter(f => features[f.key] === true).length;
+    }, [visibleFeatureDefs, features]);
 
     const filteredFeatureDefs = useMemo(() => {
-        return allDynamicFeatures.filter(f => {
+        return visibleFeatureDefs.filter(f => {
             const matchesCategory = featureCategory === 'All' || f.category === featureCategory;
             const matchesVisibility =
-                visibilityFilter === 'All' ||
-                (visibilityFilter === 'Customer (GA & Preview)' && (f.visibility === 'GA' || f.visibility === 'PREVIEW')) ||
-                (visibilityFilter === 'Customer GA Only' && f.visibility === 'GA') ||
-                (visibilityFilter === 'Preview / Allowlist' && f.visibility === 'PREVIEW') ||
-                (visibilityFilter === 'Internal / Unlaunched' && f.visibility === 'INTERNAL');
+                effectiveVisibilityFilter === 'All' ||
+                (effectiveVisibilityFilter === 'Customer (GA & Preview)' && (f.visibility === 'GA' || f.visibility === 'PREVIEW')) ||
+                (effectiveVisibilityFilter === 'Customer GA Only' && f.visibility === 'GA') ||
+                (effectiveVisibilityFilter === 'Preview / Allowlist' && f.visibility === 'PREVIEW') ||
+                (effectiveVisibilityFilter === 'Internal / Unlaunched' && f.visibility === 'INTERNAL');
             const matchesSearch = !featureSearchQuery.trim() ||
                 f.displayName.toLowerCase().includes(featureSearchQuery.toLowerCase()) ||
                 f.key.toLowerCase().includes(featureSearchQuery.toLowerCase()) ||
                 f.description.toLowerCase().includes(featureSearchQuery.toLowerCase());
             return matchesCategory && matchesVisibility && matchesSearch;
         });
-    }, [allDynamicFeatures, featureCategory, visibilityFilter, featureSearchQuery]);
+    }, [visibleFeatureDefs, featureCategory, effectiveVisibilityFilter, featureSearchQuery]);
 
     const handleAddCustom = () => {
         const key = customFeatureInput.trim();
@@ -88,7 +113,7 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-700/60">
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-900/60 text-blue-300 border border-blue-700">
-                            {activeFeatureCount} of {allDynamicFeatures.length} Features Active
+                            {activeFeatureCount} of {visibleFeatureDefs.length} Features Active
                         </span>
                         {isDataStoreAclSupported && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-green-900/60 text-green-300 border border-green-700 flex items-center gap-1">
@@ -97,13 +122,13 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                         )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
-                        {FEATURE_VISIBILITY_FILTERS.map(tier => (
+                        {availableVisibilityFilters.map(tier => (
                             <button
                                 key={tier}
                                 type="button"
                                 onClick={() => setVisibilityFilter(tier)}
                                 className={`px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
-                                    visibilityFilter === tier
+                                    effectiveVisibilityFilter === tier
                                         ? 'bg-indigo-600/80 text-white border-indigo-500'
                                         : 'bg-gray-900 text-gray-400 border-gray-800 hover:text-gray-200 hover:border-gray-700'
                                 }`}

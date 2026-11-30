@@ -244,6 +244,7 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     allDynamicFeatures={allDynamicFeatures}
                     isDataStoreAclSupported={isDataStoreAclSupported}
                     isSobiLocked={isSobiLocked}
+                    googleInternalEnrollment={googleInternalEnrollment}
                 />
 
                 <AdvancedEngineControlsSection
@@ -263,6 +264,7 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     showLegacyModels={showLegacyModels}
                     onToggleShowLegacyModels={() => setShowLegacyModels(!showLegacyModels)}
                     appLocation={config.appLocation}
+                    googleInternalEnrollment={googleInternalEnrollment}
                 />
 
                 <SearchEngineConfigSection

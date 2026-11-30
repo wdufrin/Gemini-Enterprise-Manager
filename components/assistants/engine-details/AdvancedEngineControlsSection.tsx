@@ -200,140 +200,131 @@ export const AdvancedEngineControlsSection: React.FC<AdvancedEngineControlsSecti
                     </div>
                 </div>
 
-                {/* GOOGLE_INTERNAL enrollment banner for internal-only controls below */}
-                <div
-                    className={`text-xs rounded-md p-3 border ${
-                        googleInternalEnrollment === false
-                            ? 'bg-red-950/50 border-red-800/60 text-red-300'
-                            : googleInternalEnrollment === true
-                            ? 'bg-emerald-950/40 border-emerald-800/50 text-emerald-300'
-                            : 'bg-amber-950/40 border-amber-800/50 text-amber-300'
-                    }`}
-                >
-                    {googleInternalEnrollment === false &&
-                        'This project is not enrolled in GOOGLE_INTERNAL visibility. Internal-only Engine fields below are read-only and cannot be saved (Release Channel and Per-Feature RBAC above remain editable).'}
-                    {googleInternalEnrollment === true &&
-                        'Project verified for GOOGLE_INTERNAL visibility. Only controls you change are sent in the update mask.'}
-                    {googleInternalEnrollment === null &&
-                        'GOOGLE_INTERNAL enrollment has not been probed for this project. Saves are attempted as-is; if the API rejects a field, the error is shown below and nothing is reported as saved.'}
-                </div>
-
-                {/* Agent creation quotas */}
-                <div className={groupClass}>
-                    <span className={labelClass}>
-                        Agent Creation Limits
-                        <InfoTooltip text="engine.agentCreationConfig (GOOGLE_INTERNAL). Leave blank to leave the limit unset (backend default)." />
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label htmlFor="maxUserAgentCount" className="text-[11px] text-gray-400">Max agents per user</label>
-                            <input
-                                id="maxUserAgentCount"
-                                inputMode="numeric"
-                                placeholder="Unset"
-                                value={controls.maxUserAgentCount}
-                                disabled={internalDisabled}
-                                onChange={e => onChange('maxUserAgentCount', e.target.value)}
-                                className={inputClass}
-                            />
+                {/* GOOGLE_INTERNAL-only engine controls: hidden for external Customer Tier projects */}
+                {googleInternalEnrollment === true && (
+                    <>
+                        <div className="text-xs rounded-md p-3 border bg-emerald-950/40 border-emerald-800/50 text-emerald-300">
+                            Project verified for GOOGLE_INTERNAL visibility. Only controls you change are sent in the update mask.
                         </div>
-                        <div>
-                            <label htmlFor="maxInstanceAgentCount" className="text-[11px] text-gray-400">Max agents per engine (all users)</label>
-                            <input
-                                id="maxInstanceAgentCount"
-                                inputMode="numeric"
-                                placeholder="Unset"
-                                value={controls.maxInstanceAgentCount}
-                                disabled={internalDisabled}
-                                onChange={e => onChange('maxInstanceAgentCount', e.target.value)}
-                                className={inputClass}
-                            />
-                        </div>
-                    </div>
-                </div>
 
-                {/* Personal & Coworker agent controls */}
-                <div className={groupClass}>
-                    <span className={labelClass}>
-                        Personal &amp; Coworker Agent Controls
-                        <InfoTooltip text="engine.agentControlConfig (GOOGLE_INTERNAL). Personal agents default to enabled; coworker (long-running) agents default to disabled." />
-                    </span>
-                    {checkbox('personalCreationEnabled', 'Users can create personal agents', 'agentControlConfig.personal.creationEnabled')}
-                    {checkbox('coworkerCreationEnabled', 'Users can create coworker agents', 'agentControlConfig.coworker.creationEnabled')}
-                    <div>
-                        <label htmlFor="coworkerAllowedPrincipals" className="text-[11px] text-gray-400">
-                            Allowed coworker creators (one per line)
-                        </label>
-                        <textarea
-                            id="coworkerAllowedPrincipals"
-                            rows={3}
-                            placeholder={'user:alice@example.com\ngroup:admins@example.com'}
-                            value={controls.coworkerAllowedPrincipals}
-                            disabled={internalDisabled}
-                            onChange={e => onChange('coworkerAllowedPrincipals', e.target.value)}
-                            className={`${inputClass} font-mono`}
-                        />
-                    </div>
-                    {checkbox('coworkerSharingEnabled', 'Coworker agent sharing', 'agentControlConfig.coworker.sharing.sharingEnabled')}
-                    {checkbox('coworkerGroupSharingEnabled', 'Coworker agent sharing with groups', 'agentControlConfig.coworker.sharing.groupSharingEnabled')}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label htmlFor="coworkerApprovalMode" className="text-[11px] text-gray-400">Share approval mode</label>
+                        {/* Agent creation quotas */}
+                        <div className={groupClass}>
+                            <span className={labelClass}>
+                                Agent Creation Limits
+                                <InfoTooltip text="engine.agentCreationConfig (GOOGLE_INTERNAL). Leave blank to leave the limit unset (backend default)." />
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label htmlFor="maxUserAgentCount" className="text-[11px] text-gray-400">Max agents per user</label>
+                                    <input
+                                        id="maxUserAgentCount"
+                                        inputMode="numeric"
+                                        placeholder="Unset"
+                                        value={controls.maxUserAgentCount}
+                                        disabled={internalDisabled}
+                                        onChange={e => onChange('maxUserAgentCount', e.target.value)}
+                                        className={inputClass}
+                                    />
+                                </div>
+                                <div>
+                                    <label htmlFor="maxInstanceAgentCount" className="text-[11px] text-gray-400">Max agents per engine (all users)</label>
+                                    <input
+                                        id="maxInstanceAgentCount"
+                                        inputMode="numeric"
+                                        placeholder="Unset"
+                                        value={controls.maxInstanceAgentCount}
+                                        disabled={internalDisabled}
+                                        onChange={e => onChange('maxInstanceAgentCount', e.target.value)}
+                                        className={inputClass}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Personal & Coworker agent controls */}
+                        <div className={groupClass}>
+                            <span className={labelClass}>
+                                Personal &amp; Coworker Agent Controls
+                                <InfoTooltip text="engine.agentControlConfig (GOOGLE_INTERNAL). Personal agents default to enabled; coworker (long-running) agents default to disabled." />
+                            </span>
+                            {checkbox('personalCreationEnabled', 'Users can create personal agents', 'agentControlConfig.personal.creationEnabled')}
+                            {checkbox('coworkerCreationEnabled', 'Users can create coworker agents', 'agentControlConfig.coworker.creationEnabled')}
+                            <div>
+                                <label htmlFor="coworkerAllowedPrincipals" className="text-[11px] text-gray-400">
+                                    Allowed coworker creators (one per line)
+                                </label>
+                                <textarea
+                                    id="coworkerAllowedPrincipals"
+                                    rows={3}
+                                    placeholder={'user:alice@example.com\ngroup:admins@example.com'}
+                                    value={controls.coworkerAllowedPrincipals}
+                                    disabled={internalDisabled}
+                                    onChange={e => onChange('coworkerAllowedPrincipals', e.target.value)}
+                                    className={`${inputClass} font-mono`}
+                                />
+                            </div>
+                            {checkbox('coworkerSharingEnabled', 'Coworker agent sharing', 'agentControlConfig.coworker.sharing.sharingEnabled')}
+                            {checkbox('coworkerGroupSharingEnabled', 'Coworker agent sharing with groups', 'agentControlConfig.coworker.sharing.groupSharingEnabled')}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label htmlFor="coworkerApprovalMode" className="text-[11px] text-gray-400">Share approval mode</label>
+                                    <select
+                                        id="coworkerApprovalMode"
+                                        value={controls.coworkerApprovalMode}
+                                        disabled={internalDisabled}
+                                        onChange={e => onChange('coworkerApprovalMode', e.target.value as EngineAgentApprovalMode)}
+                                        className={inputClass}
+                                    >
+                                        {APPROVAL_MODE_OPTIONS.map(o => (
+                                            <option key={o.value} value={o.value}>{o.label}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label htmlFor="coworkerApprovalThreshold" className="text-[11px] text-gray-400">Approval threshold (user count)</label>
+                                    <input
+                                        id="coworkerApprovalThreshold"
+                                        inputMode="numeric"
+                                        placeholder={controls.coworkerApprovalMode === 'ABOVE_THRESHOLD' ? 'Required' : 'Unset'}
+                                        value={controls.coworkerApprovalThreshold}
+                                        disabled={internalDisabled}
+                                        onChange={e => onChange('coworkerApprovalThreshold', e.target.value)}
+                                        className={inputClass}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Admin email digest */}
+                        <div className={groupClass}>
+                            <label htmlFor="digestFrequency" className={labelClass}>
+                                Admin Approval Digest Email
+                                <InfoTooltip text="engine.adminEmailNotificationsConfig.digestFrequency (GOOGLE_INTERNAL). How often admins receive a digest of pending agent/skill share requests." />
+                            </label>
                             <select
-                                id="coworkerApprovalMode"
-                                value={controls.coworkerApprovalMode}
+                                id="digestFrequency"
+                                value={controls.digestFrequency}
                                 disabled={internalDisabled}
-                                onChange={e => onChange('coworkerApprovalMode', e.target.value as EngineAgentApprovalMode)}
+                                onChange={e => onChange('digestFrequency', e.target.value as EngineDigestFrequency)}
                                 className={inputClass}
                             >
-                                {APPROVAL_MODE_OPTIONS.map(o => (
+                                {DIGEST_FREQUENCY_OPTIONS.map(o => (
                                     <option key={o.value} value={o.value}>{o.label}</option>
                                 ))}
                             </select>
                         </div>
-                        <div>
-                            <label htmlFor="coworkerApprovalThreshold" className="text-[11px] text-gray-400">Approval threshold (user count)</label>
-                            <input
-                                id="coworkerApprovalThreshold"
-                                inputMode="numeric"
-                                placeholder={controls.coworkerApprovalMode === 'ABOVE_THRESHOLD' ? 'Required' : 'Unset'}
-                                value={controls.coworkerApprovalThreshold}
-                                disabled={internalDisabled}
-                                onChange={e => onChange('coworkerApprovalThreshold', e.target.value)}
-                                className={inputClass}
-                            />
+
+                        {/* Cross-product intelligence */}
+                        <div className={groupClass}>
+                            <span className={labelClass}>
+                                Cross-Product Intelligence Sources
+                                <InfoTooltip text="engine.personalizationConfig.crossProductIntelligenceClientEnabledMap (GOOGLE_INTERNAL). Unset keys are shown as off. Takes effect only when the Cross-Product Workspace Intelligence feature is on." />
+                            </span>
+                            {checkbox('cpiWorkspaceEnterprise', 'Google Workspace Enterprise', "Map key 'workspace_enterprise'")}
+                            {checkbox('cpiDataCloud', 'Data Cloud', "Map key 'data_cloud'")}
                         </div>
-                    </div>
-                </div>
-
-                {/* Admin email digest */}
-                <div className={groupClass}>
-                    <label htmlFor="digestFrequency" className={labelClass}>
-                        Admin Approval Digest Email
-                        <InfoTooltip text="engine.adminEmailNotificationsConfig.digestFrequency (GOOGLE_INTERNAL). How often admins receive a digest of pending agent/skill share requests." />
-                    </label>
-                    <select
-                        id="digestFrequency"
-                        value={controls.digestFrequency}
-                        disabled={internalDisabled}
-                        onChange={e => onChange('digestFrequency', e.target.value as EngineDigestFrequency)}
-                        className={inputClass}
-                    >
-                        {DIGEST_FREQUENCY_OPTIONS.map(o => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                        ))}
-                    </select>
-                </div>
-
-                {/* Cross-product intelligence */}
-                <div className={groupClass}>
-                    <span className={labelClass}>
-                        Cross-Product Intelligence Sources
-                        <InfoTooltip text="engine.personalizationConfig.crossProductIntelligenceClientEnabledMap (GOOGLE_INTERNAL). Unset keys are shown as off. Takes effect only when the Cross-Product Workspace Intelligence feature is on." />
-                    </span>
-                    {checkbox('cpiWorkspaceEnterprise', 'Google Workspace Enterprise', "Map key 'workspace_enterprise'")}
-                    {checkbox('cpiDataCloud', 'Data Cloud', "Map key 'data_cloud'")}
-                </div>
+                    </>
+                )}
 
                 {errors.length > 0 && (
                     <ul role="alert" className="text-xs text-red-400 list-disc pl-5 space-y-0.5">

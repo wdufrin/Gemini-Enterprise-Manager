@@ -21,6 +21,8 @@ import { useEngineDetailsForm } from './useEngineDetailsForm';
 import { AppEngine, Config, WidgetConfig, WorkloadIdentityProvider } from '../types';
 import * as api from '../services/apiService';
 import { setCachedProjectEnrollment, clearCachedProjectEnrollment } from '../services/api/project';
+import { FeatureManagementSection } from '../components/assistants/engine-details/FeatureManagementSection';
+import { FEATURE_DEFS } from '../components/assistants/engine-details/featuresCatalog';
 import { ModelConfigurationSection } from '../components/assistants/engine-details/ModelConfigurationSection';
 import { SearchEngineConfigSection } from '../components/assistants/engine-details/SearchEngineConfigSection';
 import { WebAppUiSettingsSection } from '../components/assistants/engine-details/WebAppUiSettingsSection';
@@ -1210,15 +1212,208 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
     const releaseSelect = screen.getByLabelText(/Release Channel/i) as HTMLSelectElement;
     expect(releaseSelect.disabled).toBe(false);
 
-    // Internal-only controls remain disabled when googleInternalEnrollment === false
-    const maxUserInput = screen.getByLabelText(/Max agents per user/i) as HTMLInputElement;
-    expect(maxUserInput.disabled).toBe(true);
+    // Internal-only controls are hidden completely when googleInternalEnrollment === false
+    expect(screen.queryByLabelText(/Max agents per user/i)).toBeNull();
 
     // All 4 policy-capable features are rendered and interactive
     expect(screen.getByText('no-code-agent-builder')).toBeTruthy();
     expect(screen.getByText('canvas')).toBeTruthy();
     expect(screen.getByText('skills')).toBeTruthy();
     expect(screen.getByText('workflow-agents')).toBeTruthy();
+
+    // When googleInternalEnrollment === true, internal-only controls are rendered and enabled
+    const { unmount } = render(
+      <AdvancedEngineControlsSection
+        controls={controls}
+        errors={[]}
+        googleInternalEnrollment={true}
+        onChange={vi.fn()}
+        onFeaturePolicyChange={onFeaturePolicyChange}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: /Advanced Engine & Governance Controls/i });
+    fireEvent.click(buttons[buttons.length - 1]);
+    const maxUserInput = screen.getByLabelText(/Max agents per user/i) as HTMLInputElement;
+    expect(maxUserInput.disabled).toBe(false);
+    unmount();
+  });
+
+  it('hides INTERNAL features and filter pill for Customer Tier (googleInternal=false) and shows them for GOOGLE_INTERNAL', () => {
+    const customFlag = {
+      key: 'custom-customer-flag',
+      displayName: 'Custom Customer Flag (Custom)',
+      description: 'Custom flag',
+      isInverted: false,
+      visibility: 'INTERNAL' as const,
+      category: 'Models & Intelligence' as const,
+      isCustom: true,
+    };
+
+    const { rerender } = render(
+      <FeatureManagementSection
+        features={{ 'model-selector': true, sobi: false, 'custom-customer-flag': true }}
+        onFeatureChange={vi.fn()}
+        onAddCustomFeature={vi.fn()}
+        allDynamicFeatures={[...FEATURE_DEFS, customFlag]}
+        googleInternalEnrollment={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Feature Management/i }));
+
+    // Customer GA & Preview features and user-added custom flags remain visible
+    expect(screen.getByText('Dynamic Model Selector')).toBeTruthy();
+    expect(screen.getByText('Scheduled & Recurring Agents (Preview)')).toBeTruthy();
+    expect(screen.getByText('Custom Customer Flag (Custom)')).toBeTruthy();
+
+    // Internal / Unlaunched flags and filter pill are hidden for Customer Tier
+    expect(screen.queryByText('Project Sobi (Long-Running Agents)')).toBeNull();
+    expect(screen.queryByText('Plugins Catalog & Install')).toBeNull();
+    expect(screen.queryByText('Single-Agent Intent Routing')).toBeNull();
+    expect(screen.queryByText('Multi-Agent Coordinator')).toBeNull();
+    expect(screen.queryByText('AI Suggested Highlights')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Internal / Unlaunched' })).toBeNull();
+
+    // For GOOGLE_INTERNAL projects, internal flags and filter pill appear
+    rerender(
+      <FeatureManagementSection
+        features={{ 'model-selector': true, sobi: false, 'custom-customer-flag': true }}
+        onFeatureChange={vi.fn()}
+        onAddCustomFeature={vi.fn()}
+        allDynamicFeatures={[...FEATURE_DEFS, customFlag]}
+        googleInternalEnrollment={true}
+      />,
+    );
+
+    expect(screen.getByText('Project Sobi (Long-Running Agents)')).toBeTruthy();
+    expect(screen.getByText('Plugins Catalog & Install')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Internal / Unlaunched' })).toBeTruthy();
+  });
+
+  it('hides INTERNAL models for Customer Tier (googleInternal=false) and shows them for GOOGLE_INTERNAL', () => {
+    const models = [
+      {
+        id: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        description: 'GA model',
+        isPreview: false,
+        category: 'Pro / Reasoning',
+        visibility: 'GA' as const,
+      },
+      {
+        id: 'gemini-4-hydrogen-fast',
+        displayName: 'Gemini 4 Hydrogen Fast',
+        description: 'Internal model',
+        isPreview: false,
+        category: 'Pro / Reasoning',
+        visibility: 'INTERNAL' as const,
+      },
+    ];
+
+    const { rerender } = render(
+      <ModelConfigurationSection
+        modelConfigs={{ 'gemini-4-neon': true, 'gemini-4-hydrogen-fast': false }}
+        onModelChange={vi.fn()}
+        onAddCustomModel={vi.fn()}
+        dynamicModels={models}
+        legacyModels={[]}
+        showLegacyModels={false}
+        onToggleShowLegacyModels={vi.fn()}
+        googleInternalEnrollment={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Model Configuration/i }));
+    expect(screen.getByText('Gemini 4 Neon')).toBeTruthy();
+    expect(screen.queryByText('Gemini 4 Hydrogen Fast')).toBeNull();
+    expect(screen.getByText('1 of 1 Models Enabled')).toBeTruthy();
+
+    rerender(
+      <ModelConfigurationSection
+        modelConfigs={{ 'gemini-4-neon': true, 'gemini-4-hydrogen-fast': false }}
+        onModelChange={vi.fn()}
+        onAddCustomModel={vi.fn()}
+        dynamicModels={models}
+        legacyModels={[]}
+        showLegacyModels={false}
+        onToggleShowLegacyModels={vi.fn()}
+        googleInternalEnrollment={true}
+      />,
+    );
+
+    expect(screen.getByText('Gemini 4 Hydrogen Fast')).toBeTruthy();
+    expect(screen.getByText('1 of 2 Models Enabled')).toBeTruthy();
+  });
+
+  it('does not inject INTERNAL feature flags or INTERNAL model keys when saving on a Customer Tier (googleInternal=false) project', async () => {
+    clearCachedProjectEnrollment();
+    setCachedProjectEnrollment({
+      projectId: 'cust-proj',
+      checkedAt: new Date().toISOString(),
+      googleInternal: false,
+      trustedTester: false,
+      notebookLmApiUser: false,
+      agentRegistryEnabled: false,
+      categories: [],
+    });
+
+    const customerEngine: AppEngine = {
+      name: 'projects/cust-proj/locations/global/collections/default_collection/engines/cust-1',
+      displayName: 'Customer Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      features: {
+        'model-selector': 'FEATURE_STATE_OFF',
+      },
+      modelConfigs: {
+        'gemini-4-neon': 'MODEL_ENABLED',
+      },
+    };
+    const customerConfig: Config = {
+      projectId: 'cust-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'cust-1',
+    };
+
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${customerEngine.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {
+        modelConfigInfo: {
+          resolvedModels: [
+            { modelId: 'gemini-4-neon', displayName: 'Gemini 4 Neon', adminView: { enabledByDefault: true } },
+            { modelId: 'gemini-4-hydrogen-fast', displayName: 'Gemini 4 Hydrogen Fast', adminView: { enabledByDefault: false } },
+          ],
+        },
+      },
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine).mockResolvedValue(customerEngine);
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({ engine: customerEngine, config: customerConfig, onUpdateSuccess: vi.fn() }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+    expect(result.current.googleInternalEnrollment).toBe(false);
+
+    act(() => {
+      result.current.handleFeatureChange('model-selector');
+    });
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    expect(api.updateEngine).toHaveBeenCalledTimes(1);
+    const [, submittedPayload] = vi.mocked(api.updateEngine).mock.calls[0];
+    const submittedFeatures = submittedPayload.features || {};
+    expect(submittedFeatures['model-selector']).toBe('FEATURE_STATE_ON');
+    expect(submittedFeatures['sobi']).toBeUndefined();
+    expect(submittedFeatures['plugins']).toBeUndefined();
+    expect(submittedFeatures['single-agent-orchestration']).toBeUndefined();
+    expect(submittedFeatures['multi-agent-orchestration']).toBeUndefined();
+    expect(submittedFeatures['mcp-apps']).toBeUndefined();
+    expect(submittedFeatures['personalization-suggested-highlights']).toBeUndefined();
+    expect(submittedPayload.modelConfigs?.['gemini-4-hydrogen-fast']).toBeUndefined();
   });
 });
 

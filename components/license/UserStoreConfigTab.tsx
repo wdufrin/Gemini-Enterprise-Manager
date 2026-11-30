@@ -201,7 +201,7 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
   userStoreId,
   apiLicenseConfigs,
 }) => {
-  const { isGoogleInternal, isTrustedTester } = useProjectEnrollment();
+  const { isGoogleInternal } = useProjectEnrollment();
 
   // UserStore state
   const [isLoadingUserStore, setIsLoadingUserStore] = useState<boolean>(false);
@@ -380,7 +380,7 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
         'enableExpiredLicenseAutoUpdate',
       ];
 
-      if (isGoogleInternal || allowedGroups.length > 0 || tierRules.length > 0) {
+      if (isGoogleInternal) {
         payload.licenseAutoRegisterAllowedGroups = allowedGroups;
         payload.licenseAssignmentTierRules = tierRules;
         updateMask.push('licenseAutoRegisterAllowedGroups', 'licenseAssignmentTierRules');
@@ -622,7 +622,8 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
           </select>
         </div>
 
-        {/* GOOGLE_INTERNAL Group & Ordered Tier Rules */}
+        {/* GOOGLE_INTERNAL Group & Ordered Tier Rules — hidden for external Customer Tier projects */}
+        {isGoogleInternal && (
         <div className="pt-4 border-t border-gray-700 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -632,11 +633,6 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
               <span className="px-2 py-0.5 rounded bg-purple-900/50 border border-purple-700 text-[11px] font-mono text-purple-200">
                 GOOGLE_INTERNAL
               </span>
-              {!isGoogleInternal && !isTrustedTester && (
-                <span className="text-[11px] text-amber-300">
-                  (Requires GOOGLE_INTERNAL project allowlist on v1alpha)
-                </span>
-              )}
             </div>
             <button
               type="button"
@@ -804,6 +800,7 @@ export const UserStoreConfigTab: React.FC<UserStoreConfigTabProps> = ({
             </div>
           )}
         </div>
+        )}
       </section>
 
       {/* Section 2: ProjectOverageConfig — Per-Tier PAYG Above-Quota Policy */}

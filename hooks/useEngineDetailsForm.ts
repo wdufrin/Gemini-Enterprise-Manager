@@ -42,6 +42,7 @@ import {
     validateControlsState,
 } from '../components/assistants/engine-details/engineControls';
 import { getCachedProjectEnrollment } from '../services/api/project';
+import { useProjectEnrollment } from '../context/ProjectEnrollmentContext';
 import { isGoogleInternalEngineField } from '../services/api/discovery/engineFieldVisibility';
 
 const BASIC_EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
@@ -133,8 +134,15 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
     const engineControlErrors = useMemo(() => validateControlsState(engineControls), [engineControls]);
 
     /** true = enrolled, false = probed and NOT enrolled, null = not probed yet (unknown). */
+    const { enrollment: contextEnrollment } = useProjectEnrollment();
     const cachedEnrollment = getCachedProjectEnrollment(config.projectId);
-    const googleInternalEnrollment: boolean | null = cachedEnrollment ? Boolean(cachedEnrollment.googleInternal) : null;
+    const resolvedEnrollment =
+        contextEnrollment && contextEnrollment.projectId === config.projectId
+            ? contextEnrollment
+            : cachedEnrollment ?? contextEnrollment;
+    const googleInternalEnrollment: boolean | null = resolvedEnrollment
+        ? Boolean(resolvedEnrollment.googleInternal)
+        : null;
 
     const allDynamicFeatures = useMemo(() => {
         const result: FeatureDefinition[] = [...FEATURE_DEFS];
@@ -804,6 +812,11 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             const legacyDisableSet = new Set<string>(LEGACY_DISABLE_FEATURE_KEYS);
 
             allDynamicFeatures.forEach(f => {
+                // Never inject or mutate INTERNAL catalog feature flags on verified non-GOOGLE_INTERNAL customer projects.
+                if (googleInternalEnrollment === false && f.visibility === 'INTERNAL' && !f.isCustom) {
+                    return;
+                }
+
                 const isEnabled = f.key === 'sobi' && isSobiLocked ? true : Boolean(features[f.key]);
                 let apiState: string;
                 if (f.isInverted) {
@@ -888,8 +901,16 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
 
             const newModelConfigsMap: Record<string, string> = { ...engine.modelConfigs };
             let modelsChanged = false;
+            const internalModelIdSet = new Set(
+                dynamicModels
+                    .filter(m => (m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA')) === 'INTERNAL')
+                    .map(m => m.id),
+            );
 
             Object.entries(modelConfigs).forEach(([key, isEnabled]) => {
+                if (googleInternalEnrollment === false && internalModelIdSet.has(key)) {
+                    return;
+                }
                 const newState = isEnabled ? 'MODEL_ENABLED' : 'MODEL_DISABLED';
                 if (newModelConfigsMap[key] !== newState) {
                     newModelConfigsMap[key] = newState;
