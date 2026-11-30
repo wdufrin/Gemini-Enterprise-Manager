@@ -443,10 +443,22 @@ export interface Authorization {
   serverClientId?: string;
 }
 
+export interface ReasoningEnginePscInterfaceConfig {
+  networkAttachment?: string;
+  dnsPeeringConfigs?: Array<{
+    domain?: string;
+    targetProject?: string;
+    targetNetwork?: string;
+  }>;
+}
+
 export interface ReasoningEngine {
   name: string;
   displayName: string;
   sessionCount?: number;
+  encryptionSpec?: {
+    kmsKeyName?: string;
+  };
   spec?: {
     packageSpec?: {
       pickleObjectGcsUri?: string;
@@ -456,8 +468,10 @@ export interface ReasoningEngine {
     };
     deploymentSpec?: {
       env?: EnvVar[];
+      pscInterfaceConfig?: ReasoningEnginePscInterfaceConfig;
     };
     agentFramework?: string;
+    serviceAccount?: string;
   };
   createTime?: string;
   updateTime?: string;
@@ -948,18 +962,179 @@ export interface ServiceTemplate {
     scaling?: Record<string, unknown>;
 }
 
+export interface CloudRunVpcAccess {
+    connector?: string;
+    egress?: string;
+    networkInterfaces?: Array<{
+        network?: string;
+        subnetwork?: string;
+        tags?: string[];
+    }>;
+}
+
 export interface CloudRunService {
     name: string;
     uri: string;
     location: string;
+    ingress?: string;
     labels?: Record<string, string>;
     createTime: string;
     updateTime: string;
-    template?: ServiceTemplate;
+    template?: ServiceTemplate & {
+        vpcAccess?: CloudRunVpcAccess;
+        encryptionKey?: string;
+        serviceAccount?: string;
+    };
 }
 
-// --- Compute Resources ---
-export interface GlobalForwardingRule { name: string; IPAddress: string; target: string; creationTimestamp: string; description?: string; }
+// --- Compute & Security Networking Resources ---
+export interface GlobalForwardingRule {
+    name: string;
+    selfLink?: string;
+    IPAddress: string;
+    target: string;
+    network?: string;
+    subnetwork?: string;
+    region?: string;
+    loadBalancingScheme?: string;
+    pscConnectionId?: string;
+    pscConnectionStatus?: string;
+    creationTimestamp: string;
+    description?: string;
+}
+
+export interface NetworkAttachment {
+    name: string;
+    selfLink?: string;
+    region?: string;
+    network?: string;
+    subnetworks?: string[];
+    connectionPreference?: string;
+    connectionEndpoints?: Array<{
+        status?: string;
+        projectIdOrNum?: string;
+        subnetwork?: string;
+        ipAddress?: string;
+    }>;
+    description?: string;
+    creationTimestamp?: string;
+}
+
+export interface CloudArmorSecurityPolicy {
+    name: string;
+    selfLink?: string;
+    type?: string;
+    description?: string;
+    rules?: Array<{
+        priority?: number;
+        action?: string;
+        description?: string;
+    }>;
+    creationTimestamp?: string;
+}
+
+export interface AgentGatewayResource {
+    name: string;
+    description?: string;
+    createTime?: string;
+    updateTime?: string;
+    protocols?: string[];
+    networkConfig?: {
+        egress?: Record<string, unknown>;
+        dnsPeeringConfig?: {
+            domains?: string[];
+            targetProject?: string;
+            targetNetwork?: string;
+        };
+        [key: string]: unknown;
+    };
+    googleManaged?: Record<string, unknown>;
+    selfManaged?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+
+export interface AuthzPolicyResource {
+    name: string;
+    description?: string;
+    action?: string;
+    target?: {
+        loadBalancingScheme?: string;
+        resources?: string[];
+    };
+    httpRules?: unknown[];
+    createTime?: string;
+    updateTime?: string;
+    [key: string]: unknown;
+}
+
+export interface VpcScPerimeterConfig {
+    resources?: string[];
+    restrictedServices?: string[];
+    accessLevels?: string[];
+    vpcAccessibleServices?: {
+        enableRestriction?: boolean;
+        allowedServices?: string[];
+    };
+    ingressPolicies?: unknown[];
+    egressPolicies?: unknown[];
+}
+
+export interface VpcScPerimeter {
+    name: string;
+    title?: string;
+    description?: string;
+    perimeterType?: string;
+    useExplicitDryRunSpec?: boolean;
+    status?: VpcScPerimeterConfig;
+    spec?: VpcScPerimeterConfig;
+}
+
+export interface RegistryMcpServer {
+    name: string;
+    displayName?: string;
+    description?: string;
+    mcpServerId?: string;
+    interfaces?: Array<{
+        url?: string;
+        protocolBinding?: string;
+    }>;
+    tools?: Array<{
+        name?: string;
+        description?: string;
+    }>;
+    createTime?: string;
+    updateTime?: string;
+    [key: string]: unknown;
+}
+
+export interface RegistryAgent {
+    name: string;
+    displayName?: string;
+    description?: string;
+    agentId?: string;
+    version?: string;
+    protocols?: Array<{
+        type?: string;
+        interfaces?: Array<{ url?: string; protocolBinding?: string }>;
+    }>;
+    createTime?: string;
+    updateTime?: string;
+    [key: string]: unknown;
+}
+
+export interface RegistryEndpoint {
+    name: string;
+    displayName?: string;
+    description?: string;
+    endpointId?: string;
+    interfaces?: Array<{
+        url?: string;
+        protocolBinding?: string;
+    }>;
+    createTime?: string;
+    updateTime?: string;
+    [key: string]: unknown;
+}
 
 export interface ManagedSslCertificate {
     name: string;
@@ -1112,16 +1287,93 @@ export interface ListResourcesResponse<T = unknown> {
 }
 
 // Architecture Graph Types
-export type NodeType = 'Project' | 'Location' | 'Collection' | 'Engine' | 'Assistant' | 'Agent' | 'ReasoningEngine' | 'DataStore' | 'Authorization' | 'CloudRunService';
+export type NodeType =
+  | 'Project'
+  | 'Location'
+  | 'Collection'
+  | 'DomainBox'
+  | 'Cluster'
+  | 'IdentityProvider'
+  | 'LicensePool'
+  | 'VanityDomain'
+  | 'DnsZone'
+  | 'VpcScPerimeter'
+  | 'VpcNetwork'
+  | 'NetworkAttachment'
+  | 'PscEndpoint'
+  | 'CloudArmorPolicy'
+  | 'AuthzPolicy'
+  | 'Engine'
+  | 'Assistant'
+  | 'Agent'
+  | 'Skill'
+  | 'RegistrySkill'
+  | 'RegistryMcpServer'
+  | 'RegistryAgent'
+  | 'RegistryEndpoint'
+  | 'ReasoningEngine'
+  | 'DataStore'
+  | 'DataConnector'
+  | 'Authorization'
+  | 'CloudRunService'
+  | 'ModelArmorTemplate'
+  | 'CmekKey'
+  | 'AgentGateway'
+  | 'TelemetrySink'
+  | 'ExternalTarget';
+
+export type GraphEdgeRelation =
+  | 'contains'
+  | 'invokes'
+  | 'grounded_by'
+  | 'authenticates'
+  | 'guarded_by'
+  | 'uses_skill'
+  | 'entitled_by'
+  | 'logs_to'
+  | 'cross_region'
+  | 'broken';
 
 export interface GraphNode {
   id: string; // full resource name
   type: NodeType;
   label: string; // short display name
   data: unknown; // full resource object
+  location?: string;
+  subtype?: string;
+  badges?: string[];
+  status?: 'healthy' | 'warning' | 'error' | 'orphan';
 }
 
-export interface GraphEdge { id: string; source: string; target: string; }
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  relation?: GraphEdgeRelation;
+  label?: string;
+}
+
+export interface ArchitectureFinding {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  category:
+    | 'unprotected_assistant'
+    | 'broken_link'
+    | 'cross_region_drift'
+    | 'orphan_resource'
+    | 'public_runtime'
+    | 'vpc_sc_gap'
+    | 'missing_cmek'
+    | 'ungoverned_egress';
+  title: string;
+  detail: string;
+  nodeIds: string[];
+}
+
+export interface ArchitectureScanWarning {
+  scope: string;
+  message: string;
+}
 
 // Chat History Types
 export interface DiscoverySession {

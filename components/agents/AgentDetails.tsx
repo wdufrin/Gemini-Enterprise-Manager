@@ -38,6 +38,7 @@ import {
 } from '../assistants/engine-details/modelsCatalog';
 import { useToast } from '../../context/ToastContext';
 import { toErrorMessage } from '../../utils/errors';
+import { isSkillAgentResource } from '../../utils/skillExportUtils';
 import ConfirmationModal from '../ConfirmationModal';
 import { Tabs } from '../common/Tabs';
 
@@ -1165,7 +1166,7 @@ const AgentDetails: React.FC<AgentDetailsProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    {onTestAgent && currentAgent.agentType !== 'SKILL' && (
+                    {onTestAgent && !isSkillAgentResource(currentAgent) && (
                         <button
                             type="button"
                             onClick={() => onTestAgent(currentAgent)}

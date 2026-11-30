@@ -17,7 +17,16 @@
 import { assertValidGcpResourceName, isValidGcpResourceName } from "../shellSafety";
 import { gapiRequest } from "./core";
 import { createCloudBuild } from "./cloudBuild";
-import { GlobalForwardingRule, ManagedSslCertificate } from "../../types";
+import { toErrorMessage } from "../../utils/errors";
+import {
+  GlobalForwardingRule,
+  ManagedSslCertificate,
+  NetworkAttachment,
+  CloudArmorSecurityPolicy,
+  AgentGatewayResource,
+  AuthzPolicyResource,
+  VpcScPerimeter,
+} from "../../types";
 
 export interface VpcNetwork {
   name: string;
@@ -91,6 +100,182 @@ export const listDnsZones = async (
     undefined,
     suppressErrorLog,
   );
+};
+
+export const listNetworkAttachments = async (
+  projectId: string,
+  suppressErrorLog = true,
+): Promise<{ items?: Record<string, { networkAttachments?: NetworkAttachment[] }> }> => {
+  return gapiRequest<{ items?: Record<string, { networkAttachments?: NetworkAttachment[] }> }>(
+    `https://compute.googleapis.com/compute/v1/projects/${projectId}/aggregated/networkAttachments`,
+    "GET",
+    projectId,
+    undefined,
+    undefined,
+    undefined,
+    suppressErrorLog,
+  );
+};
+
+export const listSecurityPolicies = async (
+  projectId: string,
+  suppressErrorLog = true,
+): Promise<{ items?: CloudArmorSecurityPolicy[] }> => {
+  return gapiRequest<{ items?: CloudArmorSecurityPolicy[] }>(
+    `https://compute.googleapis.com/compute/v1/projects/${projectId}/global/securityPolicies`,
+    "GET",
+    projectId,
+    undefined,
+    undefined,
+    undefined,
+    suppressErrorLog,
+  );
+};
+
+export const listAgentGateways = async (
+  projectId: string,
+  location: string = "-",
+  suppressErrorLog = true,
+): Promise<{ agentGateways?: AgentGatewayResource[]; unreachable?: string[] }> => {
+  return gapiRequest<{ agentGateways?: AgentGatewayResource[]; unreachable?: string[] }>(
+    `https://networkservices.googleapis.com/v1/projects/${projectId}/locations/${location}/agentGateways`,
+    "GET",
+    projectId,
+    undefined,
+    undefined,
+    undefined,
+    suppressErrorLog,
+  );
+};
+
+export const listAuthzPolicies = async (
+  projectId: string,
+  location: string = "-",
+  suppressErrorLog = true,
+): Promise<{ authzPolicies?: AuthzPolicyResource[]; unreachable?: string[] }> => {
+  return gapiRequest<{ authzPolicies?: AuthzPolicyResource[]; unreachable?: string[] }>(
+    `https://networksecurity.googleapis.com/v1/projects/${projectId}/locations/${location}/authzPolicies`,
+    "GET",
+    projectId,
+    undefined,
+    undefined,
+    undefined,
+    suppressErrorLog,
+  );
+};
+
+export interface VpcScDiscoveryResult {
+  perimeters: VpcScPerimeter[];
+  orgId?: string;
+  accessDeniedReason?: string;
+}
+
+/**
+ * Walks Cloud Resource Manager project/folder ancestry to locate the parent Organization,
+ * then lists Access Context Manager Service Perimeters containing `projects/{projectNumber}`.
+ * Never fabricates compliance: if Org-level IAM is unavailable, returns `accessDeniedReason`.
+ */
+export const discoverVpcScPerimetersForProject = async (
+  projectNumber: string,
+): Promise<VpcScDiscoveryResult> => {
+  let orgId: string | undefined;
+  try {
+    let parent: string | undefined;
+    const projectRes = await gapiRequest<{ parent?: string }>(
+      `https://cloudresourcemanager.googleapis.com/v3/projects/${encodeURIComponent(projectNumber)}`,
+      "GET",
+      projectNumber,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    parent = projectRes?.parent;
+
+    // Walk up to 10 folder levels to find organizations/{orgId}
+    for (let depth = 0; depth < 10 && parent; depth++) {
+      if (parent.startsWith("organizations/")) {
+        orgId = parent.slice("organizations/".length);
+        break;
+      }
+      if (parent.startsWith("folders/")) {
+        const folderRes = await gapiRequest<{ parent?: string }>(
+          `https://cloudresourcemanager.googleapis.com/v3/${parent}`,
+          "GET",
+          projectNumber,
+          undefined,
+          undefined,
+          undefined,
+          true,
+        );
+        parent = folderRes?.parent;
+      } else {
+        break;
+      }
+    }
+  } catch (err: unknown) {
+    return {
+      perimeters: [],
+      accessDeniedReason: `Could not resolve Organization ancestry for VPC-SC lookup (${toErrorMessage(err)}).`,
+    };
+  }
+
+  if (!orgId) {
+    return {
+      perimeters: [],
+      accessDeniedReason: "Project has no Organization parent (VPC-SC requires a GCP Organization).",
+    };
+  }
+
+  try {
+    const policiesRes = await gapiRequest<{ accessPolicies?: Array<{ name?: string }> }>(
+      `https://accesscontextmanager.googleapis.com/v1/accessPolicies?parent=${encodeURIComponent(`organizations/${orgId}`)}`,
+      "GET",
+      projectNumber,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const accessPolicies = policiesRes?.accessPolicies || [];
+    if (accessPolicies.length === 0) {
+      return { perimeters: [], orgId };
+    }
+
+    const projectResourceKey = `projects/${projectNumber}`;
+    const matched: VpcScPerimeter[] = [];
+
+    for (const policy of accessPolicies) {
+      if (!policy.name) continue;
+      let pageToken: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const url = pageToken
+          ? `https://accesscontextmanager.googleapis.com/v1/${policy.name}/servicePerimeters?pageSize=100&pageToken=${encodeURIComponent(pageToken)}`
+          : `https://accesscontextmanager.googleapis.com/v1/${policy.name}/servicePerimeters?pageSize=100`;
+        const perimRes = await gapiRequest<{
+          servicePerimeters?: VpcScPerimeter[];
+          nextPageToken?: string;
+        }>(url, "GET", projectNumber, undefined, undefined, undefined, true);
+        for (const perim of perimRes?.servicePerimeters || []) {
+          const inStatus = perim.status?.resources?.includes(projectResourceKey);
+          const inSpec = perim.spec?.resources?.includes(projectResourceKey);
+          if (inStatus || inSpec) {
+            matched.push(perim);
+          }
+        }
+        if (!perimRes?.nextPageToken) break;
+        pageToken = perimRes.nextPageToken;
+      }
+    }
+
+    return { perimeters: matched, orgId };
+  } catch (err: unknown) {
+    return {
+      perimeters: [],
+      orgId,
+      accessDeniedReason: `Org-level Access Context Manager permission required to inspect VPC-SC perimeters (${toErrorMessage(err)}).`,
+    };
+  }
 };
 
 export const deleteVanityUrl = async (

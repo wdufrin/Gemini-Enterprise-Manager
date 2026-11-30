@@ -19,6 +19,7 @@ import { Agent, Config, SortableAgentKey, SortConfig } from '../../types';
 import * as api from '../../services/apiService';
 import { runBigQueryQuery } from '../../services/api/bigquery';
 import { toErrorMessage } from '../../utils/errors';
+import { isSkillAgentResource } from '../../utils/skillExportUtils';
 import ExportAgentRegistryModal from './ExportAgentRegistryModal';
 
 export interface AgentAdoptionMetric {
@@ -1273,7 +1274,7 @@ const AgentList: React.FC<AgentListProps> = ({
                                         <span className="text-xs text-gray-400 italic">Deleting...</span>
                                     ) : (
                                         <>
-                                            {onTestAgent && agent.agentType !== 'SKILL' && (
+                                            {onTestAgent && !isSkillAgentResource(agent) && (
                                                 <button
                                                     type="button"
                                                     onClick={() => onTestAgent(agent)}

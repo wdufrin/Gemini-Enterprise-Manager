@@ -111,14 +111,55 @@ export const ArchitectureMatrixTable: React.FC<ArchitectureMatrixTableProps> = (
 
   const getTypeBadgeColor = (type: string) => {
     switch (type) {
+      case 'Engine':
+        return 'bg-violet-900/50 text-violet-300 border-violet-700/50';
+      case 'Assistant':
+        return 'bg-orange-900/50 text-orange-300 border-orange-700/50';
       case 'Agent':
-        return 'bg-purple-900/50 text-purple-300 border-purple-700/50';
+        return 'bg-pink-900/50 text-pink-300 border-pink-700/50';
+      case 'Skill':
+        return 'bg-fuchsia-900/50 text-fuchsia-300 border-fuchsia-700/50';
       case 'ReasoningEngine':
-        return 'bg-blue-900/50 text-blue-300 border-blue-700/50';
+        return 'bg-red-900/50 text-red-300 border-red-700/50';
       case 'DataStore':
-        return 'bg-emerald-900/50 text-emerald-300 border-emerald-700/50';
+        return 'bg-cyan-900/50 text-cyan-300 border-cyan-700/50';
+      case 'DataConnector':
+        return 'bg-sky-900/50 text-sky-300 border-sky-700/50';
       case 'CloudRunService':
+        return 'bg-teal-900/50 text-teal-300 border-teal-700/50';
+      case 'Authorization':
         return 'bg-amber-900/50 text-amber-300 border-amber-700/50';
+      case 'ModelArmorTemplate':
+        return 'bg-purple-900/50 text-purple-300 border-purple-700/50';
+      case 'IdentityProvider':
+        return 'bg-yellow-900/50 text-yellow-300 border-yellow-700/50';
+      case 'LicensePool':
+        return 'bg-cyan-900/50 text-cyan-200 border-cyan-700/50';
+      case 'VanityDomain':
+      case 'TelemetrySink':
+      case 'RegistryEndpoint':
+        return 'bg-indigo-900/50 text-indigo-300 border-indigo-700/50';
+      case 'CmekKey':
+      case 'VpcScPerimeter':
+        return 'bg-emerald-900/50 text-emerald-300 border-emerald-700/50';
+      case 'AgentGateway':
+      case 'VpcNetwork':
+        return 'bg-blue-900/50 text-blue-300 border-blue-700/50';
+      case 'NetworkAttachment':
+      case 'PscEndpoint':
+      case 'DnsZone':
+        return 'bg-sky-900/50 text-sky-200 border-sky-700/50';
+      case 'CloudArmorPolicy':
+        return 'bg-amber-900/50 text-amber-200 border-amber-700/50';
+      case 'AuthzPolicy':
+      case 'RegistrySkill':
+        return 'bg-purple-900/50 text-purple-200 border-purple-700/50';
+      case 'RegistryMcpServer':
+        return 'bg-cyan-900/50 text-cyan-200 border-cyan-700/50';
+      case 'RegistryAgent':
+        return 'bg-pink-900/50 text-pink-200 border-pink-700/50';
+      case 'ExternalTarget':
+        return 'bg-rose-900/50 text-rose-300 border-rose-700/50';
       default:
         return 'bg-gray-800 text-gray-300 border-gray-700';
     }

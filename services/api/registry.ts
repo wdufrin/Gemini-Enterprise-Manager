@@ -25,6 +25,9 @@ import {
   ListRegistrySkillsResponse,
   ListRegistrySkillRevisionsResponse,
   ListRegistryFindingsResponse,
+  RegistryMcpServer,
+  RegistryAgent,
+  RegistryEndpoint,
 } from "../../types";
 import {
   buildSkillMarkdownDocument,
@@ -662,4 +665,76 @@ export const scanSkillMarkdownViaRegistry = async (
     findings,
     cleanedUp,
   };
+};
+
+export const listRegistryMcpServers = async (config: Config): Promise<RegistryMcpServer[]> => {
+  const { projectId, appLocation = "global" } = config;
+  const baseUrl = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/projects/${projectId}/locations/${appLocation}/mcpServers`;
+  const allServers: RegistryMcpServer[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 10; page++) {
+    const url = pageToken
+      ? `${baseUrl}?pageToken=${encodeURIComponent(pageToken)}`
+      : baseUrl;
+    const response = await gapiRequest<{
+      mcpServers?: RegistryMcpServer[];
+      nextPageToken?: string;
+    }>(url, "GET", projectId, undefined, undefined, undefined, true);
+    if (Array.isArray(response?.mcpServers)) {
+      allServers.push(...response.mcpServers);
+    }
+    if (!response?.nextPageToken) break;
+    pageToken = response.nextPageToken;
+  }
+
+  return allServers;
+};
+
+export const listRegistryAgents = async (config: Config): Promise<RegistryAgent[]> => {
+  const { projectId, appLocation = "global" } = config;
+  const baseUrl = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/projects/${projectId}/locations/${appLocation}/agents`;
+  const allAgents: RegistryAgent[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 10; page++) {
+    const url = pageToken
+      ? `${baseUrl}?pageToken=${encodeURIComponent(pageToken)}`
+      : baseUrl;
+    const response = await gapiRequest<{
+      agents?: RegistryAgent[];
+      nextPageToken?: string;
+    }>(url, "GET", projectId, undefined, undefined, undefined, true);
+    if (Array.isArray(response?.agents)) {
+      allAgents.push(...response.agents);
+    }
+    if (!response?.nextPageToken) break;
+    pageToken = response.nextPageToken;
+  }
+
+  return allAgents;
+};
+
+export const listRegistryEndpoints = async (config: Config): Promise<RegistryEndpoint[]> => {
+  const { projectId, appLocation = "global" } = config;
+  const baseUrl = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/projects/${projectId}/locations/${appLocation}/endpoints`;
+  const allEndpoints: RegistryEndpoint[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 10; page++) {
+    const url = pageToken
+      ? `${baseUrl}?pageToken=${encodeURIComponent(pageToken)}`
+      : baseUrl;
+    const response = await gapiRequest<{
+      endpoints?: RegistryEndpoint[];
+      nextPageToken?: string;
+    }>(url, "GET", projectId, undefined, undefined, undefined, true);
+    if (Array.isArray(response?.endpoints)) {
+      allEndpoints.push(...response.endpoints);
+    }
+    if (!response?.nextPageToken) break;
+    pageToken = response.nextPageToken;
+  }
+
+  return allEndpoints;
 };

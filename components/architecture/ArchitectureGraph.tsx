@@ -14,222 +14,387 @@
  * limitations under the License.
  */
 
-
 import React, { useMemo, useCallback, useEffect } from 'react';
-import ReactFlow, { 
-    Background, 
-    Controls, 
-    MiniMap, 
-    Node as FlowNode, 
-    Edge as FlowEdge,
-    MarkerType,
-    useNodesState,
-    useEdgesState,
-    ConnectionLineType,
-    BackgroundVariant,
-    ReactFlowProvider,
-    useReactFlow
+import ReactFlow, {
+  Background,
+  Controls,
+  MiniMap,
+  Node as FlowNode,
+  Edge as FlowEdge,
+  MarkerType,
+  useNodesState,
+  useEdgesState,
+  ConnectionLineType,
+  BackgroundVariant,
+  ReactFlowProvider,
+  useReactFlow,
+  useStore,
 } from 'reactflow';
-import CustomNode from './Node';
+import CustomNode, { ArchitectureNodeData } from './Node';
 import { GraphNode, GraphEdge, NodeType } from '../../types';
+import {
+  ArchitectureDomainKey,
+  ClusterNodeData,
+  computeHierarchicalLayout,
+  DomainBoxData,
+  EDGE_RELATION_STYLES,
+  LayoutDirection,
+} from './architectureUtils';
 
 interface ArchitectureGraphProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   onNodeClick: (nodeId: string) => void;
+  onExpandDomain?: (domainKey: ArchitectureDomainKey) => void;
+  onDrillDomain?: (domainKey: ArchitectureDomainKey) => void;
+  onToggleCluster?: (clusterId: string) => void;
+  onFocusEngine?: (engineId: string) => void;
   selectedNodeId: string | null;
   highlightedNodeIds: Set<string> | null;
   highlightedEdgeIds: Set<string> | null;
   onNodeHover: (nodeId: string | null) => void;
   visibleNodeIds?: Set<string> | null;
   isFullScreen?: boolean;
+  direction?: LayoutDirection;
 }
 
-// Order defines the Y-axis layers
-const NODE_TYPE_ORDER: NodeType[] = [
-    'Project', 
-    'Location', 
-    'Collection', 
-    'Engine', 
-    'Assistant', 
-    'Agent', 
-    'ReasoningEngine', 
-    'CloudRunService',
-    'DataStore', 
-    'Authorization'
-];
-
-// Register custom node type
 const nodeTypes = {
-    custom: CustomNode,
+  custom: CustomNode,
+};
+
+const MINIMAP_COLORS: Record<NodeType, string> = {
+  Project: '#3b82f6',
+  Location: '#10b981',
+  Collection: '#6b7280',
+  DomainBox: '#6366f1',
+  Cluster: '#38bdf8',
+  IdentityProvider: '#eab308',
+  LicensePool: '#22d3ee',
+  VanityDomain: '#818cf8',
+  DnsZone: '#38bdf8',
+  VpcScPerimeter: '#34d399',
+  VpcNetwork: '#60a5fa',
+  NetworkAttachment: '#22d3ee',
+  PscEndpoint: '#0ea5e9',
+  CloudArmorPolicy: '#fbbf24',
+  AuthzPolicy: '#c084fc',
+  Engine: '#8b5cf6',
+  Assistant: '#f97316',
+  Agent: '#ec4899',
+  Skill: '#d946ef',
+  RegistrySkill: '#c084fc',
+  RegistryMcpServer: '#22d3ee',
+  RegistryAgent: '#f472b6',
+  RegistryEndpoint: '#818cf8',
+  ReasoningEngine: '#ef4444',
+  DataStore: '#06b6d4',
+  DataConnector: '#0ea5e9',
+  Authorization: '#f59e0b',
+  CloudRunService: '#14b8a6',
+  ModelArmorTemplate: '#a855f7',
+  CmekKey: '#10b981',
+  AgentGateway: '#3b82f6',
+  TelemetrySink: '#6366f1',
+  ExternalTarget: '#f43f5e',
+};
+
+const ZoomLodBadge: React.FC = () => {
+  const zoom = useStore((s) => s.transform[2]);
+  const pct = Math.round(zoom * 100);
+  const label =
+    zoom < 0.48
+      ? 'Macro Zoom'
+      : zoom < 0.85
+      ? 'Standard Zoom'
+      : 'Detail Zoom';
+  return (
+    <div
+      data-testid="architecture-zoom-lod"
+      className="absolute bottom-3 left-14 z-10 pointer-events-none bg-gray-900/90 border border-gray-700 rounded-md px-2.5 py-1 text-[10px] font-mono text-gray-300 shadow"
+    >
+      {label} ({pct}%)
+    </div>
+  );
 };
 
 const ArchitectureGraphContent: React.FC<ArchitectureGraphProps> = ({
   nodes,
   edges,
   onNodeClick,
+  onExpandDomain,
+  onDrillDomain,
+  onToggleCluster,
+  onFocusEngine,
   selectedNodeId,
   highlightedNodeIds,
   highlightedEdgeIds,
   onNodeHover,
   visibleNodeIds,
-  isFullScreen
+  isFullScreen,
+  direction = 'LR',
 }) => {
-    const { fitView } = useReactFlow();
+  const { fitView } = useReactFlow();
 
-    // Process layout and convert to React Flow format
-    const { flowNodes, flowEdges } = useMemo(() => {
-        // Filter nodes and edges if visibility set is provided
-        let displayNodes = nodes;
-        let displayEdges = edges;
+  const { structuralNodes, structuralEdges, structureKey } = useMemo(() => {
+    let displayNodes = nodes;
+    let displayEdges = edges;
 
-        if (visibleNodeIds) {
-            displayNodes = nodes.filter(n => visibleNodeIds.has(n.id));
-            displayEdges = edges.filter(e => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target));
-        }
+    if (visibleNodeIds) {
+      displayNodes = nodes.filter((n) => visibleNodeIds.has(n.id));
+      displayEdges = edges.filter(
+        (e) => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target),
+      );
+    }
 
-        if (displayNodes.length === 0) return { flowNodes: [], flowEdges: [] };
+    if (displayNodes.length === 0) {
+      return { structuralNodes: [], structuralEdges: [], structureKey: '' };
+    }
 
-        // 1. Group by Type for Grid Layout
-        const nodesByType = new Map<NodeType, GraphNode[]>();
-        displayNodes.forEach(node => {
-            if (!nodesByType.has(node.type)) {
-                nodesByType.set(node.type, []);
-            }
-            nodesByType.get(node.type)!.push(node);
-        });
+    const inCounts = new Map<string, number>();
+    const outCounts = new Map<string, number>();
+    displayEdges.forEach((e) => {
+      outCounts.set(e.source, (outCounts.get(e.source) || 0) + 1);
+      inCounts.set(e.target, (inCounts.get(e.target) || 0) + 1);
+    });
 
-        // 2. Calculate Positions
-        // We will center the grid based on the max width row to make it look nicer
-        const X_GAP = 320;
-        const Y_GAP = 200;
-        
-        let maxRowWidth = 0;
-        NODE_TYPE_ORDER.forEach(type => {
-            const count = nodesByType.get(type)?.length || 0;
-            maxRowWidth = Math.max(maxRowWidth, count);
-        });
-
-        const calculatedNodes: FlowNode[] = [];
-
-        NODE_TYPE_ORDER.forEach((type, rowIndex) => {
-            const rowNodes = nodesByType.get(type) || [];
-            if (rowNodes.length === 0) return;
-
-            // Center this row relative to the max width
-            const rowWidth = rowNodes.length;
-            const startX = (maxRowWidth - rowWidth) * (X_GAP / 2);
-
-            rowNodes.forEach((node, colIndex) => {
-                const x = startX + (colIndex * X_GAP);
-                const y = rowIndex * Y_GAP;
-                
-                calculatedNodes.push({
-                    id: node.id,
-                    type: 'custom',
-                    position: { x, y },
-                    data: { 
-                        label: node.label, 
-                        type: node.type, 
-                        fullId: node.id,
-                        isDimmed: highlightedNodeIds ? !highlightedNodeIds.has(node.id) : false 
-                    },
-                    selected: node.id === selectedNodeId,
-                });
-            });
-        });
-
-        // 3. Create Edges
-        const calculatedEdges: FlowEdge[] = displayEdges.map(edge => ({
-            id: edge.id,
-            source: edge.source,
-            target: edge.target,
-            type: 'smoothstep',
-            animated: true,
-            style: { 
-                stroke: highlightedEdgeIds && highlightedEdgeIds.has(edge.id) ? '#60a5fa' : '#4b5563', 
-                strokeWidth: highlightedEdgeIds && highlightedEdgeIds.has(edge.id) ? 3 : 2,
-                opacity: highlightedEdgeIds ? (highlightedEdgeIds.has(edge.id) ? 1 : 0.2) : 1
-            },
-            markerEnd: {
-                type: MarkerType.ArrowClosed,
-                color: highlightedEdgeIds && highlightedEdgeIds.has(edge.id) ? '#60a5fa' : '#4b5563',
-            },
-        }));
-
-        return { flowNodes: calculatedNodes, flowEdges: calculatedEdges };
-    }, [nodes, edges, selectedNodeId, visibleNodeIds, highlightedNodeIds, highlightedEdgeIds]);
-
-    // Use internal state for interactivity
-    const [rfNodes, setNodes, onNodesChange] = useNodesState(flowNodes);
-    const [rfEdges, setEdges, onEdgesChange] = useEdgesState(flowEdges);
-
-    // Sync props with state when they change
-    useEffect(() => {
-        setNodes(flowNodes);
-        setEdges(flowEdges);
-    }, [flowNodes, flowEdges, setNodes, setEdges]);
-
-    // Create a stable identifier for the set of nodes currently displayed
-    const nodeSetIdentifier = useMemo(() => {
-        return flowNodes.map(n => n.id).sort().join(',');
-    }, [flowNodes]);
-
-    // Auto-Fit View when relevant data changes or view mode changes
-    useEffect(() => {
-        // Use a timeout + RAF sequence to ensure the DOM has fully updated 
-        // and ReactFlow has processed the new nodes before attempting to fit view.
-        const t = setTimeout(() => {
-            window.requestAnimationFrame(() => {
-                fitView({ padding: 0.2, duration: 800 });
-            });
-        }, 200); 
-        return () => clearTimeout(t);
-    }, [fitView, nodeSetIdentifier, selectedNodeId, isFullScreen]);
-
-    const handleNodeClick = useCallback((_: React.MouseEvent, node: FlowNode) => {
-        onNodeClick(node.id);
-    }, [onNodeClick]);
-
-    return (
-        <div className="w-full h-full bg-gray-900 rounded-lg overflow-hidden border border-gray-700">
-            <ReactFlow
-                nodes={rfNodes}
-                edges={rfEdges}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onNodeClick={handleNodeClick}
-                onNodeMouseEnter={(_, node) => onNodeHover(node.id)}
-                onNodeMouseLeave={() => onNodeHover(null)}
-                nodeTypes={nodeTypes}
-                connectionLineType={ConnectionLineType.SmoothStep}
-                fitView
-                minZoom={0.1}
-            >
-                <Background color="#374151" gap={20} variant={BackgroundVariant.Dots} />
-                <Controls className="!bg-gray-800 !border-gray-700 !fill-gray-300" />
-                <MiniMap 
-                    nodeColor={(n) => {
-                        const type = n.data.type as NodeType;
-                        switch(type) {
-                            case 'Project': return '#3b82f6';
-                            case 'Agent': return '#ec4899';
-                            case 'ReasoningEngine': return '#ef4444';
-                            case 'DataStore': return '#06b6d4';
-                            default: return '#4b5563';
-                        }
-                    }} 
-                    className="!bg-gray-800 !border-gray-700 !rounded-lg" 
-                />
-            </ReactFlow>
-        </div>
+    const positioned = computeHierarchicalLayout(
+      displayNodes,
+      displayEdges,
+      direction,
     );
+
+    const calcNodes: FlowNode<ArchitectureNodeData>[] = positioned.map((p) => ({
+      id: p.node.id,
+      type: 'custom',
+      position: { x: p.x, y: p.y },
+      data: {
+        label: p.node.label,
+        type: p.node.type,
+        fullId: p.node.id,
+        location: p.node.location,
+        subtype: p.node.subtype,
+        badges: p.node.badges,
+        status: p.node.status,
+        isDimmed: false,
+        direction,
+        inCount: inCounts.get(p.node.id) || 0,
+        outCount: outCounts.get(p.node.id) || 0,
+        domainData:
+          p.node.type === 'DomainBox'
+            ? (p.node.data as DomainBoxData)
+            : undefined,
+        clusterData:
+          p.node.type === 'Cluster'
+            ? (p.node.data as ClusterNodeData)
+            : undefined,
+        onExpandDomain,
+        onDrillDomain,
+        onToggleCluster,
+        onFocusEngine,
+      },
+      selected: false,
+    }));
+
+    const key = `${direction}|${calcNodes
+      .map((n) => n.id)
+      .sort()
+      .join(',')}`;
+
+    return {
+      structuralNodes: calcNodes,
+      structuralEdges: displayEdges,
+      structureKey: key,
+    };
+  }, [
+    nodes,
+    edges,
+    visibleNodeIds,
+    direction,
+    onExpandDomain,
+    onDrillDomain,
+    onToggleCluster,
+    onFocusEngine,
+  ]);
+
+  const [rfNodes, setNodes, onNodesChange] =
+    useNodesState<ArchitectureNodeData>(structuralNodes);
+  const [rfEdges, setEdges, onEdgesChange] = useEdgesState([]);
+
+  useEffect(() => {
+    setNodes(
+      structuralNodes.map((n) => ({
+        ...n,
+        selected: n.id === selectedNodeId,
+        data: {
+          ...n.data,
+          isDimmed: highlightedNodeIds ? !highlightedNodeIds.has(n.id) : false,
+        },
+      })),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [structuralNodes, setNodes]);
+
+  useEffect(() => {
+    setNodes((prev) =>
+      prev.map((n) => {
+        const nextDimmed = highlightedNodeIds
+          ? !highlightedNodeIds.has(n.id)
+          : false;
+        const nextSelected = n.id === selectedNodeId;
+        if (n.data.isDimmed === nextDimmed && n.selected === nextSelected) {
+          return n;
+        }
+        return {
+          ...n,
+          selected: nextSelected,
+          data: {
+            ...n.data,
+            isDimmed: nextDimmed,
+          },
+        };
+      }),
+    );
+  }, [highlightedNodeIds, selectedNodeId, setNodes]);
+
+  useEffect(() => {
+    const calcEdges: FlowEdge[] = structuralEdges.map((edge) => {
+      const relation = edge.relation || 'contains';
+      const relStyle = EDGE_RELATION_STYLES[relation] || EDGE_RELATION_STYLES.contains;
+      const isHighlighted = Boolean(
+        highlightedEdgeIds && highlightedEdgeIds.has(edge.id),
+      );
+      const isDimmed = Boolean(highlightedEdgeIds && !isHighlighted);
+      const stroke = isHighlighted ? '#60a5fa' : relStyle.stroke;
+      const isDomainLink =
+        edge.source.startsWith('domain:') || edge.target.startsWith('domain:');
+      const showLabel =
+        isDomainLink ||
+        isHighlighted ||
+        relation === 'broken' ||
+        relation === 'cross_region' ||
+        relation === 'guarded_by';
+
+      return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        type: 'smoothstep',
+        animated: isHighlighted || relation === 'broken' || relation === 'cross_region',
+        label: showLabel ? edge.label || relStyle.label : undefined,
+        labelStyle: {
+          fill: isHighlighted ? '#e2e8f0' : '#cbd5e1',
+          fontSize: 10,
+          fontWeight: 600,
+        },
+        labelBgStyle: {
+          fill: '#0f172a',
+          fillOpacity: 0.9,
+        },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
+        style: {
+          stroke,
+          strokeWidth: isHighlighted ? 2.8 : 1.8,
+          strokeDasharray: relStyle.dashed ? '6 4' : undefined,
+          opacity: isDimmed ? 0.15 : 0.92,
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: stroke,
+        },
+      };
+    });
+    setEdges(calcEdges);
+  }, [structuralEdges, highlightedEdgeIds, setEdges]);
+
+  useEffect(() => {
+    if (!structureKey) return;
+    const t = setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        fitView({ padding: 0.18, duration: 420, maxZoom: 1.0 });
+      });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [fitView, structureKey, isFullScreen]);
+
+  const handleNodeClick = useCallback(
+    (_: React.MouseEvent, node: FlowNode) => {
+      onNodeClick(node.id);
+    },
+    [onNodeClick],
+  );
+
+  const handleNodeDoubleClick = useCallback(
+    (_: React.MouseEvent, node: FlowNode<ArchitectureNodeData>) => {
+      if (node.data.type === 'DomainBox' && node.data.domainData && onDrillDomain) {
+        onDrillDomain(node.data.domainData.domainKey);
+      } else if (node.data.type === 'Cluster' && node.data.clusterData && onToggleCluster) {
+        onToggleCluster(node.data.clusterData.clusterId);
+      } else if (node.data.type === 'Engine' && onFocusEngine) {
+        onFocusEngine(node.id);
+      }
+    },
+    [onDrillDomain, onToggleCluster, onFocusEngine],
+  );
+
+  return (
+    <div className="w-full h-full bg-gray-950/90 rounded-lg overflow-hidden border border-gray-800 relative">
+      <style>{`
+        .gem-arch-flow .react-flow__controls-button {
+          background-color: #1f2937 !important;
+          border-bottom-color: #374151 !important;
+          color: #d1d5db !important;
+          fill: #d1d5db !important;
+        }
+        .gem-arch-flow .react-flow__controls-button:hover {
+          background-color: #374151 !important;
+          color: #ffffff !important;
+          fill: #ffffff !important;
+        }
+        .gem-arch-flow .react-flow__minimap {
+          background-color: #111827 !important;
+        }
+      `}</style>
+      <ReactFlow
+        className="gem-arch-flow"
+        nodes={rfNodes}
+        edges={rfEdges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onNodeClick={handleNodeClick}
+        onNodeDoubleClick={handleNodeDoubleClick}
+        onNodeMouseEnter={(_, node) => onNodeHover(node.id)}
+        onNodeMouseLeave={() => onNodeHover(null)}
+        nodeTypes={nodeTypes}
+        connectionLineType={ConnectionLineType.SmoothStep}
+        proOptions={{ hideAttribution: true }}
+        fitView
+        minZoom={0.15}
+        maxZoom={1.6}
+      >
+        <Background color="#1f2937" gap={24} variant={BackgroundVariant.Dots} />
+        <Controls
+          showInteractive={false}
+          className="!bg-gray-800 !border !border-gray-700 !rounded-lg !overflow-hidden !shadow-lg"
+        />
+        <ZoomLodBadge />
+        <MiniMap
+          maskColor="rgba(3, 7, 18, 0.72)"
+          nodeColor={(n) => {
+            const type = (n.data as ArchitectureNodeData | undefined)?.type;
+            return type ? MINIMAP_COLORS[type] || '#4b5563' : '#4b5563';
+          }}
+          className="!bg-gray-900 !border !border-gray-700 !rounded-lg !shadow-lg"
+        />
+      </ReactFlow>
+    </div>
+  );
 };
 
 const ArchitectureGraph: React.FC<ArchitectureGraphProps> = (props) => (
-    <ReactFlowProvider>
-        <ArchitectureGraphContent {...props} />
-    </ReactFlowProvider>
+  <ReactFlowProvider>
+    <ArchitectureGraphContent {...props} />
+  </ReactFlowProvider>
 );
 
 export default ArchitectureGraph;
