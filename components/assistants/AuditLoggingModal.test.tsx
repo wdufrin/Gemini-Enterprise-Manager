@@ -1,17 +1,19 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
-import AuditLoggingModal from './AuditLoggingModal';
+import AuditLoggingModal, { AUDIT_LOG_SINK_FILTER } from './AuditLoggingModal';
 import * as api from '../../services/apiService';
 import { AppEngine, Config } from '../../types';
 
 vi.mock('../../services/apiService', () => ({
   updateEngine: vi.fn(),
   listResources: vi.fn(),
+  getAgent: vi.fn(),
   bulkEnforceAgentsObservability: vi.fn(),
   listBuckets: vi.fn(),
   listBigQueryDatasets: vi.fn(),
   createBigQueryDataset: vi.fn(),
   createLoggingSink: vi.fn(),
+  updateLoggingSink: vi.fn(),
   getLoggingSink: vi.fn(),
   getDataset: vi.fn(),
   updateDatasetAccess: vi.fn(),
@@ -37,6 +39,11 @@ describe('AuditLoggingModal - Step 2 Observability & Child Agent Enforcement', (
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.getAgent).mockImplementation(async (name) => ({
+      name,
+      displayName: 'Hydrated Agent',
+      observabilityConfig: { observabilityEnabled: false },
+    }));
   });
 
   it('navigates to Step 2 and displays Telemetry Coverage Scope Notice', () => {
@@ -236,5 +243,189 @@ describe('AuditLoggingModal - Step 2 Observability & Child Agent Enforcement', (
       expect(api.updateEngine).not.toHaveBeenCalled();
       expect(api.bulkEnforceAgentsObservability).not.toHaveBeenCalled();
     }
+  });
+
+  it('hydrates child agents via getAgent, spreads existing engine observabilityConfig, and reports bulk enforcement failures honestly', async () => {
+    const engineWithExtraField: AppEngine = {
+      ...mockEngine,
+      observabilityConfig: {
+        observabilityEnabled: false,
+        sensitiveLoggingEnabled: false,
+        customRetentionDays: 90,
+      } as AppEngine['observabilityConfig'],
+    };
+
+    vi.mocked(api.updateEngine).mockResolvedValue({
+      ...engineWithExtraField,
+      observabilityConfig: {
+        observabilityEnabled: true,
+        sensitiveLoggingEnabled: false,
+        customRetentionDays: 90,
+      } as AppEngine['observabilityConfig'],
+    });
+    vi.mocked(api.listResources).mockResolvedValue({
+      agents: [{ name: 'projects/test-project/.../agents/bot-1', displayName: 'Bot 1' }],
+    });
+    vi.mocked(api.getAgent).mockResolvedValue({
+      name: 'projects/test-project/.../agents/bot-1',
+      displayName: 'Bot 1',
+      observabilityConfig: { observabilityEnabled: false, artifactGcsBucket: 'gs://existing-bucket' },
+    });
+    vi.mocked(api.bulkEnforceAgentsObservability).mockResolvedValue({
+      total: 1,
+      updated: 0,
+      alreadyCompliant: 0,
+      failed: 1,
+      legacyAuthCount: 1,
+      errors: ['Bot 1: Legacy authorizations schema blocked update'],
+    });
+
+    render(
+      <AuditLoggingModal
+        isOpen={true}
+        onClose={vi.fn()}
+        config={mockConfig}
+        engine={engineWithExtraField}
+        onUpdateSuccess={vi.fn()}
+        projectNumber="123456"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    fireEvent.click(screen.getByLabelText(/Enable App-Level Usage Audit Logging/i));
+    fireEvent.click(screen.getByRole('button', { name: /Apply Configuration/i }));
+
+    await waitFor(() => {
+      expect(api.updateEngine).toHaveBeenCalledWith(
+        engineWithExtraField.name,
+        {
+          observabilityConfig: expect.objectContaining({
+            observabilityEnabled: true,
+            sensitiveLoggingEnabled: false,
+            customRetentionDays: 90,
+          }),
+        },
+        ['observabilityConfig'],
+        mockConfig,
+      );
+      expect(api.getAgent).toHaveBeenCalledWith('projects/test-project/.../agents/bot-1', mockConfig);
+      expect(api.bulkEnforceAgentsObservability).toHaveBeenCalledWith(
+        [
+          expect.objectContaining({
+            observabilityConfig: expect.objectContaining({ artifactGcsBucket: 'gs://existing-bucket' }),
+          }),
+        ],
+        mockConfig,
+        expect.anything(),
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/failed for 1 of 1 child agent/i);
+      expect(screen.getByRole('alert')).toHaveTextContent(/Legacy authorizations schema blocked update/i);
+    });
+  });
+
+  it('uses DRZ BigQuery region (europe-west2, not EU), project-number-safe filter, updates stale 409 sinks, checks WRITER role, and guards empty writerIdentity', async () => {
+    const ukEngine: AppEngine = {
+      name: 'projects/123456/locations/europe-west2/collections/default_collection/engines/uk-eng',
+      displayName: 'UK Engine',
+      observabilityConfig: { observabilityEnabled: true },
+    };
+    const ukConfig: Config = { ...mockConfig, projectId: '123456', appLocation: 'europe-west2' };
+
+    vi.mocked(api.listBigQueryDatasets).mockResolvedValue({ datasets: [] });
+    vi.mocked(api.createBigQueryDataset).mockResolvedValue({} as never);
+    vi.mocked(api.createLoggingSink).mockRejectedValue({ status: 409, message: 'Sink already exists' });
+    vi.mocked(api.getLoggingSink).mockResolvedValue({
+      name: 'gemini_enterprise_user_audit_logs',
+      destination: 'bigquery.googleapis.com/projects/123456/datasets/old_dataset',
+      filter: 'logName="old-filter"',
+      writerIdentity: 'serviceAccount:sink-sa@gcp-sa-logging.iam.gserviceaccount.com',
+    });
+    vi.mocked(api.updateLoggingSink).mockResolvedValue({
+      name: 'gemini_enterprise_user_audit_logs',
+      destination: 'bigquery.googleapis.com/projects/123456/datasets/agentspace_audit_logs',
+      filter: AUDIT_LOG_SINK_FILTER,
+      writerIdentity: 'serviceAccount:sink-sa@gcp-sa-logging.iam.gserviceaccount.com',
+    });
+    // Existing access has READER only — must NOT count as WRITER!
+    vi.mocked(api.getDataset).mockResolvedValue({
+      access: [{ role: 'READER', userByEmail: 'sink-sa@gcp-sa-logging.iam.gserviceaccount.com' }],
+    } as never);
+    vi.mocked(api.updateDatasetAccess).mockResolvedValue({} as never);
+
+    render(
+      <AuditLoggingModal
+        isOpen={true}
+        onClose={vi.fn()}
+        config={ukConfig}
+        engine={ukEngine}
+        onUpdateSuccess={vi.fn()}
+        projectNumber="123456"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Setup Log Sync \(Optional\)/i }));
+
+    await waitFor(() => expect(api.listBigQueryDatasets).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: /Setup BigQuery Log Sync/i }));
+
+    await waitFor(() => {
+      // Must preserve UK DRZ europe-west2 (not collapse to EU)
+      expect(api.createBigQueryDataset).toHaveBeenCalledWith('123456', 'agentspace_audit_logs', 'europe-west2');
+      // Must use project-number-safe filter
+      expect(AUDIT_LOG_SINK_FILTER).toContain('log_id("discoveryengine.googleapis.com/gemini_enterprise_user_activity")');
+      expect(AUDIT_LOG_SINK_FILTER).toContain('logName=~"/logs/discoveryengine\\\\.googleapis\\\\.com%2Fgen_ai\\\\."');
+      // Must call updateLoggingSink on 409 when destination/filter differs
+      expect(api.updateLoggingSink).toHaveBeenCalledWith(
+        '123456',
+        'gemini_enterprise_user_audit_logs',
+        'bigquery.googleapis.com/projects/123456/datasets/agentspace_audit_logs',
+        AUDIT_LOG_SINK_FILTER,
+      );
+      // Must still grant WRITER since READER is insufficient
+      expect(api.updateDatasetAccess).toHaveBeenCalledWith(
+        '123456',
+        'agentspace_audit_logs',
+        expect.arrayContaining([
+          { role: 'WRITER', userByEmail: 'sink-sa@gcp-sa-logging.iam.gserviceaccount.com' },
+        ]),
+      );
+    });
+  });
+
+  it('guards empty writerIdentity and surfaces listBigQueryDatasets errors in the UI', async () => {
+    vi.mocked(api.listBigQueryDatasets).mockRejectedValueOnce(new Error('403 BigQuery access denied'));
+    vi.mocked(api.createBigQueryDataset).mockResolvedValue({} as never);
+    vi.mocked(api.createLoggingSink).mockResolvedValue({
+      name: 'gemini_enterprise_user_audit_logs',
+      destination: 'bigquery.googleapis.com/projects/test-project/datasets/agentspace_audit_logs',
+      writerIdentity: '',
+    });
+
+    render(
+      <AuditLoggingModal
+        isOpen={true}
+        onClose={vi.fn()}
+        config={mockConfig}
+        engine={mockEngine}
+        onUpdateSuccess={vi.fn()}
+        projectNumber="123456"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Setup Log Sync \(Optional\)/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/403 BigQuery access denied/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Setup BigQuery Log Sync/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/did not return a writerIdentity/i);
+      expect(api.updateDatasetAccess).not.toHaveBeenCalled();
+    });
   });
 });

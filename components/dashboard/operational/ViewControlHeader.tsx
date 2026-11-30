@@ -8,6 +8,8 @@ interface Props {
     viewName: string;
     datasetId?: string;
     isInstalled: boolean;
+    isStub?: boolean;
+    showSamplePreview?: boolean;
     isOperating?: boolean;
     isBroken?: boolean;
     errorMessage?: string;
@@ -28,6 +30,8 @@ export const ViewControlHeader: React.FC<Props> = ({
     viewName,
     datasetId,
     isInstalled,
+    isStub = false,
+    showSamplePreview = false,
     isOperating = false,
     isBroken = false,
     errorMessage,
@@ -51,16 +55,22 @@ export const ViewControlHeader: React.FC<Props> = ({
     const viewMeta = getViewMetadata(viewName);
 
     const handleCopyDdl = () => {
-        navigator.clipboard.writeText(ddlQuery);
-        setCopiedDdl(true);
-        setTimeout(() => setCopiedDdl(false), 2000);
+        navigator.clipboard?.writeText(ddlQuery).then(() => {
+            setCopiedDdl(true);
+            setTimeout(() => setCopiedDdl(false), 2000);
+        }).catch(() => {
+            // Clipboard write rejected (e.g., insecure context or denied permission)
+        });
     };
 
     const handleCopyDirectSql = () => {
         if (!directSelectQuery) return;
-        navigator.clipboard.writeText(directSelectQuery);
-        setCopiedDirectSql(true);
-        setTimeout(() => setCopiedDirectSql(false), 2000);
+        navigator.clipboard?.writeText(directSelectQuery).then(() => {
+            setCopiedDirectSql(true);
+            setTimeout(() => setCopiedDirectSql(false), 2000);
+        }).catch(() => {
+            // Clipboard write rejected
+        });
     };
 
     useEffect(() => {
@@ -97,26 +107,45 @@ export const ViewControlHeader: React.FC<Props> = ({
                                 <span className="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
                                 QUERY ERROR
                             </span>
-                        ) : (
+                        ) : showSamplePreview ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/40 tracking-wider">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
                                 MOCK
                             </span>
+                        ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gray-800 text-gray-400 border border-gray-700 tracking-wider">
+                                <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                                NO SINK TABLE
+                            </span>
                         )
-                    ) : isInstalled && !isBroken ? (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                            Live View
-                        </span>
                     ) : isBroken ? (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/40 tracking-wider" title={errorMessage || 'View query failed in BigQuery'}>
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
                             VIEW ERROR
                         </span>
-                    ) : (
+                    ) : isInstalled && isStub ? (
+                        <span
+                            data-testid="empty-stub-badge"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40 tracking-wider"
+                            title="View is an empty WHERE FALSE placeholder stub awaiting initial log entries."
+                        >
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                            EMPTY STUB
+                        </span>
+                    ) : isInstalled ? (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                            Live View
+                        </span>
+                    ) : showSamplePreview ? (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/40 tracking-wider">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
                             MOCK
+                        </span>
+                    ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gray-800 text-gray-400 border border-gray-700 tracking-wider">
+                            <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                            NOT DEPLOYED
                         </span>
                     )}
                 </div>
@@ -164,15 +193,37 @@ export const ViewControlHeader: React.FC<Props> = ({
                     ) : !hasMainTable ? (
                         <div className="mt-2 flex items-center justify-between bg-amber-950/20 border border-amber-800/40 rounded px-2.5 py-1 text-xs text-amber-300/90">
                             <span>
-                                Showing <strong>MOCK</strong> data because the underlying base sink table for <code className="font-mono text-amber-300 font-bold">{viewName}</code> was not found in <strong>{datasetId || 'selected source'}</strong>.
+                                {showSamplePreview ? (
+                                    <>
+                                        Showing opt-in <strong>MOCK</strong> preview data because the underlying base sink table for <code className="font-mono text-amber-300 font-bold">{viewName}</code> was not found in <strong>{datasetId || 'selected source'}</strong>.
+                                    </>
+                                ) : (
+                                    <>
+                                        Base Cloud Logging sink table for <code className="font-mono text-amber-300 font-bold">{viewName}</code> was not found in <strong>{datasetId || 'selected source'}</strong>.
+                                    </>
+                                )}
                             </span>
                         </div>
                     ) : null
+                ) : isInstalled && isStub && !isBroken ? (
+                    <div className="mt-2 flex items-center justify-between gap-2 flex-wrap bg-amber-950/20 border border-amber-800/40 rounded px-2.5 py-1 text-xs text-amber-300/90">
+                        <span>
+                            View <code className="font-mono text-amber-300 font-bold">{viewName}</code> is an empty placeholder stub (<code className="font-mono">WHERE FALSE</code>) awaiting initial Cloud Logging tables in <strong>{datasetId || 'selected source'}</strong>.
+                        </span>
+                    </div>
                 ) : (
                     !isInstalled && (
                         <div className="mt-2 flex items-center justify-between gap-2 flex-wrap bg-amber-950/20 border border-amber-800/40 rounded px-2.5 py-1 text-xs text-amber-300/90">
                             <span>
-                                Showing <strong>MOCK</strong> data because <code className="font-mono text-amber-300 font-bold">{viewName}</code> is not in <strong>{datasetId || 'selected source'}</strong>. Add the view to populate live data.
+                                {showSamplePreview ? (
+                                    <>
+                                        Showing opt-in <strong>MOCK</strong> preview data because <code className="font-mono text-amber-300 font-bold">{viewName}</code> is not in <strong>{datasetId || 'selected source'}</strong>. Add the view to populate live data.
+                                    </>
+                                ) : (
+                                    <>
+                                        View <code className="font-mono text-amber-300 font-bold">{viewName}</code> is not deployed in <strong>{datasetId || 'selected source'}</strong>. Add the view to populate live data.
+                                    </>
+                                )}
                             </span>
                             {hasMainTable && onSwitchToMainTables && (
                                 <button
@@ -196,7 +247,7 @@ export const ViewControlHeader: React.FC<Props> = ({
                                 </>
                             ) : (
                                 <>
-                                    Existing view <code className="font-mono text-rose-300 font-bold">{viewName}</code> failed in BigQuery ({errorMessage || 'schema mismatch or invalid definition'}). Using base tables or mock data.
+                                    Existing view <code className="font-mono text-rose-300 font-bold">{viewName}</code> failed in BigQuery ({errorMessage || 'schema mismatch or invalid definition'}). Live metrics are unavailable until the view is recreated or fixed.
                                 </>
                             )}
                         </span>
@@ -304,15 +355,39 @@ export const ViewControlHeader: React.FC<Props> = ({
                             >
                                 {isOperating ? 'Recreating...' : 'Recreate View'}
                             </button>
-                            <button
-                                type="button"
-                                disabled={isOperating || !datasetId}
-                                onClick={onDrop}
-                                className="px-2 py-1 text-xs font-medium text-gray-400 hover:text-red-400 bg-gray-800 hover:bg-red-900/20 border border-gray-700 hover:border-red-800/50 rounded transition-colors"
-                                title={`Drop broken view ${viewName}`}
-                            >
-                                Drop
-                            </button>
+                            {showConfirmDrop ? (
+                                <div className="flex items-center gap-1.5 bg-red-950/80 border border-red-800/80 px-2 py-1 rounded">
+                                    <span className="text-xs text-red-300">Drop view?</span>
+                                    <button
+                                        type="button"
+                                        disabled={isOperating}
+                                        onClick={() => {
+                                            setShowConfirmDrop(false);
+                                            onDrop();
+                                        }}
+                                        className="px-2 py-0.5 text-xs font-semibold bg-red-600 hover:bg-red-500 text-white rounded transition-colors disabled:opacity-50"
+                                    >
+                                        Yes
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowConfirmDrop(false)}
+                                        className="px-2 py-0.5 text-xs font-semibold bg-gray-800 hover:bg-gray-700 text-gray-300 rounded transition-colors"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            ) : (
+                                <button
+                                    type="button"
+                                    disabled={isOperating || !datasetId}
+                                    onClick={() => setShowConfirmDrop(true)}
+                                    className="px-2 py-1 text-xs font-medium text-gray-400 hover:text-red-400 bg-gray-800 hover:bg-red-900/20 border border-gray-700 hover:border-red-800/50 rounded transition-colors disabled:opacity-50"
+                                    title={`Drop broken view ${viewName}`}
+                                >
+                                    Drop
+                                </button>
+                            )}
                         </div>
                     ) : isInstalled ? (
                         <div className="relative">

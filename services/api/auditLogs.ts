@@ -315,7 +315,11 @@ export function exportAuditLogsToCsv(entries: ParsedAuditLogEntry[]): string {
       e.principalEmail,
       e.resourceName,
       e.callerIp,
-      e.statusCode !== undefined ? String(e.statusCode) : '0',
+      e.statusCode !== undefined
+        ? String(e.statusCode)
+        : e.severity === 'ERROR' || e.severity === 'CRITICAL' || e.severity === 'ALERT' || e.severity === 'EMERGENCY'
+          ? 'ERROR'
+          : '0',
       e.statusMessage || '',
     ]
       .map(escapeCsvCell)

@@ -73,8 +73,23 @@ export interface OperationalLiveData {
         p50LatencyMs?: number;
         p95LatencyMs?: number;
     }>;
+    telemetrySummary?: {
+        totalCalls: number;
+        totalInputTokens: number;
+        totalOutputTokens: number;
+        totalToolCalls?: number;
+        avgStepLatencyMs?: number;
+        p50LatencyMs?: number;
+        p95LatencyMs?: number;
+        stopCount?: number;
+    };
     toolInvocations?: Array<{ tool: string; count: number }>;
     connectorUsage?: Array<{ connector: string; calls: number }>;
+    connectorSummary?: {
+        totalInvocations: number;
+        uniqueConnectors: number;
+        uniqueUsers?: number;
+    };
     topConnectorUsers?: Array<{ user: string; calls: number }>;
     aiChoices?: Array<{ name: string; value: number }>;
     feedback?: Array<{ agent: string; thumbsUp: number; thumbsDown: number; total: number }>;
@@ -283,6 +298,9 @@ export function useOperationalDashboardState({
     const [stubViews, setStubViews] = useState<Set<string>>(new Set());
     const stubViewsRef = useRef<Set<string>>(new Set());
     const [showSamplePreview, setShowSamplePreview] = useState<boolean>(false);
+    const liveDataGenRef = useRef<number>(0);
+    const viewRowsGenRef = useRef<Record<string, number>>({});
+    const datasetEpochRef = useRef<number>(0);
 
     const executeBigQueryWithPolling = useCallback(
         async (targetProject: string, query: string): Promise<BigQueryQueryResponse> => {
@@ -340,17 +358,29 @@ export function useOperationalDashboardState({
         if (typeof window !== 'undefined') {
             const hash = window.location.hash || '';
             if (hash.startsWith('#/observability') || hash.startsWith('#/v_') || hash.startsWith('#v_')) {
-                const targetHash = viewId === 'overview'
-                    ? '#/observability'
-                    : `#/observability?view=${encodeURIComponent(viewId)}`;
+                const qIndex = hash.indexOf('?');
+                const params = new URLSearchParams(qIndex !== -1 ? hash.slice(qIndex + 1) : '');
+                if (viewId === 'overview') {
+                    params.delete('view');
+                } else {
+                    params.set('view', viewId);
+                }
+                const qs = params.toString();
+                const targetHash = qs ? `#/observability?${qs}` : '#/observability';
                 if (window.location.hash !== targetHash) {
                     window.history.replaceState(null, '', targetHash);
                 }
             } else if (hash.startsWith('#/')) {
-                const [baseRoute] = hash.split('?');
-                const targetHash = viewId === 'overview'
-                    ? baseRoute
-                    : `${baseRoute}?view=${encodeURIComponent(viewId)}`;
+                const qIndex = hash.indexOf('?');
+                const baseRoute = qIndex !== -1 ? hash.slice(0, qIndex) : hash;
+                const params = new URLSearchParams(qIndex !== -1 ? hash.slice(qIndex + 1) : '');
+                if (viewId === 'overview') {
+                    params.delete('view');
+                } else {
+                    params.set('view', viewId);
+                }
+                const qs = params.toString();
+                const targetHash = qs ? `${baseRoute}?${qs}` : baseRoute;
                 if (window.location.hash !== targetHash) {
                     window.history.replaceState(null, '', targetHash);
                 }
@@ -404,15 +434,21 @@ export function useOperationalDashboardState({
         );
     };
 
-    // Reset per-dataset state only when datasetId actually changes. Running this on mount used to
+    // Reset per-dataset state only when projectId or datasetId actually changes. Running this on mount used to
     // replace droppedViews/extraInstalledViews with new (empty) objects, which recomputed
     // installedViews, re-created fetchLiveData, and executed every overview query twice.
-    const lastDatasetIdRef = useRef<string | undefined>(datasetId);
+    const datasetTargetKey = `${projectId || ''}:${datasetId || ''}`;
+    const lastDatasetKeyRef = useRef<string>(datasetTargetKey);
     useEffect(() => {
-        if (lastDatasetIdRef.current === datasetId) return;
-        lastDatasetIdRef.current = datasetId;
+        if (lastDatasetKeyRef.current === datasetTargetKey) return;
+        lastDatasetKeyRef.current = datasetTargetKey;
+        datasetEpochRef.current += 1;
+        liveDataGenRef.current += 1;
+        viewRowsGenRef.current = {};
         setLiveData({});
         setViewRows({});
+        setRowsLoading({});
+        setLiveDataLoading(false);
         setExtraInstalledViews(new Set());
         extraInstalledViewsRef.current = new Set();
         setDroppedViews(new Set());
@@ -423,14 +459,14 @@ export function useOperationalDashboardState({
         stubViewsRef.current = new Set();
         setShowSamplePreview(false);
         setSchemaValidationReport(null);
-    }, [datasetId]);
+    }, [datasetTargetKey]);
 
     const VIEW_ALIASES: Record<string, string[]> = useMemo(
         () => ({
             v_consolidated_user_activity: ['v_consolidated_user_activity', 'v_user_activity'],
             v_gemini_genai_telemetry: ['v_gemini_genai_telemetry', 'v_genai_telemetry'],
             v_user_connector_usage: ['v_user_connector_usage'],
-            v_user_connector_usage_30d: ['v_user_connector_usage_30d', 'v_user_connector_usage'],
+            v_user_connector_usage_30d: ['v_user_connector_usage_30d'],
             v_consolidated_ai_choices: ['v_consolidated_ai_choices', 'v_ai_choices'],
             v_agent_feedback: ['v_agent_feedback', 'v_feedback'],
             v_admin_feedback_review: ['v_admin_feedback_review'],
@@ -493,13 +529,18 @@ export function useOperationalDashboardState({
     }, [tableNames]);
 
     const handleDataSourceModeChange = useCallback((mode: DataSourceMode) => {
+        datasetEpochRef.current += 1;
+        liveDataGenRef.current += 1;
+        viewRowsGenRef.current = {};
         setDataSourceModeState(mode);
         try {
             sessionStorage.setItem('agentspace-observability-source-mode', mode);
         } catch {
             // Ignore storage error
         }
+        setLiveData({});
         setViewRows({});
+        setRowsLoading({});
         brokenViewsRef.current = new Map();
         setBrokenViews(new Map());
         setShowSamplePreview(false);
@@ -650,27 +691,16 @@ export function useOperationalDashboardState({
                 dataSourceMode === 'tables'
                     ? availableMainTables.has(viewId)
                     : installedViews.has(viewId) || extraInstalledViewsRef.current.has(viewId);
-            if (currentDatasetTables.length > 0 && !hasSourceInMode) {
-                const fallbackRows = FALLBACK_SNAPSHOT.rows[viewId] || [];
-                setViewRows((prev) => ({
-                    ...prev,
-                    [viewId]:
-                        viewId === 'v_gemini_genai_telemetry'
-                            ? enrichTelemetryRowsWithLatency(fallbackRows)
-                            : fallbackRows
-                }));
-                setActionMessage((prev) =>
-                    prev ?? {
-                        type: 'error',
-                        text: `Demo / Unprovisioned Telemetry Notice: \`${datasetId}.${viewId}\` is not provisioned in BigQuery (${
-                            dataSourceMode === 'tables'
-                                ? 'missing Cloud Logging sink table'
-                                : 'view not yet deployed'
-                        }). Displaying simulated sample snapshot rows — not live telemetry.`
-                    }
-                );
+            if (!hasSourceInMode) {
+                // Never silently populate simulated rows; opt-in sample preview is handled explicitly in the UI.
                 return;
             }
+            const epoch = datasetEpochRef.current;
+            const rowsGen = (viewRowsGenRef.current[viewId] || 0) + 1;
+            viewRowsGenRef.current[viewId] = rowsGen;
+            const isStale = () =>
+                datasetEpochRef.current !== epoch || viewRowsGenRef.current[viewId] !== rowsGen;
+
             setRowsLoading((prev) => ({ ...prev, [viewId]: true }));
             try {
                 const actualView = installedViewsMap.get(viewId) || viewId;
@@ -685,6 +715,8 @@ export function useOperationalDashboardState({
                               .replace(/\s*trace_duration_ms,\n/g, '\n')
                         : query;
                 const res = await queryOperationalSource(viewId, actualQuery, legacyTelemetryRowsQuery);
+                if (isStale()) return;
+
                 const fields = res?.schema?.fields || [];
                 const legacyTelemetryKeys = [
                     'timestamp',
@@ -729,6 +761,7 @@ export function useOperationalDashboardState({
                 });
                 setViewRows((prev) => ({ ...prev, [viewId]: rows }));
             } catch (err) {
+                if (isStale()) return;
                 console.warn(`[OperationalAnalytics] Could not fetch rows for ${viewId}:`, err);
                 const errMsg = toErrorMessage(err);
                 brokenViewsRef.current.set(viewId, errMsg);
@@ -739,7 +772,9 @@ export function useOperationalDashboardState({
                 });
                 setViewRows((prev) => ({ ...prev, [viewId]: [] }));
             } finally {
-                setRowsLoading((prev) => ({ ...prev, [viewId]: false }));
+                if (!isStale()) {
+                    setRowsLoading((prev) => ({ ...prev, [viewId]: false }));
+                }
             }
         },
         [
@@ -747,7 +782,6 @@ export function useOperationalDashboardState({
             datasetId,
             dataSourceMode,
             availableMainTables,
-            currentDatasetTables.length,
             installedViews,
             installedViewsMap,
             queryOperationalSource
@@ -763,6 +797,10 @@ export function useOperationalDashboardState({
     const fetchLiveData = useCallback(async () => {
         if (!projectId || !datasetId) return;
 
+        const gen = ++liveDataGenRef.current;
+        const epoch = datasetEpochRef.current;
+        const isStale = () => liveDataGenRef.current !== gen || datasetEpochRef.current !== epoch;
+
         const tasks: Array<{ label: string; run: () => Promise<void> }> = [];
         const canQueryView = (viewId: string): boolean => {
             if (brokenViewsRef.current.has(viewId)) return false;
@@ -773,6 +811,7 @@ export function useOperationalDashboardState({
         };
 
         const handleQueryError = (viewId: string, err: unknown) => {
+            if (isStale()) return;
             const rawMsg = err instanceof Error ? err.message : String(err);
             const shortMsg = rawMsg.split('\n')[0].replace(/\[INVALID_INPUT\].*$/, '').trim();
             if (dataSourceMode === 'views' && isNotFoundError(shortMsg)) {
@@ -796,10 +835,11 @@ export function useOperationalDashboardState({
                             WHERE event_time >= ${LOOKBACK_START_SQL}
                             GROUP BY dt ORDER BY dt ASC;`;
                         const res = await queryOperationalSource('v_consolidated_user_activity', queryDaily);
+                        if (isStale()) return;
                         const rows = (res?.rows || []) as BigQueryTableRow[];
                         const parsedDaily = rows.map((r: BigQueryTableRow) => ({
                             date: String(r.f?.[0]?.v || ''),
-                            count: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                            count: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
                         }));
                         setLiveData((prev) => ({ ...prev, dailyActivity: parsedDaily }));
 
@@ -810,9 +850,10 @@ export function useOperationalDashboardState({
                             WHERE event_time >= ${LOOKBACK_START_SQL}
                             GROUP BY agent ORDER BY cnt DESC LIMIT 6;`;
                         const resAgents = await queryOperationalSource('v_consolidated_user_activity', queryAgents);
+                        if (isStale()) return;
                         const parsedAgents = ((resAgents?.rows || []) as BigQueryTableRow[]).map((r: BigQueryTableRow) => ({
                             name: String(r.f?.[0]?.v || 'Default'),
-                            value: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                            value: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
                         }));
                         setLiveData((prev) => ({ ...prev, agentPopularity: parsedAgents }));
                         brokenViewsRef.current.delete('v_consolidated_user_activity');
@@ -835,17 +876,50 @@ export function useOperationalDashboardState({
                 label: 'GenAI Telemetry & Tool Invocations',
                 run: async () => {
                     try {
-                        const queryTokens = `SELECT
-                            COALESCE(agent_name, 'root_agent') as agent_name,
-                            SUM(input_tokens) as total_input,
-                            SUM(output_tokens) as total_output,
-                            COUNT(1) as total_calls,
-                            CAST(ROUND(AVG(IF(step_latency_ms > 0 AND step_latency_ms < 600000, step_latency_ms, NULL))) AS INT64) as avg_step_latency_ms,
-                            APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(50)] as p50_latency_ms,
-                            APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(95)] as p95_latency_ms
+                        const queryTokens = `WITH base AS (
+                            SELECT
+                              COALESCE(agent_name, 'root_agent') AS agent_name,
+                              input_tokens,
+                              output_tokens,
+                              step_latency_ms,
+                              is_final_step,
+                              trace_duration_ms,
+                              finish_reason
                             FROM \`${projectId}.${datasetId}.${actualView}\`
                             WHERE timestamp >= ${LOOKBACK_START_SQL}
-                            GROUP BY agent_name ORDER BY (total_input + total_output) DESC LIMIT 50;`;
+                        ),
+                        by_agent AS (
+                            SELECT
+                              'agent' AS row_type,
+                              agent_name,
+                              COALESCE(SUM(input_tokens), 0) AS total_input,
+                              COALESCE(SUM(output_tokens), 0) AS total_output,
+                              COUNT(1) AS total_calls,
+                              CAST(ROUND(AVG(IF(step_latency_ms > 0 AND step_latency_ms < 600000, step_latency_ms, NULL))) AS INT64) AS avg_step_latency_ms,
+                              APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(50)] AS p50_latency_ms,
+                              APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(95)] AS p95_latency_ms,
+                              COUNTIF(UPPER(COALESCE(finish_reason, '')) = 'STOP') AS stop_count
+                            FROM base
+                            GROUP BY agent_name
+                            ORDER BY (total_input + total_output) DESC
+                            LIMIT 50
+                        ),
+                        fleet AS (
+                            SELECT
+                              'fleet' AS row_type,
+                              '__FLEET__' AS agent_name,
+                              COALESCE(SUM(input_tokens), 0) AS total_input,
+                              COALESCE(SUM(output_tokens), 0) AS total_output,
+                              COUNT(1) AS total_calls,
+                              CAST(ROUND(AVG(IF(step_latency_ms > 0 AND step_latency_ms < 600000, step_latency_ms, NULL))) AS INT64) AS avg_step_latency_ms,
+                              APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(50)] AS p50_latency_ms,
+                              APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(95)] AS p95_latency_ms,
+                              COUNTIF(UPPER(COALESCE(finish_reason, '')) = 'STOP') AS stop_count
+                            FROM base
+                        )
+                        SELECT * FROM by_agent
+                        UNION ALL
+                        SELECT * FROM fleet;`;
                         const legacyQueryTokens = `SELECT
                             COALESCE(agent_name, 'root_agent') as agent_name,
                             SUM(input_tokens) as total_input,
@@ -855,34 +929,122 @@ export function useOperationalDashboardState({
                             WHERE timestamp >= ${LOOKBACK_START_SQL}
                             GROUP BY agent_name ORDER BY (total_input + total_output) DESC LIMIT 50;`;
                         const res = await queryOperationalSource('v_gemini_genai_telemetry', queryTokens, legacyQueryTokens);
+                        if (isStale()) return;
                         const rows = (res?.rows || []) as BigQueryTableRow[];
-                        const parsedTokens = rows.map((r: BigQueryTableRow) => ({
-                            agent: String(r.f?.[0]?.v || 'Unknown'),
-                            inputTokens: parseInt(String(r.f?.[1]?.v || '0'), 10),
-                            outputTokens: parseInt(String(r.f?.[2]?.v || '0'), 10),
-                            calls: parseInt(String(r.f?.[3]?.v || '0'), 10),
-                            avgStepLatencyMs:
-                                r.f?.[4]?.v != null ? parseInt(String(r.f[4].v), 10) || undefined : undefined,
-                            p50LatencyMs:
-                                r.f?.[5]?.v != null ? parseInt(String(r.f[5].v), 10) || undefined : undefined,
-                            p95LatencyMs:
-                                r.f?.[6]?.v != null ? parseInt(String(r.f[6].v), 10) || undefined : undefined
-                        }));
-                        setLiveData((prev) => ({ ...prev, genaiTokens: parsedTokens }));
+                        const parsedTokens: NonNullable<OperationalLiveData['genaiTokens']> = [];
+                        let parsedSummary: OperationalLiveData['telemetrySummary'] | undefined;
 
-                        const queryTools = `SELECT
-                            SPLIT(tool_calls, '(')[OFFSET(0)] as tool,
-                            COUNT(1) as cnt
-                            FROM \`${projectId}.${datasetId}.${actualView}\`
-                            WHERE tool_calls IS NOT NULL AND tool_calls != ''
-                              AND timestamp >= ${LOOKBACK_START_SQL}
-                            GROUP BY tool ORDER BY cnt DESC LIMIT 6;`;
-                        const resTools = await queryOperationalSource('v_gemini_genai_telemetry', queryTools);
-                        const parsedTools = ((resTools?.rows || []) as BigQueryTableRow[]).map((r: BigQueryTableRow) => ({
-                            tool: String(r.f?.[0]?.v || ''),
-                            count: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                        for (const r of rows) {
+                            const firstVal = String(r.f?.[0]?.v ?? '');
+                            if (firstVal === 'fleet') {
+                                parsedSummary = {
+                                    totalInputTokens: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0,
+                                    totalOutputTokens: parseInt(String(r.f?.[3]?.v || '0'), 10) || 0,
+                                    totalCalls: parseInt(String(r.f?.[4]?.v || '0'), 10) || 0,
+                                    avgStepLatencyMs:
+                                        r.f?.[5]?.v != null ? parseInt(String(r.f[5].v), 10) || undefined : undefined,
+                                    p50LatencyMs:
+                                        r.f?.[6]?.v != null ? parseInt(String(r.f[6].v), 10) || undefined : undefined,
+                                    p95LatencyMs:
+                                        r.f?.[7]?.v != null ? parseInt(String(r.f[7].v), 10) || undefined : undefined,
+                                    stopCount:
+                                        r.f?.[8]?.v != null ? parseInt(String(r.f[8].v), 10) || 0 : undefined
+                                };
+                            } else if (firstVal === 'agent') {
+                                parsedTokens.push({
+                                    agent: String(r.f?.[1]?.v || 'Unknown'),
+                                    inputTokens: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0,
+                                    outputTokens: parseInt(String(r.f?.[3]?.v || '0'), 10) || 0,
+                                    calls: parseInt(String(r.f?.[4]?.v || '0'), 10) || 0,
+                                    avgStepLatencyMs:
+                                        r.f?.[5]?.v != null ? parseInt(String(r.f[5].v), 10) || undefined : undefined,
+                                    p50LatencyMs:
+                                        r.f?.[6]?.v != null ? parseInt(String(r.f[6].v), 10) || undefined : undefined,
+                                    p95LatencyMs:
+                                        r.f?.[7]?.v != null ? parseInt(String(r.f[7].v), 10) || undefined : undefined
+                                });
+                            } else {
+                                // Legacy 4-column fallback shape
+                                parsedTokens.push({
+                                    agent: String(r.f?.[0]?.v || 'Unknown'),
+                                    inputTokens: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0,
+                                    outputTokens: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0,
+                                    calls: parseInt(String(r.f?.[3]?.v || '0'), 10) || 0,
+                                    avgStepLatencyMs:
+                                        r.f?.[4]?.v != null ? parseInt(String(r.f[4].v), 10) || undefined : undefined,
+                                    p50LatencyMs:
+                                        r.f?.[5]?.v != null ? parseInt(String(r.f[5].v), 10) || undefined : undefined,
+                                    p95LatencyMs:
+                                        r.f?.[6]?.v != null ? parseInt(String(r.f[6].v), 10) || undefined : undefined
+                                });
+                            }
+                        }
+                        setLiveData((prev) => ({
+                            ...prev,
+                            genaiTokens: parsedTokens,
+                            ...(parsedSummary ? { telemetrySummary: { ...prev.telemetrySummary, ...parsedSummary } } : {})
                         }));
-                        setLiveData((prev) => ({ ...prev, toolInvocations: parsedTools }));
+
+                        const queryTools = `WITH raw_tools AS (
+                            SELECT
+                              TRIM(SPLIT(TRIM(tool_item), '(')[OFFSET(0)]) AS tool
+                            FROM \`${projectId}.${datasetId}.${actualView}\`,
+                            UNNEST(SPLIT(tool_calls, '; ')) AS tool_item
+                            WHERE tool_calls IS NOT NULL AND TRIM(tool_calls) != ''
+                              AND timestamp >= ${LOOKBACK_START_SQL}
+                        ),
+                        cleaned_tools AS (
+                            SELECT tool FROM raw_tools WHERE tool IS NOT NULL AND tool != ''
+                        ),
+                        top_tools AS (
+                            SELECT 'tool' AS row_type, tool, COUNT(1) AS cnt
+                            FROM cleaned_tools
+                            GROUP BY tool
+                            ORDER BY cnt DESC
+                            LIMIT 6
+                        ),
+                        total_tools AS (
+                            SELECT 'total' AS row_type, '__TOTAL__' AS tool, COUNT(1) AS cnt
+                            FROM cleaned_tools
+                        )
+                        SELECT * FROM top_tools
+                        UNION ALL
+                        SELECT * FROM total_tools;`;
+                        const resTools = await queryOperationalSource('v_gemini_genai_telemetry', queryTools);
+                        if (isStale()) return;
+                        const parsedTools: NonNullable<OperationalLiveData['toolInvocations']> = [];
+                        let totalToolCalls: number | undefined;
+                        for (const r of (resTools?.rows || []) as BigQueryTableRow[]) {
+                            const firstVal = String(r.f?.[0]?.v ?? '');
+                            if (firstVal === 'total') {
+                                totalToolCalls = parseInt(String(r.f?.[2]?.v || '0'), 10) || 0;
+                            } else if (firstVal === 'tool') {
+                                parsedTools.push({
+                                    tool: String(r.f?.[1]?.v || ''),
+                                    count: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0
+                                });
+                            } else if (firstVal) {
+                                parsedTools.push({
+                                    tool: firstVal,
+                                    count: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
+                                });
+                            }
+                        }
+                        setLiveData((prev) => ({
+                            ...prev,
+                            toolInvocations: parsedTools,
+                            ...(totalToolCalls !== undefined
+                                ? {
+                                      telemetrySummary: {
+                                          totalCalls: prev.telemetrySummary?.totalCalls ?? 0,
+                                          totalInputTokens: prev.telemetrySummary?.totalInputTokens ?? 0,
+                                          totalOutputTokens: prev.telemetrySummary?.totalOutputTokens ?? 0,
+                                          ...prev.telemetrySummary,
+                                          totalToolCalls
+                                      }
+                                  }
+                                : {})
+                        }));
                         brokenViewsRef.current.delete('v_gemini_genai_telemetry');
                         setBrokenViews((prev) => {
                             const next = new Map(prev);
@@ -916,30 +1078,84 @@ export function useOperationalDashboardState({
                 label: 'Connector Usage (30d)',
                 run: async () => {
                     try {
-                        const queryUsage = `SELECT
-                            connector_name,
-                            SUM(usage_count) as cnt
+                        const queryUsage = `WITH base AS (
+                            SELECT connector_name, usage_count
                             FROM \`${projectId}.${datasetId}.${actualView}\`
-                            GROUP BY connector_name ORDER BY cnt DESC LIMIT 50;`;
+                        ),
+                        by_connector AS (
+                            SELECT 'connector' AS row_type, connector_name, COALESCE(SUM(usage_count), 0) AS cnt, 0 AS unique_cnt
+                            FROM base
+                            GROUP BY connector_name
+                            ORDER BY cnt DESC
+                            LIMIT 50
+                        ),
+                        summary AS (
+                            SELECT
+                              'summary' AS row_type,
+                              '__SUMMARY__' AS connector_name,
+                              COALESCE(SUM(usage_count), 0) AS cnt,
+                              COUNT(DISTINCT connector_name) AS unique_cnt
+                            FROM base
+                        )
+                        SELECT * FROM by_connector
+                        UNION ALL
+                        SELECT * FROM summary;`;
                         const legacyQueryUsage = `SELECT
                             connector_name,
                             COUNT(1) as cnt
                             FROM \`${projectId}.${datasetId}.${actualView}\`
                             GROUP BY connector_name ORDER BY cnt DESC LIMIT 50;`;
                         const res = await queryOperationalSource(connectorViewKey, queryUsage, legacyQueryUsage);
+                        if (isStale()) return;
                         const rows = (res?.rows || []) as BigQueryTableRow[];
-                        const parsedUsage = rows.map((r: BigQueryTableRow) => ({
-                            connector: String(r.f?.[0]?.v || ''),
-                            calls: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                        const parsedUsage: NonNullable<OperationalLiveData['connectorUsage']> = [];
+                        let connSummary: OperationalLiveData['connectorSummary'] | undefined;
+                        for (const r of rows) {
+                            const firstVal = String(r.f?.[0]?.v ?? '');
+                            if (firstVal === 'summary') {
+                                connSummary = {
+                                    totalInvocations: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0,
+                                    uniqueConnectors: parseInt(String(r.f?.[3]?.v || '0'), 10) || 0
+                                };
+                            } else if (firstVal === 'connector') {
+                                parsedUsage.push({
+                                    connector: String(r.f?.[1]?.v || ''),
+                                    calls: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0
+                                });
+                            } else if (firstVal) {
+                                parsedUsage.push({
+                                    connector: firstVal,
+                                    calls: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
+                                });
+                            }
+                        }
+                        setLiveData((prev) => ({
+                            ...prev,
+                            connectorUsage: parsedUsage,
+                            ...(connSummary
+                                ? { connectorSummary: { ...prev.connectorSummary, ...connSummary } }
+                                : {})
                         }));
-                        setLiveData((prev) => ({ ...prev, connectorUsage: parsedUsage }));
 
-                        const queryTopUsers = `SELECT
-                            user_email,
-                            SUM(usage_count) as cnt
+                        const queryTopUsers = `WITH base AS (
+                            SELECT user_email, usage_count
                             FROM \`${projectId}.${datasetId}.${actualView}\`
                             WHERE user_email IS NOT NULL AND user_email != ''
-                            GROUP BY user_email ORDER BY cnt DESC LIMIT 5;`;
+                        ),
+                        top_users AS (
+                            SELECT 'user' AS row_type, user_email, COALESCE(SUM(usage_count), 0) AS cnt
+                            FROM base
+                            GROUP BY user_email
+                            ORDER BY cnt DESC
+                            LIMIT 5
+                        ),
+                        total_users AS (
+                            SELECT 'summary' AS row_type, '__USERS__' AS user_email, COUNT(DISTINCT user_email) AS cnt
+                            FROM base
+                        )
+                        SELECT * FROM top_users
+                        UNION ALL
+                        SELECT * FROM total_users;`;
                         const legacyQueryTopUsers = `SELECT
                             user_email,
                             COUNT(1) as cnt
@@ -947,11 +1163,39 @@ export function useOperationalDashboardState({
                             WHERE user_email IS NOT NULL AND user_email != ''
                             GROUP BY user_email ORDER BY cnt DESC LIMIT 5;`;
                         const resUsers = await queryOperationalSource(connectorViewKey, queryTopUsers, legacyQueryTopUsers);
-                        const parsedTopUsers = ((resUsers?.rows || []) as BigQueryTableRow[]).map((r: BigQueryTableRow) => ({
-                            user: String(r.f?.[0]?.v || ''),
-                            calls: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                        if (isStale()) return;
+                        const parsedTopUsers: NonNullable<OperationalLiveData['topConnectorUsers']> = [];
+                        let uniqueUsersCount: number | undefined;
+                        for (const r of (resUsers?.rows || []) as BigQueryTableRow[]) {
+                            const firstVal = String(r.f?.[0]?.v ?? '');
+                            if (firstVal === 'summary') {
+                                uniqueUsersCount = parseInt(String(r.f?.[2]?.v || '0'), 10) || 0;
+                            } else if (firstVal === 'user') {
+                                parsedTopUsers.push({
+                                    user: String(r.f?.[1]?.v || ''),
+                                    calls: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0
+                                });
+                            } else if (firstVal) {
+                                parsedTopUsers.push({
+                                    user: firstVal,
+                                    calls: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
+                                });
+                            }
+                        }
+                        setLiveData((prev) => ({
+                            ...prev,
+                            topConnectorUsers: parsedTopUsers,
+                            ...(uniqueUsersCount !== undefined
+                                ? {
+                                      connectorSummary: {
+                                          totalInvocations: prev.connectorSummary?.totalInvocations ?? 0,
+                                          uniqueConnectors: prev.connectorSummary?.uniqueConnectors ?? 0,
+                                          ...prev.connectorSummary,
+                                          uniqueUsers: uniqueUsersCount
+                                      }
+                                  }
+                                : {})
                         }));
-                        setLiveData((prev) => ({ ...prev, topConnectorUsers: parsedTopUsers }));
                         brokenViewsRef.current.delete(connectorViewKey);
                         setBrokenViews((prev) => {
                             const next = new Map(prev);
@@ -973,16 +1217,17 @@ export function useOperationalDashboardState({
                 run: async () => {
                     try {
                         const queryChoices = `SELECT
-                            finish_reason,
+                            UPPER(COALESCE(NULLIF(TRIM(CAST(finish_reason AS STRING)), ''), 'UNSPECIFIED')) as finish_reason,
                             COUNT(1) as cnt
                             FROM \`${projectId}.${datasetId}.${actualView}\`
                             WHERE timestamp >= ${LOOKBACK_START_SQL}
                             GROUP BY finish_reason ORDER BY cnt DESC;`;
                         const res = await queryOperationalSource('v_consolidated_ai_choices', queryChoices);
+                        if (isStale()) return;
                         const rows = (res?.rows || []) as BigQueryTableRow[];
                         const parsedChoices = rows.map((r: BigQueryTableRow) => ({
-                            name: String(r.f?.[0]?.v || 'UNKNOWN'),
-                            value: parseInt(String(r.f?.[1]?.v || '0'), 10)
+                            name: String(r.f?.[0]?.v || 'UNSPECIFIED').toUpperCase(),
+                            value: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
                         }));
                         setLiveData((prev) => ({ ...prev, aiChoices: parsedChoices }));
                         brokenViewsRef.current.delete('v_consolidated_ai_choices');
@@ -1007,20 +1252,21 @@ export function useOperationalDashboardState({
                     try {
                         const query = `SELECT
                           agent_name,
-                          COUNTIF(feedback IN ('LIKE', 'THUMBS_UP', 'POSITIVE')) AS thumbs_up,
-                          COUNTIF(feedback IN ('DISLIKE', 'THUMBS_DOWN', 'NEGATIVE')) AS thumbs_down,
+                          COUNTIF(UPPER(CAST(feedback AS STRING)) IN ('LIKE', 'THUMBS_UP', 'POSITIVE', 'UP')) AS thumbs_up,
+                          COUNTIF(UPPER(CAST(feedback AS STRING)) IN ('DISLIKE', 'THUMBS_DOWN', 'NEGATIVE', 'DOWN')) AS thumbs_down,
                           COUNT(1) AS total
                         FROM \`${projectId}.${datasetId}.${actualView}\`
                         WHERE event_time >= ${LOOKBACK_START_SQL}
                         GROUP BY agent_name
                         ORDER BY total DESC;`;
                         const res = await queryOperationalSource('v_agent_feedback', query);
+                        if (isStale()) return;
                         const rows = (res?.rows || []) as BigQueryTableRow[];
                         const parsedFeedback = rows.map((r: BigQueryTableRow) => ({
                             agent: String(r.f?.[0]?.v || 'General'),
-                            thumbsUp: parseInt(String(r.f?.[1]?.v || '0'), 10),
-                            thumbsDown: parseInt(String(r.f?.[2]?.v || '0'), 10),
-                            total: parseInt(String(r.f?.[3]?.v || '0'), 10)
+                            thumbsUp: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0,
+                            thumbsDown: parseInt(String(r.f?.[2]?.v || '0'), 10) || 0,
+                            total: parseInt(String(r.f?.[3]?.v || '0'), 10) || 0
                         }));
                         setLiveData((prev) => ({ ...prev, feedback: parsedFeedback }));
                         brokenViewsRef.current.delete('v_agent_feedback');
@@ -1052,6 +1298,7 @@ export function useOperationalDashboardState({
             let nextIndex = 0;
             const worker = async () => {
                 while (nextIndex < tasks.length) {
+                    if (isStale()) return;
                     const task = tasks[nextIndex++];
                     setQueryProgress({
                         completed: completedCount,
@@ -1059,6 +1306,7 @@ export function useOperationalDashboardState({
                         currentLabel: task.label
                     });
                     await task.run();
+                    if (isStale()) return;
                     completedCount += 1;
                     setQueryProgress({
                         completed: completedCount,
@@ -1071,7 +1319,9 @@ export function useOperationalDashboardState({
                 Array.from({ length: Math.min(OPERATIONAL_QUERY_CONCURRENCY, tasks.length) }, () => worker())
             );
         } finally {
-            setLiveDataLoading(false);
+            if (!isStale()) {
+                setLiveDataLoading(false);
+            }
         }
     }, [
         projectId,
@@ -1322,7 +1572,12 @@ export function useOperationalDashboardState({
         try {
             const actualView = installedViewsMap.get(viewId) || viewDef.viewName;
             const dropQuery = `DROP VIEW IF EXISTS \`${projectId}.${datasetId}.${actualView}\`;`;
-            await runBigQueryQuery(projectId, dropQuery);
+            const res = await runBigQueryQuery(projectId, dropQuery);
+            if (res?.error || (res?.errors && res.errors.length > 0)) {
+                throw new Error(
+                    res.error?.message || res.errors?.[0]?.message || 'Failed to drop BigQuery view'
+                );
+            }
 
             droppedViewsRef.current.add(viewId);
             setDroppedViews((prev) => new Set(prev).add(viewId));
@@ -1353,9 +1608,11 @@ export function useOperationalDashboardState({
                     delete next.agentPopularity;
                 } else if (viewId === 'v_gemini_genai_telemetry') {
                     delete next.genaiTokens;
+                    delete next.telemetrySummary;
                     delete next.toolInvocations;
-                } else if (viewId === 'v_user_connector_usage_30d') {
+                } else if (viewId === 'v_user_connector_usage_30d' || viewId === 'v_user_connector_usage') {
                     delete next.connectorUsage;
+                    delete next.connectorSummary;
                     delete next.topConnectorUsers;
                 } else if (viewId === 'v_consolidated_ai_choices') {
                     delete next.aiChoices;
@@ -1417,12 +1674,11 @@ export function useOperationalDashboardState({
     const isFeedbackBroken = brokenViews.has('v_agent_feedback');
     const hasQueryErrors = brokenViews.size > 0;
 
-    const shouldShowMockForFeed = (isLive: boolean, isBroken: boolean): boolean => {
+    const shouldShowMockForFeed = (isLive: boolean, _isBroken: boolean): boolean => {
         if (isLive) return false;
-        // Never silently substitute FALLBACK_SNAPSHOT mock metrics when BigQuery returns an error
-        // (403/429/SQL failure) unless the user explicitly clicked opt-in sample preview.
-        if (isBroken) return showSamplePreview;
-        return true;
+        // Strict opt-in matching Live Activity: never silently substitute FALLBACK_SNAPSHOT
+        // mock metrics for unprovisioned or broken feeds unless the user explicitly enables Sample Preview.
+        return showSamplePreview;
     };
 
     const unprovisionedOverviewFeeds = useMemo(() => {
@@ -1446,47 +1702,29 @@ export function useOperationalDashboardState({
         isFeedbackBroken
     ]);
 
-    const isUsingFallbackData =
+    const hasUnprovisionedSources =
         !datasetId ||
         unprovisionedOverviewFeeds.length > 0 ||
-        (showSamplePreview && hasQueryErrors) ||
         (activeViewId !== 'overview' && !isViewLive(activeViewId) && !brokenViews.has(activeViewId));
+
+    const isUsingFallbackData = showSamplePreview && (hasUnprovisionedSources || hasQueryErrors);
 
     const fallbackDataNotice = useMemo<string | null>(() => {
         if (!isUsingFallbackData) return null;
         if (!datasetId) {
-            return 'Demo / Unprovisioned Telemetry Notice: No BigQuery log sink dataset is configured. Displaying simulated FALLBACK_SNAPSHOT demo data — not live production telemetry.';
+            return 'Sample Preview Enabled: No BigQuery log sink dataset is configured. Displaying opt-in simulated FALLBACK_SNAPSHOT data — not live production telemetry.';
         }
-        if (activeViewId !== 'overview' && !isViewLive(activeViewId) && !brokenViews.has(activeViewId)) {
-            return `Demo / Unprovisioned Telemetry Notice: \`${datasetId}.${activeViewId}\` is not provisioned in BigQuery. Displaying simulated FALLBACK_SNAPSHOT demo data — not live production telemetry.`;
+        if (activeViewId !== 'overview' && !isViewLive(activeViewId)) {
+            return `Sample Preview Enabled: \`${datasetId}.${activeViewId}\` is not live in BigQuery. Displaying opt-in simulated FALLBACK_SNAPSHOT data — not live production telemetry.`;
         }
-        if (unprovisionedOverviewFeeds.length > 0) {
-            return `Demo / Unprovisioned Telemetry Notice: Unprovisioned BigQuery feeds (${unprovisionedOverviewFeeds.join(', ')}) in \`${datasetId}\` are displaying simulated FALLBACK_SNAPSHOT demo data rather than live production telemetry.`;
-        }
-        if (showSamplePreview && hasQueryErrors) {
+        if (hasQueryErrors) {
             return `Sample Preview Enabled: Displaying opt-in simulated FALLBACK_SNAPSHOT data for failed BigQuery queries in \`${datasetId}\` — not live production telemetry.`;
         }
-        return null;
-    }, [isUsingFallbackData, datasetId, activeViewId, isViewLive, brokenViews, unprovisionedOverviewFeeds, showSamplePreview, hasQueryErrors]);
-
-    const hasZeroLiveSources =
-        !datasetId ||
-        (dataSourceMode === 'tables' ? availableMainTables.size === 0 : installedViews.size === 0);
-
-    useEffect(() => {
-        if (hasZeroLiveSources && fallbackDataNotice) {
-            setActionMessage((prev) =>
-                prev ?? {
-                    type: 'error',
-                    text: fallbackDataNotice
-                }
-            );
-        } else if (!isUsingFallbackData) {
-            setActionMessage((prev) =>
-                prev?.text.startsWith('Demo / Unprovisioned') ? null : prev
-            );
+        if (unprovisionedOverviewFeeds.length > 0) {
+            return `Sample Preview Enabled: Unprovisioned BigQuery feeds (${unprovisionedOverviewFeeds.join(', ')}) in \`${datasetId}\` are displaying opt-in simulated FALLBACK_SNAPSHOT data — not live production telemetry.`;
         }
-    }, [hasZeroLiveSources, fallbackDataNotice, isUsingFallbackData]);
+        return null;
+    }, [isUsingFallbackData, datasetId, activeViewId, isViewLive, unprovisionedOverviewFeeds, hasQueryErrors]);
 
     const dailyActivityData = isUserActivityLive
         ? liveData.dailyActivity || []
@@ -1533,28 +1771,34 @@ export function useOperationalDashboardState({
         if (isUserActivityLive) {
             return (liveData.dailyActivity || []).reduce((acc, curr) => acc + (curr.count || 0), 0);
         }
-        if (isUserActivityBroken && !showSamplePreview) {
-            return 0;
+        if (showSamplePreview) {
+            return FALLBACK_SNAPSHOT.overviewKpis.totalInteractions;
         }
-        return FALLBACK_SNAPSHOT.overviewKpis.totalInteractions;
-    }, [isUserActivityLive, isUserActivityBroken, showSamplePreview, liveData.dailyActivity]);
+        return 0;
+    }, [isUserActivityLive, showSamplePreview, liveData.dailyActivity]);
 
     const totalTelemetry = useMemo(() => {
         if (isGenAiTelemetryLive) {
+            if (liveData.telemetrySummary?.totalCalls !== undefined) {
+                return liveData.telemetrySummary.totalCalls;
+            }
             return (liveData.genaiTokens || []).reduce((acc, curr) => acc + (curr.inferenceCount || curr.calls || 0), 0);
         }
-        if (isGenAiTelemetryBroken && !showSamplePreview) {
-            return 0;
+        if (showSamplePreview) {
+            return FALLBACK_SNAPSHOT.overviewKpis.totalTelemetry;
         }
-        return FALLBACK_SNAPSHOT.overviewKpis.totalTelemetry;
-    }, [isGenAiTelemetryLive, isGenAiTelemetryBroken, showSamplePreview, liveData.genaiTokens]);
+        return 0;
+    }, [isGenAiTelemetryLive, showSamplePreview, liveData.telemetrySummary, liveData.genaiTokens]);
 
     const tokensTrackedStr = useMemo(() => {
         if (isGenAiTelemetryLive) {
-            const sum = (liveData.genaiTokens || []).reduce(
-                (acc, curr) => acc + (curr.inputTokens || 0) + (curr.outputTokens || 0),
-                0
-            );
+            const sum =
+                liveData.telemetrySummary !== undefined
+                    ? (liveData.telemetrySummary.totalInputTokens || 0) + (liveData.telemetrySummary.totalOutputTokens || 0)
+                    : (liveData.genaiTokens || []).reduce(
+                          (acc, curr) => acc + (curr.inputTokens || 0) + (curr.outputTokens || 0),
+                          0
+                      );
             if (sum >= 1_000_000) return `${(sum / 1_000_000).toFixed(1)}M`;
             if (sum >= 1_000) return `${(sum / 1_000).toFixed(1)}K`;
             return sum.toLocaleString();
@@ -1562,18 +1806,24 @@ export function useOperationalDashboardState({
         if (isGenAiTelemetryBroken && !showSamplePreview) {
             return 'Error';
         }
-        return '35.7M';
-    }, [isGenAiTelemetryLive, isGenAiTelemetryBroken, showSamplePreview, liveData.genaiTokens]);
+        if (showSamplePreview) {
+            return '35.7M';
+        }
+        return '—';
+    }, [isGenAiTelemetryLive, isGenAiTelemetryBroken, showSamplePreview, liveData.telemetrySummary, liveData.genaiTokens]);
 
     const activeConnectorsCount = useMemo(() => {
         if (isConnectorUsageLive) {
+            if (liveData.connectorSummary?.uniqueConnectors !== undefined) {
+                return liveData.connectorSummary.uniqueConnectors;
+            }
             return (liveData.connectorUsage || []).length;
         }
-        if (isConnectorUsageBroken && !showSamplePreview) {
-            return 0;
+        if (showSamplePreview) {
+            return FALLBACK_SNAPSHOT.overviewKpis.activeConnectors;
         }
-        return FALLBACK_SNAPSHOT.overviewKpis.activeConnectors;
-    }, [isConnectorUsageLive, isConnectorUsageBroken, showSamplePreview, liveData.connectorUsage]);
+        return 0;
+    }, [isConnectorUsageLive, showSamplePreview, liveData.connectorSummary, liveData.connectorUsage]);
 
     return {
         activeViewId,
@@ -1594,6 +1844,8 @@ export function useOperationalDashboardState({
         brokenViews,
         stubViews,
         hasQueryErrors,
+        hasUnprovisionedSources,
+        unprovisionedOverviewFeeds,
         showSamplePreview,
         installedViews,
         installedViewsMap,
@@ -1603,6 +1855,11 @@ export function useOperationalDashboardState({
         isConnectorUsageLive,
         isAiChoicesLive,
         isFeedbackLive,
+        isUserActivityBroken,
+        isGenAiTelemetryBroken,
+        isConnectorUsageBroken,
+        isAiChoicesBroken,
+        isFeedbackBroken,
         isUsingFallbackData,
         fallbackDataNotice,
         dailyActivityData,

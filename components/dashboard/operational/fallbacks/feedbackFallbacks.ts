@@ -74,6 +74,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
   "v_consolidated_ai_choices": [
     {
       "finish_reason": null,
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -82,6 +83,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "STOP",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -90,6 +92,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -98,6 +101,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -106,6 +110,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -114,6 +119,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -122,6 +128,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -130,6 +137,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -138,6 +146,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -146,6 +155,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -154,6 +164,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -162,6 +173,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -170,6 +182,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -178,6 +191,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -186,6 +200,7 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "finish_reason": "FINISH_REASON_UNSPECIFIED",
+      "role": "model",
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -333,6 +348,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
   "v_consolidated_user_messages": [
     {
       "insertId": "fu4dvne6f1sc",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -341,6 +358,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1mbybarf13zbeb",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -349,6 +368,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1jihmzkf12clds",
+      "role": "user",
+      "parts_count": 2,
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -357,6 +378,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f1sb",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -365,6 +388,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1mbybarf13zbea",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "43ddda93586ef77a",
       "table_date": "20260808",
@@ -373,6 +398,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1mbybarf13zb90",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "9bf2152ce59b9242",
       "table_date": "20260808",
@@ -381,6 +408,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1jihmzkf12cl8v",
+      "role": "user",
+      "parts_count": 2,
       "severity": "INFO",
       "spanId": "9bf2152ce59b9242",
       "table_date": "20260808",
@@ -389,6 +418,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f1na",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "9bf2152ce59b9242",
       "table_date": "20260808",
@@ -397,6 +428,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f1kt",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "a119a5780d9cf4b9",
       "table_date": "20260808",
@@ -405,6 +438,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1mbybarf13zae1",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "db74d1acbfd7eb11",
       "table_date": "20260808",
@@ -413,6 +448,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f0se",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "db74d1acbfd7eb11",
       "table_date": "20260808",
@@ -421,6 +458,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1mbybarf13zae0",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "db74d1acbfd7eb11",
       "table_date": "20260808",
@@ -429,6 +468,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "1jihmzkf12cklg",
+      "role": "user",
+      "parts_count": 2,
       "severity": "INFO",
       "spanId": "db74d1acbfd7eb11",
       "table_date": "20260808",
@@ -437,6 +478,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f0sd",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "db74d1acbfd7eb11",
       "table_date": "20260808",
@@ -445,6 +488,8 @@ export const feedbackFallbacks: Record<string, any[]> = {
     },
     {
       "insertId": "fu4dvne6f0s7",
+      "role": "user",
+      "parts_count": 1,
       "severity": "INFO",
       "spanId": "e0ca2019dd66a610",
       "table_date": "20260808",

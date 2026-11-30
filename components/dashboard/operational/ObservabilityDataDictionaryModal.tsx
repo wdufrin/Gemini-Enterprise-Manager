@@ -18,10 +18,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import {
     OPERATIONAL_VIEWS_METADATA,
     KPI_METRICS_INFO,
-    CHARTS_METADATA,
-    ViewMetadata,
-    MetricDefinition,
-    ChartMetadata
+    CHARTS_METADATA
 } from './analyticsMetadata';
 import { useModalA11y } from '../../../hooks/useModalA11y';
 
@@ -45,9 +42,12 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
     useModalA11y({ isOpen, onClose, containerRef: modalRef });
 
     const handleCopy = (text: string, key: string) => {
-        navigator.clipboard.writeText(text);
-        setCopiedKey(key);
-        setTimeout(() => setCopiedKey(null), 1800);
+        navigator.clipboard?.writeText(text).then(() => {
+            setCopiedKey(key);
+            setTimeout(() => setCopiedKey(null), 1800);
+        }).catch(() => {
+            // Clipboard write rejected
+        });
     };
 
     const viewsList = useMemo(() => Object.values(OPERATIONAL_VIEWS_METADATA), []);
@@ -137,6 +137,12 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
             description: 'Consolidated view grouping tool calls and search sources into normalized connector identities. Backed upstream by Log Router sink tables or _AllLogs.',
             tableType: 'Derived Operational View'
         });
+        map.set('gem_accel_user_activity', {
+            views: ['Live Activity Dashboard (Accelerated Mode)'],
+            charts: ['Request Volume', 'Agent Activity Breakdown', 'Top Agents Visualized', 'Agent Trace Latency Per Day'],
+            description: 'Opt-in, manually refreshed partitioned table of pre-extracted user activity fields for high-scale tenants. Avoids re-parsing raw jsonPayload JSON on every dashboard load.',
+            tableType: 'Opt-In Acceleration Table (Pre-extracted)'
+        });
         map.set('gemini_assist_activity', {
             views: ['v_consolidated_user_activity (optional)', 'v_gemini_assist_activity (optional)'],
             charts: ['Daily Interaction Volume', 'Agent Popularity Share'],
@@ -168,8 +174,9 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
     }, [tableMatrix, searchQuery]);
 
     const activeView = useMemo(() => {
-        return OPERATIONAL_VIEWS_METADATA[selectedViewId] || viewsList[0];
-    }, [selectedViewId, viewsList]);
+        if (filteredViews.length === 0) return null;
+        return filteredViews.find((v) => v.id === selectedViewId) || filteredViews[0];
+    }, [selectedViewId, filteredViews]);
 
     if (!isOpen) return null;
 
@@ -287,35 +294,48 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
                                 <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider px-2 py-1">
                                     Operational Views ({filteredViews.length})
                                 </div>
-                                {filteredViews.map((v) => {
-                                    const isSelected = v.id === selectedViewId;
-                                    return (
-                                        <button
-                                            key={v.id}
-                                            type="button"
-                                            onClick={() => setSelectedViewId(v.id)}
-                                            className={`w-full text-left p-2.5 rounded-lg text-xs transition-all flex flex-col gap-1 ${
-                                                isSelected
-                                                    ? 'bg-blue-600/20 border border-blue-500/80 text-white font-semibold'
-                                                    : 'hover:bg-gray-800/60 text-gray-300 border border-transparent'
-                                            }`}
-                                        >
-                                            <div className="flex items-center justify-between">
-                                                <span className="truncate">{v.title}</span>
-                                                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-gray-800 text-gray-400 shrink-0">
-                                                    {v.category}
-                                                </span>
-                                            </div>
-                                            <code className="text-[10px] font-mono text-blue-400 truncate">
-                                                {v.viewName}
-                                            </code>
-                                        </button>
-                                    );
-                                })}
+                                {filteredViews.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-gray-500">
+                                        No views match &quot;{searchQuery}&quot;.
+                                    </div>
+                                ) : (
+                                    filteredViews.map((v) => {
+                                        const isSelected = activeView?.id === v.id;
+                                        return (
+                                            <button
+                                                key={v.id}
+                                                type="button"
+                                                onClick={() => setSelectedViewId(v.id)}
+                                                className={`w-full text-left p-2.5 rounded-lg text-xs transition-all flex flex-col gap-1 ${
+                                                    isSelected
+                                                        ? 'bg-blue-600/20 border border-blue-500/80 text-white font-semibold'
+                                                        : 'hover:bg-gray-800/60 text-gray-300 border border-transparent'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between">
+                                                    <span className="truncate">{v.title}</span>
+                                                    <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-gray-800 text-gray-400 shrink-0">
+                                                        {v.category}
+                                                    </span>
+                                                </div>
+                                                <code className="text-[10px] font-mono text-blue-400 truncate">
+                                                    {v.viewName}
+                                                </code>
+                                            </button>
+                                        );
+                                    })
+                                )}
                             </div>
 
                             {/* Right View Inspector */}
                             <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+                                {!activeView ? (
+                                    <div className="h-full flex flex-col items-center justify-center text-center text-gray-500 space-y-2">
+                                        <p className="text-sm font-medium text-gray-300">No matching views found</p>
+                                        <p className="text-xs text-gray-500">Try clearing or broadening your search query.</p>
+                                    </div>
+                                ) : (
+                                    <>
                                 <div>
                                     <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
                                         <div className="flex items-center gap-2">
@@ -442,12 +462,21 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
                                         ))}
                                     </div>
                                 </div>
+                                    </>
+                                )}
                             </div>
                         </>
                     )}
 
                     {activeTab === 'metrics' && (
                         <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+                            {filteredMetrics.length === 0 && filteredCharts.length === 0 ? (
+                                <div className="h-full flex flex-col items-center justify-center text-center text-gray-500 space-y-2 py-12">
+                                    <p className="text-sm font-medium text-gray-300">No KPIs or charts match &quot;{searchQuery}&quot;</p>
+                                    <p className="text-xs text-gray-500">Try clearing or broadening your search query.</p>
+                                </div>
+                            ) : (
+                                <>
                             <div>
                                 <h4 className="text-sm font-semibold text-white uppercase tracking-wider mb-3">
                                     Summary KPI Boxes ({filteredMetrics.length})
@@ -565,6 +594,8 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
                                     ))}
                                 </div>
                             </div>
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -579,6 +610,11 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
                                 </p>
                             </div>
 
+                            {filteredTables.length === 0 ? (
+                                <div className="py-12 text-center text-xs text-gray-500">
+                                    No source tables match &quot;{searchQuery}&quot;.
+                                </div>
+                            ) : (
                             <div className="space-y-3">
                                 {filteredTables.map((tbl) => (
                                     <div
@@ -630,6 +666,7 @@ export const ObservabilityDataDictionaryModal: React.FC<Props> = ({
                                     </div>
                                 ))}
                             </div>
+                            )}
                         </div>
                     )}
                 </div>

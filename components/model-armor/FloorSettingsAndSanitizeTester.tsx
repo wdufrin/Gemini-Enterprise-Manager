@@ -137,6 +137,8 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
   const [piEnforcement, setPiEnforcement] = useState<'ENABLED' | 'DISABLED'>('ENABLED');
   const [piConfidence, setPiConfidence] = useState<string>('LOW_AND_ABOVE');
   const [maliciousUriEnforcement, setMaliciousUriEnforcement] = useState<'ENABLED' | 'DISABLED'>('ENABLED');
+  const [csamEnforcement, setCsamEnforcement] = useState<'ENABLED' | 'DISABLED'>('DISABLED');
+  const [csamConfidence, setCsamConfidence] = useState<string>('HIGH');
   const [sdpMode, setSdpMode] = useState<'DISABLED' | 'BASIC' | 'ADVANCED'>('BASIC');
   const [sdpInspectTemplate, setSdpInspectTemplate] = useState<string>('');
   const [sdpDeidentifyTemplate, setSdpDeidentifyTemplate] = useState<string>('');
@@ -181,6 +183,10 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
     setMaliciousUriEnforcement(
       fc.maliciousUriFilterSettings?.filterEnforcement === 'DISABLED' ? 'DISABLED' : 'ENABLED',
     );
+    setCsamEnforcement(
+      fc.csamFilterSettings?.filterEnforcement === 'ENABLED' ? 'ENABLED' : 'DISABLED',
+    );
+    setCsamConfidence(fc.csamFilterSettings?.confidenceLevel || 'HIGH');
 
     const advInspect = fc.sdpSettings?.advancedConfig?.inspectTemplate || '';
     const advDeid = fc.sdpSettings?.advancedConfig?.deidentifyTemplate || '';
@@ -317,6 +323,10 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
           },
           maliciousUriFilterSettings: {
             filterEnforcement: maliciousUriEnforcement,
+          },
+          csamFilterSettings: {
+            filterEnforcement: csamEnforcement,
+            ...(csamEnforcement === 'ENABLED' ? { confidenceLevel: csamConfidence } : {}),
           },
           sdpSettings,
           ...(activeRaiFilters.length > 0 ? { raiSettings: { raiFilters: activeRaiFilters } } : {}),
@@ -467,6 +477,35 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
           </div>
         )}
 
+        {/* Nov 2026 Model Armor Capabilities & Governance Guidance */}
+        <div
+          data-testid="model-armor-nov2026-guidance"
+          className="bg-blue-950/25 border border-blue-800/60 rounded-lg p-3.5 text-xs text-blue-100 space-y-1.5"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-blue-900/70 border border-blue-700 text-[10px] font-bold uppercase tracking-wider text-blue-200">
+              Nov 2026 GA Updates
+            </span>
+            <span className="font-semibold text-blue-200">
+              Enterprise Floor Governance &amp; Detector Upgrades
+            </span>
+          </div>
+          <ul className="list-disc list-inside space-y-1 text-gray-300">
+            <li>
+              <strong className="text-blue-200">Custom Organization Policies (GA, Nov 17, 2026):</strong>{' '}
+              Enforce mandatory <code className="text-gray-200">FloorSetting</code> guardrails org-wide so project admins cannot weaken baseline protection.
+            </li>
+            <li>
+              <strong className="text-blue-200">Rich-Document Image Screening (GA, Nov 10, 2026):</strong>{' '}
+              Embedded images inside PDF, DOCX, PPTX, and XLSX uploads are natively screened during sanitization.
+            </li>
+            <li>
+              <strong className="text-blue-200">PI &amp; Jailbreak <code className="text-blue-100">v4</code> (Latest, Nov 12, 2026):</strong>{' '}
+              Upgraded <code className="text-gray-200">v4</code> classifier improves prompt injection and jailbreak detection accuracy with lower false-positive rates.
+            </li>
+          </ul>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-900/70 p-4 rounded-lg border border-gray-700">
           <label className="flex items-start gap-2.5 cursor-pointer">
             <input
@@ -523,11 +562,16 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
         </div>
 
         {/* Core Detector Thresholds */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-gray-900/50 p-3.5 rounded-lg border border-gray-700 space-y-2">
-            <label htmlFor="floor-pi-enforcement" className="block text-xs font-bold uppercase text-gray-300">
-              Prompt Injection &amp; Jailbreak
-            </label>
+            <div className="flex items-center justify-between gap-1">
+              <label htmlFor="floor-pi-enforcement" className="block text-xs font-bold uppercase text-gray-300">
+                Prompt Injection &amp; Jailbreak
+              </label>
+              <span className="px-1.5 py-0.5 rounded bg-blue-900/50 border border-blue-700/60 text-[10px] font-semibold text-blue-200">
+                v4 Latest
+              </span>
+            </div>
             <select
               id="floor-pi-enforcement"
               aria-label="Floor Prompt Injection Enforcement"
@@ -543,6 +587,45 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
                 aria-label="Floor Prompt Injection Confidence"
                 value={piConfidence}
                 onChange={(e) => setPiConfidence(e.target.value)}
+                className="w-full bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 text-xs text-gray-200"
+              >
+                {CONFIDENCE_OPTIONS.map((c) => (
+                  <option key={c} value={c}>
+                    Confidence: {c}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="bg-gray-900/50 p-3.5 rounded-lg border border-gray-700 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="block text-xs font-bold uppercase text-gray-300">
+                CSAM Detection
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-blue-900/50 border border-blue-700/60 text-[10px] font-semibold text-blue-200">
+                Nov 5, 2026
+              </span>
+            </div>
+            <label className="flex items-center justify-between bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 cursor-pointer">
+              <span className="text-xs font-semibold text-white">
+                {csamEnforcement}
+              </span>
+              <input
+                type="checkbox"
+                data-testid="floor-csam-toggle"
+                aria-label="Floor CSAM Detection Enforcement"
+                checked={csamEnforcement === 'ENABLED'}
+                onChange={(e) => setCsamEnforcement(e.target.checked ? 'ENABLED' : 'DISABLED')}
+                className="h-4 w-4 rounded border-gray-500 bg-gray-900 text-blue-600 focus:ring-blue-500"
+              />
+            </label>
+            {csamEnforcement === 'ENABLED' && (
+              <select
+                data-testid="floor-csam-confidence"
+                aria-label="Floor CSAM Confidence Level"
+                value={csamConfidence}
+                onChange={(e) => setCsamConfidence(e.target.value)}
                 className="w-full bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 text-xs text-gray-200"
               >
                 {CONFIDENCE_OPTIONS.map((c) => (

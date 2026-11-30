@@ -163,7 +163,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:04:02",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"Mr. Whiskers Stage Name\",\"Mr. Whiskers\",\"The Secret Life of Mr. Whiskers\"]})",
       "trace": "9494887bbf25c32da285106b7359beac",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -177,7 +177,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:03:44",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"Mr. Whiskers stage name\",\"The Secret Life of Mr. Whiskers\",\"Mr. Whiskers\"]})",
       "trace": "b7a42846534bdd6c4c2a808f4d79f124",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -191,7 +191,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:04:22",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"Mr. Whiskers Stage Name\",\"Mr. Whiskers stage name\",\"The Secret Life of Mr. Whiskers\",\"Mr. Whiskers\"]})",
       "trace": "8ddf494836aae36e4ea6147424090d67",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -205,7 +205,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 19:03:22",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"Mr. Whiskers Stage Name\",\"Mr. Whiskers\",\"The Secret Life of Mr. Whiskers\"]})",
       "trace": "488020df8f7f26dcc65a494bc7202e2e",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -219,7 +219,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 19:02:22",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"\\\"Tress\\\" OR \\\"Lumar\\\"\",\"\\\"spores\\\" OR \\\"verdant\\\" OR \\\"zephyr\\\"\",\"\\\"Tress of the Emerald Sea\\\"\",\"\\\"World of Tress\\\"\"]})",
       "trace": "22dcce297846c30521a2ea033bff8dd2",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "Tell me about Tress's World"
     },
     {
@@ -233,7 +233,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 19:02:33",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"\\\"Tress's World\\\" OR \\\"Tresss World\\\"\",\"site:contoso.sharepoint.com \\\"Tress\\\"\",\"\\\"Tress\\\" site:contoso.sharepoint.com\"]})",
       "trace": "22dcce297846c30521a2ea033bff8dd2",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "Tell me about Tress's World"
     },
     {
@@ -247,7 +247,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 19:03:04",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"What is Mr. Whiskers Stage Name?\",\"Mr. Whiskers Stage Name\",\"Mr. Whiskers\"]})",
       "trace": "8b4b8828db98b6995c5d7ce0068e6035",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -261,7 +261,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 19:03:40",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"Mr. Whiskers Stage Name\",\"The Secret Life of Mr. Whiskers\",\"Mr. Whiskers\"]})",
       "trace": "4990ae0c78a01ee2d0884eaa072175cd",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -275,7 +275,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 16:03:47",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"What is Mr. Whiskers Stage Name?\",\"Mr. Whiskers Stage Name\",\"Mr. Whiskers Secret Life\",\"Mr. Whiskers\"]})",
       "trace": "697326d403001d731d7e8065cf252aa0",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -289,7 +289,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 16:03:17",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"What is Mr. Whiskers Stage Name?\",\"Mr. Whiskers Stage Name\",\"The Secret Life of Mr. Whiskers\",\"Mr. Whiskers\"]})",
       "trace": "12480bd0681133caa98013dcdf7f2b84",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -303,7 +303,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 16:02:55",
       "tool_calls": "sharepoint_agent__search_tool({\"queries\":[\"\\\"The Secret Life of Mr. Whiskers\\\"\",\"Mr. Whiskers stage name\",\"Mr. Whiskers\"]})",
       "trace": "47c028dda32ff6cf92cabd2bc223a6ac",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -317,7 +317,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-14 12:44:00",
       "tool_calls": "transfer_to_agent({\"agent_name\":\"app_builder_agent\"})",
       "trace": "1cbc4f238821316f3021ce63e0b0fdd5",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "Collect necessary information from the user query and transfer to canvas_agent or slidegen_agent to fulfill the user request.\nI need a mocked up agent library with tile cards that will provide the names of the agents with a short description and a view details button. when clicking the view details, a small popup overlay should come up with 2 tabs in it. the first tab would be details, owner, and a request access button. if the button is pressed, it should switch to tab 2 where the user can put in their email address and submit for access."
     },
     {
@@ -331,7 +331,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-25 15:47:46",
       "tool_calls": null,
       "trace": "0f598a5d4c3a7153938f252d8ee14adc",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "GMC Serra driving throught he desert\nFor context:\nThe file has been processed and saved to : image_1787672813949718.png with mime type: image/png\n[imagen_agent] said: Image generated by Nano Banana 2.\ncan you animate this video?\ncan you animate this video?\ncan you animate the image?"
     },
     {
@@ -345,7 +345,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-25 15:50:18",
       "tool_calls": null,
       "trace": "a375accb2f6abe09fdf8a01c391e3730",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "GMC Serra driving throught he desert\nFor context:\nThe file has been processed and saved to : image_1787672813949718.png with mime type: image/png\n[imagen_agent] said: Image generated by Nano Banana 2.\ncan you animate this video?\ncan you animate this video?\ncan you animate the image?\ncreate a video of a GMC serra driving through the desert.\ncreate a video of a GMC serra driving through the desert."
     },
     {
@@ -359,7 +359,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:03:49",
       "tool_calls": null,
       "trace": "b7a42846534bdd6c4c2a808f4d79f124",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -373,7 +373,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:00:59",
       "tool_calls": null,
       "trace": "5efd6b65a9d4f3a272a541f8892440f8",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -387,7 +387,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:01:51",
       "tool_calls": null,
       "trace": "05611e102dd2beb721ed8c155aab2e64",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "Tell me about Tress's World"
     },
     {
@@ -401,7 +401,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:00:44",
       "tool_calls": null,
       "trace": "ed47f30ec55d02e7abb39fd9e3d9c1c7",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -415,7 +415,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:04:06",
       "tool_calls": null,
       "trace": "9494887bbf25c32da285106b7359beac",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     },
     {
@@ -429,13 +429,13 @@ export const activityFallbacks: Record<string, any[]> = {
       "timestamp": "2026-08-12 15:00:21",
       "tool_calls": null,
       "trace": "3252d1ff9a5f02c809d201e7c1630930",
-      "user_id": "user",
+      "user_email": "user@example.com",
       "user_prompt": "What is Mr. Whiskers Stage Name?"
     }
   ],
   "v_gemini_search_activity": [
     {
-      "attribution_token": "_wL0fgEKCwj6jvPTBhC6v6MJEiQ2YWIxMWQ3My0wMDAwLTJlZWEtYmJkOS01ODI0MjliNGNmYzAiB0dFTkVSSUMqrAHW2N84wYOMOZzWty2goJY5gdeQOZ_Wty3GsPM4iN-pOMOw8ziy05c558LvOMLwnhWE44A5naCWOf3a-Div05c51bOCOeTC7zicwfQ4h-OAOcPw-DjB7Jo52eCkOZWSxTDUsp0V-tr4OJD3sjDA8Pg42LOCOaeF-Ti-g4w51v79ONn-_Tjiyp05qoX5OJnB9DiC3ZMyu8zsOLjM7DjhwKc509jfOL7smjmvxvI3MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_001",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -446,7 +446,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "gwP0NAEKCwiD7vbTBhCX77VBEiQ2YWFmNTZiZS0wMDAwLTJjMWQtOTFlZC0wODhiYzg3NDRlYjIiB0dFTkVSSUMqsAHkwu84wvCeFZzB9DjYs4I5kPeyMJWSxTC-g4w5-tr4OMDw-DjD8Pg44sqdOaqF-TjW_v04mcH0OK_G8je-7Jo509jfONbY3zi4zOw4u8zsOILdkzKgoJY54cCnOZvWty2B15A5jr6dFcGDjDmY1rctw7DzOMaw8ziE44A5r9OXOdSynRWdoJY5_dr4OOfC7ziy05c52f79OIffqTinhfk4h-OAOdWzgjnB7Jo52eCkOTABUo8BcHJvamVjdHMvMTgwMDU0MzczNjU1L2xvY2F0aW9ucy9nbG9iYWwvY29sbGVjdGlvbnMvZGVmYXVsdF9jb2xsZWMBFHgvZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfEQ6IMjM3Njgvc2VydmluZ0NvbmZpZ3MvZGVmYXVsdF9zZWFyY2g",
+      "attribution_token": "synthetic_attribution_token_002",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -457,7 +457,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "hAP0gwEKDAi47fbTBhCB0N2oAhIkNmFkM2M5M2ItMDAwMC0yYjYyLWFlZGYtNTgyNDI5YjUxNGU4IgdHRU5FUklDKrABwYOMOaCgljm-7Jo54cCnOdPY3zjW2N84uMzsOK_G8je7zOw4gt2TMpjWty3iyp05jr6dFZvWty2ZwfQ4wPD4ONizgjmqhfk4voOMOdb-_TjB7Jo5-tr4OKeF-TjZ_v045MLvOJzB9DiQ97IwlZLFMIffqTjD8Pg4h-OAOYTjgDn92vg41bOCOZ2gljnnwu84r9OXObLTlznC8J4V1LKdFdngpDnDsPM4xrDzOIHXkDkwAVKPAXByb2plY3RzLzE4MDA1NDM3MzY1NS9sb2NhdGlvbnMvZ2xvYmFsL2NvbGxlY3Rpb25zL2RlZmF1bHRfY29sbGVjdGlvbi9lbmdpbmVzL2Nvc21lcmUtMTc1NjEzNjUxMzkxNV8xNzU2MTM2NTIzNzY4L3NlcnZpbmdDb25maWdzL2RlZmF1bHRfc2VhcmNo",
+      "attribution_token": "synthetic_attribution_token_003",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -468,7 +468,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "8QHwmgoMCJGU6NMGEMGsjNcBEiQ2YTdlN2RjZi0wMDAwLTJmMzItYjhmMy1mNGY1ZTgwM2JlMDgiB0dFTkVSSUMqLJWSxTDC8J4V1LKdFY6-nRWb1rctkPeyMJjWty2B15A54sqdOYjfqTivxvI3MAFSgQFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2V1L2NvbGxlY3RpAQ8oZGVmYXVsdF9jb2wNFPA_L2VuZ2luZXMvaGlkZGVuLWdlLTJfMTc3NTQ4NTk0Mjg1Ni9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_004",
       "method_name": "Search",
       "result_ids": [],
       "search_query": "What is Mr. Whiskers Stage Name?",
@@ -477,7 +477,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "qos-test-user@example.com"
     },
     {
-      "attribution_token": "jwP0PgEKCwj0nZ7UBhCGmr12EiQ2YTg4MjQwMy0wMDAwLTIyNDUtODMzNC0xNGMxNGVmNTFlZmMiB0dFTkVSSUMqvAGZwfQ4l-SuOa_G8je-7Jo509jfONbY3zi4zOw4u8zsOILdkzKgoJY5m9a3LeX3vjnYs4I5jr6dFb6DjDmY1rctwPD4OOLKnTmqhfk41v79OITjgDmv05c51LKdFZ2gljn92vg458LvOLLTlznZ_v04p4X5OIfjgDnB7Jo51bOCOdngpDmrmr455MLvOJzB9DiB15A5wvCeFfra-DjBg4w5kPeyMJWSxTCa5K45iN-pOMPw-DjDsPM4xrDzODABUo8BcHJvamVjdHMvMTgwMDU0MzczNjU1L2xvY2F0aW9ucy9nbG9iYWwvY29sbGVjdGlvbnMvZGVmYXVsdF9jb2xsCRR4L2VuZ2luZXMvY29zbWVyZS0xNzU2MTM2NTEzOTE1XxEOiDIzNzY4L3NlcnZpbmdDb25maWdzL2RlZmF1bHRfc2VhcmNo",
+      "attribution_token": "synthetic_attribution_token_005",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -488,7 +488,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "kAP0PgEKDAi9tp3UBhCo0auhARIkNmIyOGRhYTYtMDAwMC0yMmJiLWEzODQtMTQyMjNiYWZjNDRlIgdHRU5FUklDKrwBnaCWOf3a-Div05c51LKdFYTjgDnZ4KQ558LvOLLTlznB7Jo5-tr4OIfjgDmnhfk42f79OKuavjnkwu84nMH0ONWzgjmB15A5wvCeFcPw-DiQ97IwlZLFMMOw8zjBg4w5muSuOYjfqTjGsPM4m9a3LZfkrjmZwfQ4r8byN6CgljnT2N84vuyaOdbY3zi7zOw4gt2TMpjWty2Ovp0VwPD4ONizgjm-g4w55fe-OeLKnTm4zOw4qoX5ONb-_TgwAVKPAXByb2plY3RzLzE4MDA1NDM3MzY1NS9sb2NhdGlvbnMvZ2xvYmFsL2NvbGxlY3Rpb25zL2RlZmF1bHRfY29sDRR4L2VuZ2luZXMvY29zbWVyZS0xNzU2MTM2NTEzOTE1XxEOiDIzNzY4L3NlcnZpbmdDb25maWdzL2RlZmF1bHRfc2VhcmNo",
+      "attribution_token": "synthetic_attribution_token_006",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -499,7 +499,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "kAP0PgEKDAj9y5vUBhDos9HcARIkNmIyZGUzNzEtMDAwMC0yNDRjLWI5NmUtMTRjMTRlZTY1NGM0IgdHRU5FUklDKrwBw_D4OJD3sjCnhfk41LKdFdb-_TjA8Pg4lZLFMNizgjnZ_v04voOMOdngpDmrmr45qoX5OOLKnTmH44A55fe-Oa_G8jeOvp0VmcH0OJfkrjmb1rctuMzsOLvM7DigoJY5gt2TMr7smjma5K45wYOMOZjWty2B15A509jfONbY3zjGsPM4w7DzOOfC7ziy05c5wvCeFZ2gljn92vg4hOOAOYjfqTjkwu84nMH0ONWzgjmv05c5-tr4OMHsmjkwAVKPAXByb2plY3RzLzE4MDA1NDM3MzY1NS9sb2NhdGlvbnMvZ2xvYmFsL2NvbGxlY3Rpb25zL2RlZmF1bHRfY29sDRR4L2VuZ2luZXMvY29zbWVyZS0xNzU2MTM2NTEzOTE1XxEOiDIzNzY4L3NlcnZpbmdDb25maWdzL2RlZmF1bHRfc2VhcmNo",
+      "attribution_token": "synthetic_attribution_token_007",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -510,7 +510,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "kAP0PgEKDAjNtp3UBhCFrcq3ARIkNmFiNTYzMTAtMDAwMC0yYTIwLThlOTQtODgzZDI0ZmVmZjdjIgdHRU5FUklDKrwBgt2TMpfkrjmOvp0Vw7DzOJnB9DjGsPM4iN-pOIHXkDma5K45wYOMOcHsmjmVksUw-tr4OKeF-Tjkwu84n9a3LZD3sjDD8Pg4nMH0ONn-_TiH44A5hOOAOf3a-DjVs4I5naCWOa_Tlzmy05c558LvOOLKnTnUsp0VwvCeFdngpDmrmr452LOCOcDw-Djl9745qoX5OL6DjDnW_v04oKCWOb7smjmc1rct09jfONbY3zi4zOw4r8byN7vM7DgwAVKPAXByb2plY3RzLzE4MDA1NDM3MzY1NS9sb2NhdGlvbnMvZ2xvYmFsL2NvbGxlY3Rpb25zL2RlZmF1bHRfY29sDRR4L2VuZ2luZXMvY29zbWVyZS0xNzU2MTM2NTEzOTE1XxEOiDIzNzY4L3NlcnZpbmdDb25maWdzL2RlZmF1bHRfc2VhcmNo",
+      "attribution_token": "synthetic_attribution_token_008",
       "method_name": "Search",
       "result_ids": [],
       "search_query": "jordan.lee@example.com",
@@ -519,7 +519,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAjWjsfUBhCHn9zeARIkNmE5ZTg3NWYtMDAwMC0yMzFiLWEwNjAtMDg5ZTA4MmIzOTBjIgdHRU5FUklDKswBr9OXOf3a-DiE44A51LKdFefC7zidoJY52eCkObLTlzne_Kw5weyaOfra-DjZ_v04h-OAOeTC7zjVs4I5nMH0OKuavjmVksUwgdeQOcLwnhWQ97Iww_D4OMGDjDmnhfk4w7DzOIjfqTjOh6U5muSuOcaw8zjLh6U5m9a3LZnB9DivxvI3u8zsOKCgljnT2N841tjfOL7smjmC3ZMy4fysObjM7DjYs4I5jr6dFcDw-Di-g4w5l-SuOeX3vjmY1rct4sqdOaqF-TjW_v04MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_009",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -530,7 +530,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAjU1MbUBhD36bDdARIkNmFjZWM4YzItMDAwMC0yNGYxLTk0NWYtMTRjMTRlZjExNDU0IgdHRU5FUklDKswB2LOCOdWzgjnkwu84nMH0OMPw-DiQ97Iwp4X5ONn-_Tj62vg4h-OAObLTlznB7Jo5q5q-OYTjgDnnwu84naCWOa_TlzmVksUwwvCeFdSynRXZ4KQ5xrDzOMOw8zj92vg4iN-pOMGDjDnl9745muSuOYHXkDnOh6U54fysOb7smjmf1rctnNa3LaCgljnT2N841tjfOK_G8je4zOw4u8zsOJfkrjmZwfQ4gt2TMsuHpTne_Kw5jr6dFeLKnTmqhfk41v79OL6DjDnA8Pg4MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_010",
       "method_name": "Search",
       "result_ids": [],
       "search_query": "jordan.lee@example.com",
@@ -539,7 +539,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAiQvMbUBhDbt-yaAhIkNmIxZjdmOWItMDAwMC0yMGNiLTgzOWYtNTgyNDI5YWQ4ZmMwIgdHRU5FUklDKswBweyaOZWSxTD62vg4p4X5OOTC7zjD8Pg4kPeyMNn-_TicwfQ4h-OAOdWzgjmE44A5_dr4OJ2gljmv05c558LvOLLTlznDsPM42eCkOdSynRXC8J4Vq5q-Ocaw8ziI36k4gdeQOc6HpTma5K45wYOMOaCgljm-7Jo5n9a3LeH8rDmc1rct09jfONbY3zi4zOw4y4elOa_G8je7zOw4l-SuOYLdkzLiyp05jr6dFZnB9Dje_Kw52LOCOcDw-Diqhfk45fe-Ob6DjDnW_v04MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_011",
       "method_name": "Search",
       "result_ids": [
         "5759022414081711844",
@@ -569,7 +569,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAjU1MbUBhDj2v2PAxIkNmFjZWM5MGEtMDAwMC0yNGYxLTk0NWYtMTRjMTRlZjExNDU0IgdHRU5FUklDKswBvuyaOZrkrjmgoJY54fysOZ_Wty2c1rct09jfONbY3zi4zOw4u8zsOJnB9DjLh6U5gt2TMpfkrjniyp05jr6dFd78rDmvxvI3wPD4OKqF-TjW_v042LOCOeX3vjm-g4w5p4X5OJD3sjDZ_v04-tr4OIfjgDnVs4I5lZLFMMPw-Djkwu84nMH0OITjgDmdoJY5r9OXObLTlznB7Jo558LvONngpDn92vg4wvCeFdSynRWrmr45w7DzOMaw8ziB15A5iN-pOM6HpTnBg4w5MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_012",
       "method_name": "Search",
       "result_ids": [],
       "search_query": "jordan.lee@example.com",
@@ -578,7 +578,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAiv1MbUBhC91fOiAhIkNmFjNjIzMDAtMDAwMC0yNGI5LWJjNTUtZDRmNTQ3ZWUwMGJjIgdHRU5FUklDKswBnaCWOf3a-Div05c51LKdFYTjgDnnwu84stOXOdngpDnB7Jo5-tr4OIfjgDmnhfk42f79OKuavjnkwu84nMH0ONWzgjmVksUwgdeQOc6HpTnC8J4Vn9a3LZD3sjDBg4w5w7DzOJrkrjnD8Pg4iN-pOMaw8zjLh6U5l-SuOZnB9DivxvI3oKCWOdPY3zi-7Jo51tjfOLvM7Djh_Kw5gt2TMtizgjmOvp0VwPD4OOX3vjm-g4w5nNa3LeLKnTm4zOw4qoX5ONb-_Tje_Kw5MAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_013",
       "method_name": "Search",
       "result_ids": [],
       "search_query": "jordan.lee@example.com",
@@ -587,7 +587,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "nAP0SAEKDAj7u8bUBhCfp-3cARIkNmFjYjQwZDUtMDAwMC0yM2UzLWFhNWYtMTRjMTRlZTdhMmQwIgdHRU5FUklDKsgBl-SuOZnB9DjLh6U5gt2TMpvWty2I36k4u8zsOLjM7Djh_Kw5oKCWOdPY3zi-7Jo5r8byN76DjDmY1rctwPD4ONizgjnl97451v79ONbY3zje_Kw54sqdOaqF-Tjnwu84stOXOcLwnhX92vg4naCWOYTjgDmv05c5nMH0ONngpDnVs4I55MLvOPra-DiH44A5w_D4OMHsmjmQ97IwmuSuOdSynRXBg4w5lZLFMKeF-TiB15A52f79OM6HpTmrmr45xrDzOMOw8zgwAVKPAXByb2plY3RzLzE4MDA1NDM3MzY1NS9sb2NhdGlvbnMvZ2xvYmFsL2NvbGxlY3Rpb25zL2RlZmF1bHRfYxUUeC9lbmdpbmVzL2Nvc21lcmUtMTc1NjEzNjUxMzkxNV8RDogyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_014",
       "method_name": "Search",
       "result_ids": [
         "announcement-document_1772747320274"
@@ -598,7 +598,7 @@ export const activityFallbacks: Record<string, any[]> = {
       "user_email": "admin@example.com"
     },
     {
-      "attribution_token": "oAP0nwEKDAjajsfUBhD9qb6_AxIkNmFhYjZlMzctMDAwMC0yZGUzLTljMzctMTQyMjNiYmY1OTJlIgdHRU5FUklDKswBuMzsOJzWty2Ovp0VgdeQOc6HpTmf1rctwYOMOeH8rDma5K45w7DzOIjfqTjGsPM4r9OXOf3a-DiE44A51LKdFefC7zidoJY52eCkObLTlznB7Jo5-tr4OKeF-TjZ_v045MLvOIfjgDnVs4I5q5q-Odizgjnl9745nMH0OMLwnhW-g4w5kPeyMJWSxTDA8Pg44sqdOcPw-Diqhfk41v79OMuHpTne_Kw5mcH0OJfkrjmvxvI3u8zsOKCgljnT2N841tjfOL7smjmC3ZMyMAFSjwFwcm9qZWN0cy8xODAwNTQzNzM2NTUvbG9jYXRpb25zL2dsb2JhbC9jb2xsZWN0aW9ucy9kZWZhdWx0X2NvbGxlY3Rpb24vZW5naW5lcy9jb3NtZXJlLTE3NTYxMzY1MTM5MTVfMTc1NjEzNjUyMzc2OC9zZXJ2aW5nQ29uZmlncy9kZWZhdWx0X3NlYXJjaA",
+      "attribution_token": "synthetic_attribution_token_015",
       "method_name": "Search",
       "result_ids": [
         "4523423883608176787",

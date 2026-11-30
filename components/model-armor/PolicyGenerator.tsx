@@ -67,6 +67,8 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
     dangerousContent: 'HIGH',
     jailbreak: true,
     maliciousUris: false,
+    csam: false,
+    csamConfidence: 'HIGH' as 'HIGH' | 'MEDIUM_AND_ABOVE' | 'LOW_AND_ABOVE',
   });
   const [exclusionRules, setExclusionRules] = useState<ExclusionRuleDraft[]>([]);
   const [logSanitizeOperations, setLogSanitizeOperations] = useState(false);
@@ -84,7 +86,7 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
   const [attachError, setAttachError] = useState<string | null>(null);
   const [attachResult, setAttachResult] = useState<string | null>(null);
 
-  const toggle = (key: 'pii' | 'jailbreak' | 'maliciousUris') =>
+  const toggle = (key: 'pii' | 'jailbreak' | 'maliciousUris' | 'csam') =>
     setConfig((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const toggleRai = (key: 'hateSpeech' | 'harassment' | 'sexuallyExplicit' | 'dangerousContent') => {
@@ -174,6 +176,8 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
         dangerousContent: 'HIGH',
         jailbreak: true,
         maliciousUris: false,
+        csam: false,
+        csamConfidence: 'HIGH',
       });
       setPolicyName('my-safety-policy-input');
       setPolicyType('input');
@@ -186,6 +190,8 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
         dangerousContent: 'HIGH',
         jailbreak: false,
         maliciousUris: true,
+        csam: false,
+        csamConfidence: 'HIGH',
       });
       setPolicyName('my-safety-policy-output');
       setPolicyType('output');
@@ -198,6 +204,8 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
         dangerousContent: 'LOW_AND_ABOVE',
         jailbreak: true,
         maliciousUris: true,
+        csam: true,
+        csamConfidence: 'LOW_AND_ABOVE',
       });
       setPolicyName('my-safety-policy-strict');
       setPolicyType('both');
@@ -265,6 +273,10 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
       },
       maliciousUriFilterSettings: {
         filterEnforcement: config.maliciousUris ? 'ENABLED' : 'DISABLED',
+      },
+      csamFilterSettings: {
+        filterEnforcement: config.csam ? 'ENABLED' : 'DISABLED',
+        ...(config.csam ? { confidenceLevel: config.csamConfidence } : {}),
       },
     };
 
@@ -731,6 +743,56 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
                   className="w-5 h-5 rounded bg-gray-800 border-gray-500 text-blue-500 focus:ring-blue-500"
                 />
               </label>
+              <div className="p-3 bg-gray-700/30 rounded-lg border border-gray-700 hover:bg-gray-700/50 space-y-2.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <span className="flex items-center gap-2 text-sm font-medium text-white">
+                      CSAM Filter
+                      <span className="px-1.5 py-0.5 rounded bg-blue-900/50 border border-blue-700/60 text-[10px] font-semibold text-blue-200">
+                        Nov 5, 2026
+                      </span>
+                    </span>
+                    <span className="text-xs text-gray-400">
+                      Detect and block CSAM content across text and rich-document images (<code className="text-gray-300">csamFilterSettings</code>)
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Enable CSAM Filter"
+                    data-testid="policy-csam-toggle"
+                    checked={config.csam}
+                    onChange={() => toggle('csam')}
+                    className="w-5 h-5 rounded bg-gray-800 border-gray-500 text-blue-500 focus:ring-blue-500"
+                  />
+                </label>
+                {config.csam && (
+                  <div className="flex items-center justify-between pt-2 border-t border-gray-700/70">
+                    <label
+                      htmlFor="policy-csam-confidence"
+                      className="text-xs font-medium text-gray-300"
+                    >
+                      CSAM Confidence Level
+                    </label>
+                    <select
+                      id="policy-csam-confidence"
+                      aria-label="CSAM Filter Confidence Level"
+                      data-testid="policy-csam-confidence"
+                      value={config.csamConfidence}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          csamConfidence: e.target.value as 'HIGH' | 'MEDIUM_AND_ABOVE' | 'LOW_AND_ABOVE',
+                        }))
+                      }
+                      className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:ring-blue-500"
+                    >
+                      <option value="LOW_AND_ABOVE">Low &amp; above (LOW_AND_ABOVE)</option>
+                      <option value="MEDIUM_AND_ABOVE">Medium &amp; above (MEDIUM_AND_ABOVE)</option>
+                      <option value="HIGH">High only (HIGH)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

@@ -2830,6 +2830,7 @@ describe('assistantEvaluationService', () => {
         engine: {
           ...baseEngine,
           modelConfigs: {
+            'gemini-3.6-flash': 'MODEL_ENABLED',
             'gemini-2.5-pro': 'MODEL_ENABLED',
             'gemini-2.5-flash': 'MODEL_ENABLED',
             'gemini-2.5-flash-lite': 'MODEL_ENABLED',
@@ -2848,12 +2849,82 @@ describe('assistantEvaluationService', () => {
         (f) => f.id === 'config-legacy-preview-models',
       );
       expect(legacyFinding).toBeDefined();
+      expect(legacyFinding?.currentValue).toContain('gemini-3.6-flash');
       expect(legacyFinding?.currentValue).toContain('gemini-2.5-pro');
       expect(legacyFinding?.currentValue).toContain('gemini-2.5-flash');
       expect(legacyFinding?.currentValue).toContain('gemini-2.5-flash-lite');
       expect(legacyFinding?.currentValue).toContain('gemini-2.0-flash');
       expect(legacyFinding?.currentValue).toContain('gemini-1.5-pro');
       expect(legacyFinding?.currentValue).not.toContain('gemini-2.5-flash-image');
+    });
+
+    it('recognizes Model Armor csamFilterSettings (confidenceLevel and filterEnforcement) as an active safety filter and flags disabled/empty CSAM templates', () => {
+      const assistantWithMa = {
+        ...baseAssistant,
+        customerPolicy: {
+          modelArmorConfig: {
+            userPromptTemplate: 'projects/test/locations/us/templates/csam-only-tpl',
+            failureMode: 'FAIL_CLOSED',
+          },
+        },
+      };
+
+      const activeByConfidence = evaluateAssistantData({
+        engine: baseEngine,
+        assistant: assistantWithMa,
+        agents: [healthyOrgSkill],
+        config: baseConfig,
+        dataStores: sampleDataStores,
+        modelArmorTemplates: [
+          {
+            name: 'projects/test/locations/us/templates/csam-only-tpl',
+            filterConfig: {
+              csamFilterSettings: { confidenceLevel: 'HIGH' },
+            },
+          } as never,
+        ],
+      });
+      expect(
+        activeByConfidence.findings.find((f) => f.id === 'security-model-armor-no-active-filters'),
+      ).toBeUndefined();
+
+      const activeByEnforcement = evaluateAssistantData({
+        engine: baseEngine,
+        assistant: assistantWithMa,
+        agents: [healthyOrgSkill],
+        config: baseConfig,
+        dataStores: sampleDataStores,
+        modelArmorTemplates: [
+          {
+            name: 'projects/test/locations/us/templates/csam-only-tpl',
+            filterConfig: {
+              csamFilterSettings: { filterEnforcement: 'ENABLED' },
+            },
+          } as never,
+        ],
+      });
+      expect(
+        activeByEnforcement.findings.find((f) => f.id === 'security-model-armor-no-active-filters'),
+      ).toBeUndefined();
+
+      const disabledCsam = evaluateAssistantData({
+        engine: baseEngine,
+        assistant: assistantWithMa,
+        agents: [healthyOrgSkill],
+        config: baseConfig,
+        dataStores: sampleDataStores,
+        modelArmorTemplates: [
+          {
+            name: 'projects/test/locations/us/templates/csam-only-tpl',
+            filterConfig: {
+              csamFilterSettings: { filterEnforcement: 'DISABLED', confidenceLevel: 'HIGH' },
+            },
+          } as never,
+        ],
+      });
+      expect(
+        disabledCsam.findings.find((f) => f.id === 'security-model-armor-no-active-filters'),
+      ).toBeDefined();
     });
   });
 });

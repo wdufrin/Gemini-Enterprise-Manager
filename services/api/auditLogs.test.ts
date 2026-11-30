@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -36,6 +38,10 @@ import { createGithubRepo } from '../githubApiCache';
 import { restoreAgentsIntoAssistant, executeRestoreDiscovery } from '../backup/restoreOperations';
 import * as apiService from '../apiService';
 import { Agent, AppEngine, Collection, DataStore } from '../../types';
+import {
+  AdminAuditTrailPanel,
+  formatAuditTimestampUtc,
+} from '../../components/audit/AdminAuditTrailPanel';
 
 vi.mock('./core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./core')>();
@@ -208,6 +214,100 @@ describe('Cloud Audit Logs API Service (services/api/auditLogs.ts)', () => {
     expect(lines[1]).toContain("'=cmd|' /C calc'!A0");
     // Embedded quotes and commas must be RFC-4180 quoted
     expect(lines[1]).toContain('"Denied, ""quoted"" reason"');
+
+    // When severity === 'ERROR' and statusCode is omitted, CSV must export 'ERROR' (NOT '0')
+    const errorWithoutCode = parseAuditLogEntry({
+      timestamp: '2026-11-19T12:05:00Z',
+      logName: 'projects/p/logs/cloudaudit.googleapis.com%2Factivity',
+      severity: 'ERROR',
+      protoPayload: {
+        serviceName: 'discoveryengine.googleapis.com',
+        methodName: 'CreateAgent',
+        resourceName: 'projects/p/locations/global/agents/a1',
+        authenticationInfo: { principalEmail: 'admin@corp.com' },
+      },
+    });
+    const okWithoutCode = parseAuditLogEntry({
+      timestamp: '2026-11-19T12:06:00Z',
+      logName: 'projects/p/logs/cloudaudit.googleapis.com%2Factivity',
+      severity: 'NOTICE',
+      protoPayload: {
+        serviceName: 'discoveryengine.googleapis.com',
+        methodName: 'GetAgent',
+        resourceName: 'projects/p/locations/global/agents/a1',
+        authenticationInfo: { principalEmail: 'admin@corp.com' },
+      },
+    });
+    const statusCsvLines = exportAuditLogsToCsv([errorWithoutCode, okWithoutCode]).split('\n');
+    expect(statusCsvLines[1].split(',')[8]).toBe('ERROR');
+    expect(statusCsvLines[2].split(',')[8]).toBe('0');
+  });
+
+  it('AdminAuditTrailPanel safely formats invalid timestamps without throwing and drops stale out-of-order responses', async () => {
+    expect(formatAuditTimestampUtc('not-a-valid-date')).toBe('not-a-valid-date');
+    expect(formatAuditTimestampUtc('')).toBe('N/A');
+    expect(formatAuditTimestampUtc('2026-11-19T10:15:30Z')).toBe('2026-11-19 10:15:30');
+
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    const firstPromise = new Promise((res) => {
+      resolveFirst = res;
+    });
+    const secondPromise = new Promise((res) => {
+      resolveSecond = res;
+    });
+
+    vi.mocked(core.gapiRequest)
+      .mockReturnValueOnce(firstPromise as never)
+      .mockReturnValueOnce(secondPromise as never);
+
+    render(React.createElement(AdminAuditTrailPanel, { projectId: 'acme-prod' }));
+
+    // Trigger a second query before the first resolves (e.g., switching time window)
+    const timeSelect = screen.getByDisplayValue('Last 7 Days');
+    fireEvent.change(timeSelect, { target: { value: '24h' } });
+
+    // Resolve the SECOND (newer) request first with a malformed timestamp
+    resolveSecond({
+      entries: [
+        {
+          insertId: 'newer-1',
+          logName: 'projects/acme-prod/logs/cloudaudit.googleapis.com%2Factivity',
+          timestamp: 'corrupted-timestamp',
+          severity: 'NOTICE',
+          protoPayload: {
+            serviceName: 'discoveryengine.googleapis.com',
+            methodName: 'NewerMethod',
+            authenticationInfo: { principalEmail: 'new@acme.com' },
+          },
+        },
+      ],
+    });
+
+    expect(await screen.findByText('NewerMethod')).toBeInTheDocument();
+    expect(screen.getByText('corrupted-timestamp')).toBeInTheDocument();
+
+    // Now resolve the FIRST (stale) request — it MUST NOT overwrite the newer entries!
+    resolveFirst({
+      entries: [
+        {
+          insertId: 'stale-1',
+          logName: 'projects/acme-prod/logs/cloudaudit.googleapis.com%2Factivity',
+          timestamp: '2026-11-19T10:00:00Z',
+          severity: 'NOTICE',
+          protoPayload: {
+            serviceName: 'discoveryengine.googleapis.com',
+            methodName: 'StaleMethod',
+            authenticationInfo: { principalEmail: 'stale@acme.com' },
+          },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('NewerMethod')).toBeInTheDocument();
+      expect(screen.queryByText('StaleMethod')).not.toBeInTheDocument();
+    });
   });
 });
 

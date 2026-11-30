@@ -270,6 +270,7 @@ export interface EvaluateAssistantInput {
 }
 
 const KNOWN_LEGACY_MODEL_IDS = new Set([
+  'gemini-3.6-flash',
   'gemini-2.5-pro',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
@@ -3101,7 +3102,7 @@ Activate this skill when the user specifically asks about **${profile.domainLabe
           basicConfig?: { filterEnforcement?: string };
           advancedConfig?: { inspectTemplate?: string; deidentifyTemplate?: string };
         };
-        csamFilterfilterSettings?: { filterEnforcement?: string };
+        csamFilterSettings?: { filterEnforcement?: string; confidenceLevel?: string };
       };
       const analysis = analyzeTemplateExclusionRules(tpl);
       if (analysis.hasExclusionRules) {
@@ -3127,7 +3128,13 @@ Activate this skill when the user specifically asks about **${profile.domainLabe
           fc.sdpSettings?.basicConfig?.filterEnforcement === 'ENABLED' ||
           Boolean(fc.sdpSettings?.advancedConfig?.inspectTemplate) ||
           Boolean(fc.sdpSettings?.advancedConfig?.deidentifyTemplate);
-        const hasCsam = fc.csamFilterfilterSettings?.filterEnforcement === 'ENABLED';
+        const csamCfg = fc.csamFilterSettings;
+        const hasCsam =
+          csamCfg?.filterEnforcement === 'ENABLED' ||
+          (Boolean(csamCfg?.confidenceLevel) &&
+            csamCfg?.confidenceLevel !== 'OFF' &&
+            csamCfg?.confidenceLevel !== 'CONFIDENCE_LEVEL_UNSPECIFIED' &&
+            csamCfg?.filterEnforcement !== 'DISABLED');
         if (!hasActiveRai && !hasJailbreak && !hasMaliciousUri && !hasSdp && !hasCsam) {
           filterlessTemplates.push(tplId);
         }

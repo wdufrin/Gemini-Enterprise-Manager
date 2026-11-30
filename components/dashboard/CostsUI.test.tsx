@@ -6,12 +6,17 @@ import CostsUI, {
   calculateEditionQuotas,
   resolveEditionFromTier,
   buildFinOpsBillingExportQuery,
+  classifyBillingExportTable,
+  sumTimeSeriesUsageInWindow,
+  MANUAL_BILLING_TABLE_OPTION,
+  FINOPS_SAVED_TABLES_STORAGE_KEY,
   DEFAULT_SINGLE_USER_MULTIPLIER,
   EDITION_QUOTA_SPECS,
 } from './CostsUI';
 import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../../utils/locations';
 import GEQuotaUsagePage from '../../pages/GEQuotaUsagePage';
 import * as api from '../../services/apiService';
+import * as bigqueryApi from '../../services/api/bigquery';
 
 vi.mock('../../services/apiService', () => ({
   listBillingAccounts: vi.fn(),
@@ -21,15 +26,50 @@ vi.mock('../../services/apiService', () => ({
   getCloudMonitoringMetrics: vi.fn(),
 }));
 
+vi.mock('../../services/api/bigquery', () => ({
+  listBigQueryDatasets: vi.fn(),
+  listBigQueryTables: vi.fn(),
+  dryRunBigQueryQuery: vi.fn(),
+  runBigQueryQuery: vi.fn(),
+}));
+
 const mockedApi = vi.mocked(api);
+const mockedBq = vi.mocked(bigqueryApi);
+
+const createInMemoryStorage = (): Storage => {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+};
 
 describe('CostsUI & GEQuotaUsagePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.defineProperty(window, 'localStorage', {
+      value: createInMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
     mockedApi.listBillingAccounts.mockResolvedValue({ billingAccounts: [] });
     mockedApi.listBillingAccountLicenseConfigs.mockResolvedValue({ billingAccountLicenseConfigs: [] });
     mockedApi.listLicenseConfigsUsageStats.mockResolvedValue({ licenseConfigUsageStats: [] });
     mockedApi.getCloudMonitoringMetrics.mockResolvedValue({ timeSeries: [] });
+    mockedBq.listBigQueryDatasets.mockResolvedValue({ datasets: [] });
+    mockedBq.listBigQueryTables.mockResolvedValue({ tables: [] });
+    mockedBq.dryRunBigQueryQuery.mockResolvedValue({ totalBytesProcessed: 1024 * 1024 });
+    mockedBq.runBigQueryQuery.mockResolvedValue({ jobComplete: true, rows: [], totalBytesProcessed: '1048576' });
   });
 
   it('calculates pooled quotas from Standard/Plus multipliers, omits shut-down Idea Generation, and renders tooltips on all 7 QuotaCards', async () => {
@@ -326,5 +366,169 @@ describe('CostsUI & GEQuotaUsagePage', () => {
       expect(screen.getByRole('option', { name: /europe-west2/i })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: /Canada \(In-Country DRZ\)/i })).toBeInTheDocument();
     });
+  });
+
+  it('auto-discovers BigQuery Cloud Billing Export tables into dropdown, excludes pricing tables, and supports switching to manual entry', async () => {
+    expect(classifyBillingExportTable('gcp_billing_export_resource_v1_01A2B3')).toBe('detailed');
+    expect(classifyBillingExportTable('gcp_billing_export_v1_01A2B3')).toBe('standard');
+    expect(classifyBillingExportTable('custom_billing_export_view')).toBe('custom');
+    expect(classifyBillingExportTable('cloud_pricing_export')).toBeNull();
+    expect(classifyBillingExportTable('random_analytics_table')).toBeNull();
+
+    mockedBq.listBigQueryDatasets.mockResolvedValue({
+      datasets: [
+        { datasetReference: { projectId: 'acme-prod', datasetId: 'billing_export' } },
+        { datasetReference: { projectId: 'acme-prod', datasetId: 'app_logs' } },
+      ],
+    });
+    mockedBq.listBigQueryTables.mockImplementation(async (_proj, datasetId) => {
+      if (datasetId === 'billing_export') {
+        return {
+          tables: [
+            { tableReference: { projectId: 'acme-prod', datasetId: 'billing_export', tableId: 'gcp_billing_export_v1_01A2B3' } },
+            { tableReference: { projectId: 'acme-prod', datasetId: 'billing_export', tableId: 'gcp_billing_export_resource_v1_01A2B3' } },
+            { tableReference: { projectId: 'acme-prod', datasetId: 'billing_export', tableId: 'cloud_pricing_export' } },
+          ],
+        };
+      }
+      return {
+        tables: [
+          { tableReference: { projectId: 'acme-prod', datasetId: 'app_logs', tableId: 'request_events' } },
+        ],
+      };
+    });
+
+    render(<CostsUI projectId="acme-prod" projectNumber="123456" activeSection="finops" />);
+
+    const select = (await screen.findByTestId('finops-billing-table-select')) as HTMLSelectElement;
+
+    // Auto-selects Detailed export first and hides manual input while in dropdown mode
+    await waitFor(() => {
+      expect(select.value).toBe('acme-prod.billing_export.gcp_billing_export_resource_v1_01A2B3');
+    });
+    expect(screen.queryByTestId('finops-billing-table-input')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('option', {
+        name: /acme-prod\.billing_export\.gcp_billing_export_v1_01A2B3 \(Standard\)/i,
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /cloud_pricing_export/i })).not.toBeInTheDocument();
+
+    // Switching dropdown to manual reveals input and saves cross-project table to history after dry run
+    fireEvent.change(select, { target: { value: MANUAL_BILLING_TABLE_OPTION } });
+    const manualInput = screen.getByTestId('finops-billing-table-input') as HTMLInputElement;
+    fireEvent.change(manualInput, { target: { value: 'bad; DROP TABLE x;--' } });
+    expect(screen.getByTestId('finops-table-validation-error')).toBeInTheDocument();
+    expect(screen.getByTestId('finops-dry-run-button')).toBeDisabled();
+
+    fireEvent.change(manualInput, {
+      target: { value: 'corp-finops.central_billing.gcp_billing_export_v1_*' },
+    });
+    fireEvent.click(screen.getByTestId('finops-dry-run-button'));
+
+    await waitFor(() => {
+      expect(mockedBq.dryRunBigQueryQuery).toHaveBeenCalledWith(
+        '123456',
+        expect.stringContaining('`corp-finops.central_billing.gcp_billing_export_v1_*`')
+      );
+    });
+
+    const saved = JSON.parse(window.localStorage.getItem(FINOPS_SAVED_TABLES_STORAGE_KEY) || '[]');
+    expect(saved).toContain('corp-finops.central_billing.gcp_billing_export_v1_*');
+    expect(
+      screen.getByRole('option', {
+        name: 'corp-finops.central_billing.gcp_billing_export_v1_*',
+      })
+    ).toBeInTheDocument();
+  });
+
+  it('falls back cleanly to manual entry with discovery note when BigQuery dataset listing fails', async () => {
+    mockedBq.listBigQueryDatasets.mockRejectedValue(new Error('403 PERMISSION_DENIED: bigquery.datasets.get'));
+
+    render(<CostsUI projectId="restricted-proj" activeSection="finops" />);
+
+    expect(await screen.findByTestId('finops-discovery-note')).toHaveTextContent(
+      /Could not scan BigQuery datasets in restricted-proj/i
+    );
+    const select = screen.getByTestId('finops-billing-table-select') as HTMLSelectElement;
+    expect(select.value).toBe(MANUAL_BILLING_TABLE_OPTION);
+    expect(screen.getByTestId('finops-billing-table-input')).toBeInTheDocument();
+  });
+
+  it('queries Cloud Monitoring with 3600s alignment (never 86400s), excludes pre-midnight points, and parses float values without parseInt truncation', async () => {
+    render(<CostsUI projectNumber="glm-prod-123" />);
+
+    await waitFor(() => {
+      expect(mockedApi.getCloudMonitoringMetrics).toHaveBeenCalled();
+    });
+
+    for (const call of mockedApi.getCloudMonitoringMetrics.mock.calls) {
+      expect(call[4]).toBe('ALIGN_SUM');
+      expect(call[5]).toBe('3600s');
+      expect(call[5]).not.toBe('86400s');
+    }
+
+    const windowStart = '2026-11-30T08:00:00.000Z';
+    const windowEnd = '2026-11-30T14:30:00.000Z';
+    const sum = sumTimeSeriesUsageInWindow(
+      [
+        {
+          points: [
+            // Yesterday's traffic (starts before Pacific midnight) -> MUST be excluded
+            {
+              interval: {
+                startTime: '2026-11-30T07:00:00.000Z',
+                endTime: '2026-11-30T08:00:00.000Z',
+              },
+              value: { int64Value: '9999' },
+            },
+            // Straddling bucket starting before Pacific midnight -> MUST be excluded
+            {
+              interval: {
+                startTime: '2026-11-30T07:30:00.000Z',
+                endTime: '2026-11-30T08:30:00.000Z',
+              },
+              value: { int64Value: '500' },
+            },
+            // Valid integer bucket today
+            {
+              interval: {
+                startTime: '2026-11-30T09:00:00.000Z',
+                endTime: '2026-11-30T10:00:00.000Z',
+              },
+              value: { int64Value: '40' },
+            },
+            // Valid fractional doubleValue today (must NOT truncate via parseInt)
+            {
+              interval: {
+                startTime: '2026-11-30T10:00:00.000Z',
+                endTime: '2026-11-30T11:00:00.000Z',
+              },
+              value: { doubleValue: 12.75 },
+            },
+            // Malformed/non-finite point -> MUST be safely ignored (no NaN)
+            {
+              interval: {
+                startTime: '2026-11-30T11:00:00.000Z',
+                endTime: '2026-11-30T12:00:00.000Z',
+              },
+              value: { int64Value: 'not-a-number' },
+            },
+            // Future point outside windowEnd -> MUST be excluded
+            {
+              interval: {
+                startTime: '2026-11-30T14:00:00.000Z',
+                endTime: '2026-11-30T15:00:00.000Z',
+              },
+              value: { int64Value: '888' },
+            },
+          ],
+        },
+      ],
+      windowStart,
+      windowEnd,
+    );
+
+    expect(sum).toBe(52.75);
   });
 });

@@ -44,6 +44,23 @@ export interface GenAiTokenItem {
     [key: string]: unknown;
 }
 
+export interface TelemetrySummaryItem {
+    totalCalls: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalToolCalls?: number;
+    avgStepLatencyMs?: number;
+    p50LatencyMs?: number;
+    p95LatencyMs?: number;
+    stopCount?: number;
+}
+
+export interface ConnectorSummaryItem {
+    totalInvocations: number;
+    uniqueConnectors: number;
+    uniqueUsers?: number;
+}
+
 export interface ToolInvocationItem {
     tool?: string;
     count?: number;
@@ -64,8 +81,10 @@ export interface TopConnectorUserItem {
 
 export interface TelemetryOverviewLiveData {
     genaiTokens?: GenAiTokenItem[];
+    telemetrySummary?: TelemetrySummaryItem;
     toolInvocations?: ToolInvocationItem[];
     connectorUsage?: ConnectorUsageItem[];
+    connectorSummary?: ConnectorSummaryItem;
     topConnectorUsers?: TopConnectorUserItem[];
     [key: string]: unknown;
 }
@@ -96,11 +115,11 @@ interface TelemetryAndConnectorPanelsProps {
 
 const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16', '#F97316'];
 
-function computePercentile(sortedValues: number[], percentile: number): number {
+export function computePercentile(sortedValues: number[], percentile: number): number {
     if (sortedValues.length === 0) return 0;
     const idx = Math.min(
         sortedValues.length - 1,
-        Math.max(0, Math.floor((percentile / 100) * sortedValues.length))
+        Math.max(0, Math.ceil((percentile / 100) * sortedValues.length) - 1)
     );
     return Math.round(sortedValues[idx]);
 }
@@ -110,6 +129,21 @@ function formatLatencyMs(ms: number): string {
     if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
     return `${Math.round(ms)}ms`;
 }
+
+export function formatTokenCount(value: number): string {
+    const n = Number(value) || 0;
+    if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return Math.round(n).toLocaleString();
+}
+
+const EmptyPanelChart: React.FC<{ message?: string }> = ({
+    message = 'No records available in this view.'
+}) => (
+    <div className="h-64 w-full flex items-center justify-center rounded-lg border border-gray-800 bg-gray-950/40 text-xs text-gray-500">
+        {message}
+    </div>
+);
 
 export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsProps> = ({
     viewId,
@@ -138,7 +172,7 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                 inTokens += inp;
                 outTokens += out;
 
-                const finishReason = String(d.finish_reason || 'STOP').trim().toUpperCase();
+                const finishReason = String(d.finish_reason ?? '').trim().toUpperCase();
                 if (finishReason === 'STOP') {
                     stopCompletionsCount++;
                 }
@@ -168,10 +202,16 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                 }
 
                 if (d.tool_calls && String(d.tool_calls).trim() !== '') {
-                    toolCallsCount++;
-                    const match = String(d.tool_calls).match(/^([a-zA-Z0-9_-]+)/);
-                    const name = match ? match[1] : 'other_tool';
-                    toolCounts[name] = (toolCounts[name] || 0) + 1;
+                    const toolItems = String(d.tool_calls)
+                        .split('; ')
+                        .map((item) => item.trim())
+                        .filter(Boolean);
+                    toolItems.forEach((item) => {
+                        toolCallsCount++;
+                        const match = item.match(/^([a-zA-Z0-9_-]+)/);
+                        const name = match ? match[1] : 'other_tool';
+                        toolCounts[name] = (toolCounts[name] || 0) + 1;
+                    });
                 }
             });
 
@@ -180,7 +220,15 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                 agentTraceDurations[agent].push(durationMs);
             });
 
-            if (overviewLiveData?.genaiTokens && overviewLiveData.genaiTokens.length > 0) {
+            const summary = overviewLiveData?.telemetrySummary;
+            if (summary) {
+                inTokens = summary.totalInputTokens ?? inTokens;
+                outTokens = summary.totalOutputTokens ?? outTokens;
+                totalTelemetryCount = summary.totalCalls ?? enrichedRows.length;
+                if (summary.totalToolCalls !== undefined) {
+                    toolCallsCount = summary.totalToolCalls;
+                }
+            } else if (overviewLiveData?.genaiTokens && overviewLiveData.genaiTokens.length > 0) {
                 inTokens = overviewLiveData.genaiTokens.reduce((acc: number, t: GenAiTokenItem) => acc + (t.inputTokens || 0), 0);
                 outTokens = overviewLiveData.genaiTokens.reduce((acc: number, t: GenAiTokenItem) => acc + (t.outputTokens || 0), 0);
                 totalTelemetryCount = overviewLiveData.genaiTokens.reduce(
@@ -195,7 +243,7 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                 totalTelemetryCount = enrichedRows.length;
             }
 
-            if (overviewLiveData?.toolInvocations && overviewLiveData.toolInvocations.length > 0) {
+            if (summary?.totalToolCalls === undefined && overviewLiveData?.toolInvocations && overviewLiveData.toolInvocations.length > 0) {
                 toolCallsCount = overviewLiveData.toolInvocations.reduce((acc: number, t: ToolInvocationItem) => acc + (t.count || 0), 0);
             }
 
@@ -209,51 +257,14 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                     ? Math.round(stepLatencies.reduce((acc, v) => acc + v, 0) / stepLatencies.length)
                     : 0;
 
+            // Use true fleet-level APPROX_QUANTILES from BigQuery summary rather than averaging per-agent quantiles
+            const p50TraceLatencyMs = summary?.p50LatencyMs ?? rowP50LatencyMs;
+            const p95TraceLatencyMs = summary?.p95LatencyMs ?? rowP95LatencyMs;
+            const avgStepLatencyMs = summary?.avgStepLatencyMs ?? rowAvgStepLatencyMs;
+
             const liveTokensWithLatency = (overviewLiveData?.genaiTokens || []).filter(
                 (t) => (t.p50LatencyMs || 0) > 0 || (t.p95LatencyMs || 0) > 0 || (t.avgStepLatencyMs || 0) > 0
             );
-            const p50Tokens = liveTokensWithLatency.filter((t) => (t.p50LatencyMs || 0) > 0);
-            const p50Weight = p50Tokens.reduce(
-                (acc, t) => acc + Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                0
-            );
-            const p95Tokens = liveTokensWithLatency.filter((t) => (t.p95LatencyMs || 0) > 0);
-            const p95Weight = p95Tokens.reduce(
-                (acc, t) => acc + Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                0
-            );
-            const stepTokens = liveTokensWithLatency.filter((t) => (t.avgStepLatencyMs || 0) > 0);
-            const stepWeight = stepTokens.reduce(
-                (acc, t) => acc + Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                0
-            );
-            const p50TraceLatencyMs =
-                p50Tokens.length > 0 && p50Weight > 0
-                    ? Math.round(
-                          p50Tokens.reduce(
-                              (acc, t) => acc + (t.p50LatencyMs || 0) * Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                              0
-                          ) / p50Weight
-                      )
-                    : rowP50LatencyMs;
-            const p95TraceLatencyMs =
-                p95Tokens.length > 0 && p95Weight > 0
-                    ? Math.round(
-                          p95Tokens.reduce(
-                              (acc, t) => acc + (t.p95LatencyMs || 0) * Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                              0
-                          ) / p95Weight
-                      )
-                    : rowP95LatencyMs;
-            const avgStepLatencyMs =
-                stepTokens.length > 0 && stepWeight > 0
-                    ? Math.round(
-                          stepTokens.reduce(
-                              (acc, t) => acc + (t.avgStepLatencyMs || 0) * Math.max(1, t.inferenceCount ?? t.calls ?? 1),
-                              0
-                          ) / stepWeight
-                      )
-                    : rowAvgStepLatencyMs;
 
             const agentLatencyChartData =
                 liveTokensWithLatency.length > 0
@@ -314,19 +325,55 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
 
             const totalTokensNum = inTokens + outTokens;
             const totalTokensFormatted = totalTokensNum > 0
-                ? totalTokensNum >= 1_000_000
-                    ? `${(totalTokensNum / 1_000_000).toFixed(1)}M`
-                    : `${(totalTokensNum / 1_000).toFixed(1)}K`
+                ? formatTokenCount(totalTokensNum)
                 : isSimulated
                     ? '35.7M'
                     : '0';
 
             const stopCompletionRate =
-                enrichedRows.length > 0
-                    ? `${Math.round((stopCompletionsCount / enrichedRows.length) * 100)}%`
+                summary?.stopCount !== undefined && summary.totalCalls > 0
+                    ? `${Math.round((summary.stopCount / summary.totalCalls) * 100)}%`
+                    : enrichedRows.length > 0
+                        ? `${Math.round((stopCompletionsCount / enrichedRows.length) * 100)}%`
+                        : isSimulated
+                            ? '100%'
+                            : '—';
+
+            const agentsChartRows =
+                topAgents.length > 0
+                    ? topAgents
                     : isSimulated
-                        ? '100%'
-                        : '—';
+                        ? [
+                              { agent: 'Cosmere', inputTokens: 14200000, outputTokens: 3100000, total: 17300000 },
+                              { agent: 'Entraid', inputTokens: 8900000, outputTokens: 1450000, total: 10350000 },
+                              { agent: 'Sharepoint', inputTokens: 5200000, outputTokens: 980000, total: 6180000 },
+                              { agent: 'Support', inputTokens: 2100000, outputTokens: 420000, total: 2520000 }
+                          ]
+                        : [];
+
+            const toolsChartRows =
+                sortedTools.length > 0
+                    ? sortedTools
+                    : isSimulated
+                        ? [
+                              { tool: 'sharepoint_search', count: 987 },
+                              { tool: 'ingestion_search', count: 316 },
+                              { tool: 'cosmere', count: 256 },
+                              { tool: 'google_search', count: 142 },
+                              { tool: 'jira_search', count: 46 }
+                          ]
+                        : [];
+
+            const latencyChartRows =
+                agentLatencyChartData.length > 0
+                    ? agentLatencyChartData
+                    : isSimulated
+                        ? [
+                              { agent: 'Cosmere', p50LatencyMs: 4200, p95LatencyMs: 9800, avgStepLatencyMs: 3100 },
+                              { agent: 'Entraid', p50LatencyMs: 4800, p95LatencyMs: 11000, avgStepLatencyMs: 3600 },
+                              { agent: 'Sharepoint', p50LatencyMs: 3500, p95LatencyMs: 7400, avgStepLatencyMs: 2800 }
+                          ]
+                        : [];
 
             return (
                 <div className="space-y-6">
@@ -351,7 +398,9 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                                 {totalTokensFormatted}
                             </div>
                             <div className="text-[11px] text-purple-400 mt-1">
-                                {inTokens > 0 ? `${(inTokens / 1000000).toFixed(1)}M in / ${(outTokens / 1000000).toFixed(1)}M out` : 'Input & Output volume'}
+                                {totalTokensNum > 0
+                                    ? `${formatTokenCount(inTokens)} in / ${formatTokenCount(outTokens)} out`
+                                    : 'Input & Output volume'}
                             </div>
                         </div>
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-4">
@@ -381,73 +430,70 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                                 Token Consumption by Agent (Input vs Output)
                             </h4>
-                            <div className="h-64 w-full">
-                                <ResponsiveContainer width="100%" height={256}>
-                                    <BarChart data={topAgents.length > 0 ? topAgents : isSimulated ? [
-                                        { agent: 'Cosmere', inputTokens: 14200000, outputTokens: 3100000, total: 17300000 },
-                                        { agent: 'Entraid', inputTokens: 8900000, outputTokens: 1450000, total: 10350000 },
-                                        { agent: 'Sharepoint', inputTokens: 5200000, outputTokens: 980000, total: 6180000 },
-                                        { agent: 'Support', inputTokens: 2100000, outputTokens: 420000, total: 2520000 }
-                                    ] : []}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
-                                        <XAxis dataKey="agent" stroke="#9CA3AF" fontSize={11} interval={0} angle={-15} textAnchor="end" />
-                                        <YAxis stroke="#9CA3AF" fontSize={11} tickFormatter={(v) => `${(v / 1000000).toFixed(1)}M`} />
-                                        <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
-                                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                                        <Bar dataKey="inputTokens" name="Input Tokens" stackId="a" fill="#3B82F6" isAnimationActive={false} />
-                                        <Bar dataKey="outputTokens" name="Output Tokens" stackId="a" fill="#10B981" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
+                            {agentsChartRows.length === 0 ? (
+                                <EmptyPanelChart message="No token consumption records available." />
+                            ) : (
+                                <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height={256}>
+                                        <BarChart data={agentsChartRows}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
+                                            <XAxis dataKey="agent" stroke="#9CA3AF" fontSize={11} interval={0} angle={-15} textAnchor="end" />
+                                            <YAxis stroke="#9CA3AF" fontSize={11} tickFormatter={(v) => formatTokenCount(Number(v))} />
+                                            <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
+                                            <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
+                                            <Bar dataKey="inputTokens" name="Input Tokens" stackId="a" fill="#3B82F6" isAnimationActive={false} />
+                                            <Bar dataKey="outputTokens" name="Output Tokens" stackId="a" fill="#10B981" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
                         </div>
 
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-5">
                             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                                 Top Executed Tools & Connectors
                             </h4>
-                            <div className="h-64 w-full">
-                                <ResponsiveContainer width="100%" height={256}>
-                                    <BarChart layout="vertical" data={sortedTools.length > 0 ? sortedTools : isSimulated ? [
-                                        { tool: 'sharepoint_search', count: 987 },
-                                        { tool: 'ingestion_search', count: 316 },
-                                        { tool: 'cosmere', count: 256 },
-                                        { tool: 'google_search', count: 142 },
-                                        { tool: 'jira_search', count: 46 }
-                                    ] : []}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
-                                        <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
-                                        <YAxis type="category" dataKey="tool" stroke="#9CA3AF" fontSize={10} width={100} />
-                                        <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
-                                        <Bar dataKey="count" name="Calls" fill="#F59E0B" radius={[0, 4, 4, 0]} isAnimationActive={false} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
+                            {toolsChartRows.length === 0 ? (
+                                <EmptyPanelChart message="No tool invocation records available." />
+                            ) : (
+                                <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height={256}>
+                                        <BarChart layout="vertical" data={toolsChartRows}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
+                                            <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
+                                            <YAxis type="category" dataKey="tool" stroke="#9CA3AF" fontSize={10} width={100} />
+                                            <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
+                                            <Bar dataKey="count" name="Calls" fill="#F59E0B" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
                         </div>
 
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-5">
                             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                                 Inference & Tool-Loop Latency by Agent (ms)
                             </h4>
-                            <div className="h-64 w-full">
-                                <ResponsiveContainer width="100%" height={256}>
-                                    <BarChart data={agentLatencyChartData.length > 0 ? agentLatencyChartData : isSimulated ? [
-                                        { agent: 'Cosmere', p50LatencyMs: 4200, p95LatencyMs: 9800, avgStepLatencyMs: 3100 },
-                                        { agent: 'Entraid', p50LatencyMs: 4800, p95LatencyMs: 11000, avgStepLatencyMs: 3600 },
-                                        { agent: 'Sharepoint', p50LatencyMs: 3500, p95LatencyMs: 7400, avgStepLatencyMs: 2800 }
-                                    ] : []}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
-                                        <XAxis dataKey="agent" stroke="#9CA3AF" fontSize={11} interval={0} angle={-15} textAnchor="end" />
-                                        <YAxis stroke="#9CA3AF" fontSize={11} tickFormatter={(v) => `${(Number(v) / 1000).toFixed(1)}s`} />
-                                        <Tooltip
-                                            contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }}
-                                            formatter={(value: unknown) => [`${Number(value).toLocaleString()} ms`, undefined]}
-                                        />
-                                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                                        <Bar dataKey="p50LatencyMs" name="P50 Trace (ms)" fill="#06B6D4" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                                        <Bar dataKey="p95LatencyMs" name="P95 Trace (ms)" fill="#F59E0B" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
+                            {latencyChartRows.length === 0 ? (
+                                <EmptyPanelChart message="No multi-step trace latency records available." />
+                            ) : (
+                                <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height={256}>
+                                        <BarChart data={latencyChartRows}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
+                                            <XAxis dataKey="agent" stroke="#9CA3AF" fontSize={11} interval={0} angle={-15} textAnchor="end" />
+                                            <YAxis stroke="#9CA3AF" fontSize={11} tickFormatter={(v) => `${(Number(v) / 1000).toFixed(1)}s`} />
+                                            <Tooltip
+                                                contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }}
+                                                formatter={(value: unknown) => [`${Number(value).toLocaleString()} ms`, undefined]}
+                                            />
+                                            <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
+                                            <Bar dataKey="p50LatencyMs" name="P50 Trace (ms)" fill="#06B6D4" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                                            <Bar dataKey="p95LatencyMs" name="P95 Trace (ms)" fill="#F59E0B" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -458,8 +504,16 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
         case 'v_user_connector_usage_30d': {
             const is30d = viewId === 'v_user_connector_usage_30d';
             let totalInvocations = data.reduce((acc, d) => acc + (Number(d.usage_count) || 0), 0);
-            let uniqueConnectors = new Set(data.map((d) => d.connector_name)).size;
-            let uniqueUsers = new Set(data.map((d) => d.user_email)).size;
+            let uniqueConnectors = new Set(
+                data
+                    .map((d) => d.connector_name)
+                    .filter((c) => c !== null && c !== undefined && String(c).trim() !== '')
+            ).size;
+            let uniqueUsers = new Set(
+                data
+                    .map((d) => d.user_email)
+                    .filter((u) => u !== null && u !== undefined && String(u).trim() !== '')
+            ).size;
 
             const connectorTotals: Record<string, number> = {};
             const userTotals: Record<string, number> = {};
@@ -470,19 +524,35 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                 const cnt = Number(d.usage_count) || 0;
                 connectorTotals[c] = (connectorTotals[c] || 0) + cnt;
 
-                const u = d.user_email || 'Unknown';
-                userTotals[u] = (userTotals[u] || 0) + cnt;
+                if (d.user_email !== null && d.user_email !== undefined && String(d.user_email).trim() !== '') {
+                    const u = String(d.user_email).trim();
+                    userTotals[u] = (userTotals[u] || 0) + cnt;
+                }
 
                 const t = d.connector_type || 'Agent Tool';
                 typeTotals[t] = (typeTotals[t] || 0) + cnt;
             });
 
-            if ((is30d || data.length === 0) && overviewLiveData?.connectorUsage && overviewLiveData.connectorUsage.length > 0) {
-                totalInvocations = overviewLiveData.connectorUsage.reduce((acc: number, c: ConnectorUsageItem) => acc + (c.calls || 0), 0);
-                uniqueConnectors = overviewLiveData.connectorUsage.length;
-            }
-            if ((is30d || data.length === 0) && overviewLiveData?.topConnectorUsers && overviewLiveData.topConnectorUsers.length > 0) {
-                uniqueUsers = Math.max(uniqueUsers, overviewLiveData.topConnectorUsers.length);
+            const connSummary = overviewLiveData?.connectorSummary;
+            if (is30d || data.length === 0) {
+                if (connSummary) {
+                    totalInvocations = connSummary.totalInvocations ?? totalInvocations;
+                    uniqueConnectors = connSummary.uniqueConnectors ?? uniqueConnectors;
+                    if (connSummary.uniqueUsers !== undefined) {
+                        uniqueUsers = connSummary.uniqueUsers;
+                    }
+                } else {
+                    if (overviewLiveData?.connectorUsage && overviewLiveData.connectorUsage.length > 0) {
+                        totalInvocations = overviewLiveData.connectorUsage.reduce(
+                            (acc: number, c: ConnectorUsageItem) => acc + (c.calls || 0),
+                            0
+                        );
+                        uniqueConnectors = overviewLiveData.connectorUsage.length;
+                    }
+                    if (overviewLiveData?.topConnectorUsers && overviewLiveData.topConnectorUsers.length > 0) {
+                        uniqueUsers = Math.max(uniqueUsers, overviewLiveData.topConnectorUsers.length);
+                    }
+                }
             }
 
             const sortedConnectors = (is30d || data.length === 0) && overviewLiveData?.connectorUsage && overviewLiveData.connectorUsage.length > 0
@@ -498,6 +568,34 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                     .map(([user, calls]) => ({ user, calls }))
                     .sort((a, b) => b.calls - a.calls)
                     .slice(0, 6);
+
+            const typeEntries = Object.entries(typeTotals).map(([name, value]) => ({ name, value }));
+
+            const connectorsChartRows =
+                sortedConnectors.length > 0
+                    ? sortedConnectors
+                    : isSimulated
+                        ? [
+                              { connector: 'SharePoint', calls: 987 },
+                              { connector: 'Ingestion Search', calls: 316 },
+                              { connector: 'Cosmere', calls: 259 },
+                              { connector: 'Google Search', calls: 9 },
+                              { connector: 'Email', calls: 4 },
+                              { connector: 'Google Drive', calls: 3 },
+                              { connector: 'Jira', calls: 2 }
+                          ]
+                        : [];
+
+            const usersChartRows =
+                sortedUsers.length > 0
+                    ? sortedUsers
+                    : isSimulated
+                        ? [
+                              { user: 'qos-test-user@example.com', calls: 744 },
+                              { user: 'admin@example.com', calls: 291 },
+                              { user: 'alex.morgan@example.com', calls: 95 }
+                          ]
+                        : [];
 
             const topConnector = sortedConnectors[0]?.connector || (isSimulated ? 'SharePoint' : '—');
             const topCalls = sortedConnectors[0]?.calls ?? (isSimulated ? 817 : 0);
@@ -542,49 +640,58 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                                 Invocations by Connector
                             </h4>
-                            <div className="h-64 w-full">
-                                <ResponsiveContainer width="100%" height={256}>
-                                    <BarChart layout="vertical" data={sortedConnectors.length > 0 ? sortedConnectors : isSimulated ? [
-                                        { connector: 'SharePoint', calls: 987 },
-                                        { connector: 'Ingestion Search', calls: 316 },
-                                        { connector: 'Cosmere', calls: 259 },
-                                        { connector: 'Google Search', calls: 9 },
-                                        { connector: 'Email', calls: 4 },
-                                        { connector: 'Google Drive', calls: 3 },
-                                        { connector: 'Jira', calls: 2 }
-                                    ] : []}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
-                                        <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
-                                        <YAxis type="category" dataKey="connector" stroke="#9CA3AF" fontSize={10} width={110} />
-                                        <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
-                                        <Bar dataKey="calls" name="Invocations" fill="#10B981" radius={[0, 4, 4, 0]} isAnimationActive={false} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
+                            {connectorsChartRows.length === 0 ? (
+                                <EmptyPanelChart message="No connector invocation records available." />
+                            ) : (
+                                <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height={256}>
+                                        <BarChart layout="vertical" data={connectorsChartRows}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
+                                            <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
+                                            <YAxis type="category" dataKey="connector" stroke="#9CA3AF" fontSize={10} width={110} />
+                                            <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
+                                            <Bar dataKey="calls" name="Invocations" fill="#10B981" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
                         </div>
 
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-5">
                             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                                 {is30d ? 'Top Connector Users' : 'Connector Type Distribution'}
                             </h4>
-                            <div className="h-64 w-full">
-                                <ResponsiveContainer width="100%" height={256}>
-                                    {is30d ? (
-                                        <BarChart layout="vertical" data={sortedUsers.length > 0 ? sortedUsers : isSimulated ? [
-                                            { user: 'qos-test-user@example.com', calls: 744 },
-                                            { user: 'admin@example.com', calls: 291 },
-                                            { user: 'alex.morgan@example.com', calls: 95 }
-                                        ] : []}>
-                                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
-                                            <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
-                                            <YAxis type="category" dataKey="user" stroke="#9CA3AF" fontSize={9} width={130} tickFormatter={(v) => (v.length > 18 ? v.slice(0, 16) + '...' : v)} />
-                                            <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
-                                            <Bar dataKey="calls" name="Calls" fill="#3B82F6" radius={[0, 4, 4, 0]} isAnimationActive={false} />
-                                        </BarChart>
-                                    ) : (
+                            {is30d ? (
+                                usersChartRows.length === 0 ? (
+                                    <EmptyPanelChart message="No attributed connector user records available." />
+                                ) : (
+                                    <div className="h-64 w-full">
+                                        <ResponsiveContainer width="100%" height={256}>
+                                            <BarChart layout="vertical" data={usersChartRows}>
+                                                <CartesianGrid strokeDasharray="3 3" stroke="#374151" horizontal={false} />
+                                                <XAxis type="number" stroke="#9CA3AF" fontSize={11} />
+                                                <YAxis
+                                                    type="category"
+                                                    dataKey="user"
+                                                    stroke="#9CA3AF"
+                                                    fontSize={9}
+                                                    width={130}
+                                                    tickFormatter={(v) => (v.length > 18 ? v.slice(0, 16) + '...' : v)}
+                                                />
+                                                <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
+                                                <Bar dataKey="calls" name="Calls" fill="#3B82F6" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+                                            </BarChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                )
+                            ) : typeEntries.length === 0 ? (
+                                <EmptyPanelChart message="No connector type records available." />
+                            ) : (
+                                <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height={256}>
                                         <PieChart>
                                             <Pie
-                                                data={Object.entries(typeTotals).map(([name, value]) => ({ name, value }))}
+                                                data={typeEntries}
                                                 innerRadius={50}
                                                 outerRadius={80}
                                                 paddingAngle={3}
@@ -592,16 +699,16 @@ export const TelemetryAndConnectorPanels: React.FC<TelemetryAndConnectorPanelsPr
                                                 nameKey="name"
                                                 isAnimationActive={false}
                                             >
-                                                {Object.entries(typeTotals).map((_, idx) => (
+                                                {typeEntries.map((_, idx) => (
                                                     <Cell key={`type-${idx}`} fill={COLORS[idx % COLORS.length]} />
                                                 ))}
                                             </Pie>
                                             <Tooltip contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', color: '#F3F4F6' }} />
                                             <Legend wrapperStyle={{ fontSize: '11px', color: '#9CA3AF' }} />
                                         </PieChart>
-                                    )}
-                                </ResponsiveContainer>
-                            </div>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

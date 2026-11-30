@@ -53,6 +53,17 @@ export interface ModelArmorFilterRuleSettings {
   ruleSets?: ModelArmorFilterRuleSet[];
 }
 
+export interface ModelArmorCsamFilterSettings {
+  filterEnforcement?: "ENABLED" | "DISABLED" | string;
+  confidenceLevel?: "HIGH" | "MEDIUM_AND_ABOVE" | "LOW_AND_ABOVE" | string;
+}
+
+export interface ModelArmorPiAndJailbreakFilterSettings {
+  filterEnforcement?: "ENABLED" | "DISABLED" | string;
+  confidenceLevel?: "HIGH" | "MEDIUM_AND_ABOVE" | "LOW_AND_ABOVE" | string;
+  filterVersion?: string;
+}
+
 export interface ModelArmorTemplate {
   name?: string;
   metadata?: Record<string, unknown>;
@@ -64,6 +75,18 @@ export interface ModelArmorTemplate {
     [key: string]: unknown;
   };
   filterConfig?: {
+    raiSettings?: {
+      raiFilters?: Array<{ filterType?: string; confidenceLevel?: string }>;
+    };
+    sdpSettings?: {
+      basicConfig?: { filterEnforcement?: string };
+      advancedConfig?: { inspectTemplate?: string; deidentifyTemplate?: string };
+    };
+    piAndJailbreakFilterSettings?: ModelArmorPiAndJailbreakFilterSettings;
+    maliciousUriFilterSettings?: {
+      filterEnforcement?: "ENABLED" | "DISABLED" | string;
+    };
+    csamFilterSettings?: ModelArmorCsamFilterSettings;
     filterRuleSettings?: ModelArmorFilterRuleSettings;
     [key: string]: unknown;
   };
@@ -80,13 +103,11 @@ export interface ModelArmorFloorSetting {
       basicConfig?: { filterEnforcement?: string };
       advancedConfig?: { inspectTemplate?: string; deidentifyTemplate?: string };
     };
-    piAndJailbreakFilterSettings?: {
-      filterEnforcement?: string;
-      confidenceLevel?: string;
-    };
+    piAndJailbreakFilterSettings?: ModelArmorPiAndJailbreakFilterSettings;
     maliciousUriFilterSettings?: {
-      filterEnforcement?: string;
+      filterEnforcement?: "ENABLED" | "DISABLED" | string;
     };
+    csamFilterSettings?: ModelArmorCsamFilterSettings;
     [key: string]: unknown;
   };
   enableFloorSettingEnforcement?: boolean;

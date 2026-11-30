@@ -240,4 +240,27 @@ describe('ObservabilityDashboard', () => {
             /No daily trace latency percentiles available for this window/i
         );
     });
+
+    it('displays gem_accel_user_activity in the Source Tables header when isAccelerated is true', () => {
+        render(
+            <ObservabilityDashboard
+                datasetId="analytics_prod"
+                isAccelerated={true}
+                customData={{
+                    totalRequests: 10,
+                    totalSessions: 2,
+                    uniqueUsers: 1,
+                    volumeData: [{ time: '10:00', requests: 10, errors: 0 }],
+                    agentData: [{ name: 'Core', id: 'core', count: 10 }],
+                    queries: {},
+                }}
+                timeRange={7}
+                setTimeRange={vi.fn()}
+                isLoading={false}
+            />
+        );
+
+        expect(screen.getByTestId('source-table-accelerated')).toHaveTextContent('gem_accel_user_activity');
+        expect(screen.getByText('Accelerated')).toBeInTheDocument();
+    });
 });

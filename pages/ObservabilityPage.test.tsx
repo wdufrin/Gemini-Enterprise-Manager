@@ -60,7 +60,9 @@ vi.mock('../components/dashboard/ObservabilityDashboard', () => ({
 }));
 
 vi.mock('../components/dashboard/operational/OperationalAnalyticsDashboard', () => ({
-    OperationalAnalyticsDashboard: () => <div />
+    OperationalAnalyticsDashboard: ({ projectId, datasetId }: { projectId?: string; datasetId?: string }) => (
+        <div data-testid="operational-dashboard" data-project-id={projectId} data-dataset-id={datasetId} />
+    )
 }));
 
 vi.mock('../components/CloudConsoleButton', () => ({
@@ -75,7 +77,7 @@ describe('ObservabilityPage', () => {
         
         // Setup initial fetches
         vi.mocked(listLoggingSinks).mockResolvedValue({
-            sinks: [{ name: 'test-sink', destination: 'bigquery.googleapis.com/projects/test/datasets/my_dataset' }]
+            sinks: [{ name: 'test-sink', destination: 'bigquery.googleapis.com/projects/test-proj/datasets/my_dataset' }]
         });
         vi.mocked(listBigQueryTables).mockResolvedValue({
             tables: [
@@ -610,5 +612,87 @@ describe('ObservabilityPage', () => {
             expect(screen.getByTestId('acceleration-refresh-btn')).not.toBeDisabled();
             expect(screen.queryByTestId('acceleration-last-result')).not.toBeInTheDocument();
         });
+    });
+
+    it('routes cross-project BigQuery sinks to sinkProjectId for table listing, queries, and OperationalAnalyticsDashboard', async () => {
+        vi.mocked(listLoggingSinks).mockResolvedValue({
+            sinks: [
+                {
+                    name: 'central-sink',
+                    destination: 'bigquery.googleapis.com/projects/central-bq-proj/datasets/shared_logs'
+                }
+            ]
+        });
+        vi.mocked(listBigQueryTables).mockResolvedValue({
+            tables: [
+                {
+                    tableReference: {
+                        projectId: 'central-bq-proj',
+                        datasetId: 'shared_logs',
+                        tableId: 'discoveryengine_googleapis_com_gemini_enterprise_user_activity'
+                    },
+                    type: 'TABLE'
+                }
+            ]
+        });
+        vi.mocked(runBigQueryQuery).mockResolvedValue({
+            jobComplete: true,
+            rows: [{ f: [{ v: 'summary' }, { v: '15' }, { v: '3' }, { v: '2' }] }]
+        });
+
+        render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="app-proj" />
+            </ToastProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dashboard')).toHaveTextContent('Total Requests: 15');
+        });
+        expect(listBigQueryTables).toHaveBeenCalledWith('central-bq-proj', 'shared_logs');
+        expect(runBigQueryQuery).toHaveBeenCalledWith(
+            'central-bq-proj',
+            expect.stringContaining('`central-bq-proj.shared_logs.discoveryengine_googleapis_com_gemini_enterprise_user_activity`'),
+            true
+        );
+
+        // Switch to Operational Analytics tab and verify cross-project ID is passed through
+        fireEvent.click(screen.getByRole('tab', { name: /Operational Analytics/i }));
+        const opDash = await screen.findByTestId('operational-dashboard');
+        expect(opDash).toHaveAttribute('data-project-id', 'central-bq-proj');
+        expect(opDash).toHaveAttribute('data-dataset-id', 'shared_logs');
+    });
+
+    it('preserves 2 UTC calendar days in latencyData for rolling 24h (1d) window, guards NaN summary integers, and omits hardcoded coverage percentages', async () => {
+        const now = new Date();
+        const todayIso = now.toISOString().slice(0, 10);
+        const yesterday = new Date(now);
+        yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+        const yesterdayIso = yesterday.toISOString().slice(0, 10);
+
+        vi.mocked(runBigQueryQuery).mockResolvedValue({
+            jobComplete: true,
+            rows: [
+                { f: [{ v: 'summary' }, { v: 'NOT_A_NUM' }, { v: '' }, { v: null }] },
+                { f: [{ v: 'latency_daily' }, { v: yesterdayIso }, { v: '900' }, { v: '2100' }, { v: '4' }] },
+                { f: [{ v: 'latency_daily' }, { v: todayIso }, { v: '1100' }, { v: '2600' }, { v: '6' }] }
+            ]
+        });
+
+        render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="test-proj" />
+            </ToastProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dashboard')).toHaveTextContent('Total Requests: 0');
+        });
+
+        expect(screen.getByTestId('latency-days-count')).toHaveTextContent('Days:2');
+        expect(screen.getByTestId(`latency-day-${yesterdayIso}`)).toHaveTextContent(`${yesterdayIso.slice(5)}:900:2100`);
+        expect(screen.getByTestId(`latency-day-${todayIso}`)).toHaveTextContent(`${todayIso.slice(5)}:1100:2600`);
+        expect(screen.queryByText(/~65%/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/~35%/)).not.toBeInTheDocument();
     });
 });

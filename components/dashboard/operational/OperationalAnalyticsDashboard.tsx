@@ -56,6 +56,8 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
         schemaValidationReport,
         brokenViews,
         stubViews,
+        hasUnprovisionedSources,
+        unprovisionedOverviewFeeds,
         showSamplePreview,
         installedViews,
         installedViewsMap,
@@ -63,6 +65,11 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
         isUserActivityLive,
         isGenAiTelemetryLive,
         isConnectorUsageLive,
+        isUserActivityBroken,
+        isGenAiTelemetryBroken,
+        isConnectorUsageBroken,
+        isUsingFallbackData,
+        fallbackDataNotice,
         dailyActivityData,
         agentPopularityData,
         genaiTokensData,
@@ -171,14 +178,14 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                                             <span className="text-amber-300/90 flex items-center gap-1 font-medium">
                                                 <span>•</span>
                                                 <span>
-                                                    Views labeled <strong className="text-amber-300">MOCK</strong> display simulated data until created in this dataset (or toggle to <strong className="text-cyan-300">Main Tables</strong> to query without views).
+                                                    Unprovisioned views stay empty until created in this dataset (toggle to <strong className="text-cyan-300">Main Tables</strong> to query without views, or opt in to Sample Preview).
                                                 </span>
                                             </span>
                                         )}
                                     </>
                                 )
                             ) : (
-                                'No BigQuery dataset identified from log sinks. Showing offline mock analytics.'
+                                'No BigQuery dataset identified from log sinks. Connect a sink dataset or enable Sample Preview.'
                             )}
                         </div>
                     </div>
@@ -314,16 +321,23 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                                     <optgroup key={category.title} label={`── ${category.title} ──`} className="bg-gray-800 text-gray-400 font-semibold">
                                         {category.items.map((item) => {
                                             const isLiveItem = isViewLive(item.id);
-                                            const statusLabel = dataSourceMode === 'tables'
-                                                ? (isLiveItem ? 'Live Table' : 'Mock')
-                                                : (isLiveItem ? 'Live' : 'Mock');
+                                            const isBrokenItem = brokenViews.has(item.id);
+                                            const isStubItem = dataSourceMode !== 'tables' && stubViews.has(item.id);
+                                            const statusLabel = isBrokenItem
+                                                ? 'Error'
+                                                : isStubItem
+                                                    ? 'Stub'
+                                                    : dataSourceMode === 'tables'
+                                                        ? (isLiveItem ? 'Live Table' : showSamplePreview ? 'Mock' : 'No Sink Table')
+                                                        : (isLiveItem ? 'Live' : showSamplePreview ? 'Mock' : 'Not Deployed');
+                                            const icon = isBrokenItem ? '🔴 ' : isStubItem ? '🟠 ' : isLiveItem ? '🟢 ' : showSamplePreview ? '🟡 ' : '⚪ ';
                                             return (
                                                 <option
                                                     key={item.id}
                                                     value={item.id}
                                                     className="bg-gray-900 text-gray-100 py-1"
                                                 >
-                                                    {isLiveItem ? '🟢 ' : '🟡 '}{item.title} [{statusLabel}]
+                                                    {icon}{item.title} [{statusLabel}]
                                                 </option>
                                             );
                                         })}
@@ -509,8 +523,12 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                                 </span>
                             )}
                             <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-gray-500 inline-block"></span>
+                                Not Deployed
+                            </span>
+                            <span className="flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
-                                Mock Fallback
+                                Opt-In Sample
                             </span>
                         </div>
                     </div>
@@ -531,6 +549,58 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                             className="text-gray-400 hover:text-white font-bold ml-3"
                         >
                             ×
+                        </button>
+                    </div>
+                )}
+
+                {isUsingFallbackData && fallbackDataNotice && (
+                    <div
+                        role="region"
+                        aria-label="Simulated Sample Preview Mode"
+                        data-testid="operational-simulated-banner"
+                        className="mt-4 p-3.5 rounded-lg bg-amber-950/50 border border-amber-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div className="flex items-start gap-2.5">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-800 text-amber-100 shrink-0 mt-0.5">
+                                SIMULATED SAMPLE PREVIEW (OPT-IN)
+                            </span>
+                            <p className="text-xs text-amber-200/90 leading-relaxed">
+                                {fallbackDataNotice}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            data-testid="exit-sample-preview-btn"
+                            onClick={() => setShowSamplePreview(false)}
+                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-800 hover:bg-amber-700 text-white border border-amber-600 shrink-0 transition-colors"
+                        >
+                            Hide Sample Preview
+                        </button>
+                    </div>
+                )}
+
+                {hasUnprovisionedSources && brokenViews.size === 0 && !showSamplePreview && (
+                    <div
+                        data-testid="operational-unprovisioned-banner"
+                        className="mt-4 p-3.5 rounded-lg bg-gray-900/90 border border-gray-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div className="space-y-0.5">
+                            <p className="text-xs font-semibold text-white">
+                                {!datasetId
+                                    ? 'No BigQuery Log Sink Dataset Configured'
+                                    : `${unprovisionedOverviewFeeds.length > 0 ? `${unprovisionedOverviewFeeds.length} Operational Feed${unprovisionedOverviewFeeds.length > 1 ? 's' : ''}` : 'Selected View'} Not Yet Provisioned`}
+                            </p>
+                            <p className="text-[11px] text-gray-400 leading-relaxed">
+                                Simulated fallback data is disabled by default so unprovisioned feeds are never mistaken for live telemetry. Deploy views{dataSourceMode !== 'tables' ? ', switch to Main Tables,' : ''} or opt in to preview sample layout data.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            data-testid="toggle-sample-preview-btn"
+                            onClick={() => setShowSamplePreview(true)}
+                            className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-300 text-xs font-semibold rounded-lg border border-amber-700/70 shrink-0 transition-colors"
+                        >
+                            Preview Sample Data
                         </button>
                     </div>
                 )}
@@ -605,12 +675,16 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                     <div className="space-y-6">
                         <OverviewKpiCards
                             isUserActivityLive={isUserActivityLive}
+                            isUserActivityBroken={isUserActivityBroken}
                             totalInteractions={totalInteractions}
                             isGenAiTelemetryLive={isGenAiTelemetryLive}
+                            isGenAiTelemetryBroken={isGenAiTelemetryBroken}
                             totalTelemetry={totalTelemetry}
                             tokensTrackedStr={tokensTrackedStr}
                             isConnectorUsageLive={isConnectorUsageLive}
+                            isConnectorUsageBroken={isConnectorUsageBroken}
                             activeConnectorsCount={activeConnectorsCount}
+                            showSamplePreview={showSamplePreview}
                         />
 
                         <OverviewChartsGrid
@@ -619,6 +693,10 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                             installedViewsMap={installedViewsMap}
                             operatingViewId={operatingViewId}
                             brokenViews={brokenViews}
+                            stubViews={stubViews}
+                            showSamplePreview={showSamplePreview}
+                            overviewTotalToolCalls={liveData.telemetrySummary?.totalToolCalls}
+                            activeConnectorsCount={activeConnectorsCount}
                             handleCreateView={handleCreateView}
                             handleDropView={handleDropView}
                             handleViewChange={handleViewChange}
@@ -657,8 +735,10 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                                 {Object.values(OPERATIONAL_VIEWS).map((vDef) => {
                                     const isLiveSource = isViewLive(vDef.id);
+                                    const isBrokenSource = brokenViews.has(vDef.id);
+                                    const isStubSource = dataSourceMode !== 'tables' && stubViews.has(vDef.id);
                                     const isDirectTable =
-                                        dataSourceMode === 'tables' && availableMainTables.has(vDef.id);
+                                        dataSourceMode === 'tables' && availableMainTables.has(vDef.id) && !isBrokenSource;
                                     const sourceTables = getViewSourceTables(vDef.id);
                                     return (
                                         <div
@@ -671,7 +751,15 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                                                     <span className="text-[10px] uppercase font-semibold text-blue-400 font-mono tracking-wider">
                                                         {vDef.category}
                                                     </span>
-                                                    {isDirectTable ? (
+                                                    {isBrokenSource ? (
+                                                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-rose-500/15 text-rose-400 border border-rose-500/40 uppercase">
+                                                            ERROR
+                                                        </span>
+                                                    ) : isStubSource ? (
+                                                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40 uppercase">
+                                                            EMPTY STUB
+                                                        </span>
+                                                    ) : isDirectTable ? (
                                                         <span className="text-[9px] px-1.5 py-0.2 rounded font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 uppercase">
                                                             LIVE TABLE
                                                         </span>
@@ -679,9 +767,13 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                                                         <span className="text-[9px] px-1.5 py-0.2 rounded font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 uppercase">
                                                             LIVE
                                                         </span>
-                                                    ) : (
+                                                    ) : showSamplePreview ? (
                                                         <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-500/15 text-amber-400 border border-amber-500/40 uppercase">
                                                             MOCK
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[9px] px-1.5 py-0.2 rounded font-semibold bg-gray-800 text-gray-400 border border-gray-700 uppercase">
+                                                            NOT DEPLOYED
                                                         </span>
                                                     )}
                                                 </div>
@@ -731,12 +823,11 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                     <IndividualViewDetail
                         viewId={activeViewId}
                         data={
-                            brokenViews.has(activeViewId)
-                                ? (showSamplePreview ? FALLBACK_SNAPSHOT.rows[activeViewId] || [] : [])
-                                : viewRows[activeViewId] ||
-                                  (isViewLive(activeViewId)
-                                      ? []
-                                      : FALLBACK_SNAPSHOT.rows[activeViewId] || [])
+                            isViewLive(activeViewId)
+                                ? viewRows[activeViewId] || []
+                                : showSamplePreview
+                                    ? FALLBACK_SNAPSHOT.rows[activeViewId] || []
+                                    : []
                         }
                         projectId={projectId}
                         datasetId={datasetId}
@@ -745,6 +836,7 @@ export const OperationalAnalyticsDashboard: React.FC<Props> = ({
                         operatingViewId={operatingViewId}
                         brokenViews={brokenViews}
                         stubViews={stubViews}
+                        showSamplePreview={showSamplePreview}
                         tableNames={tableNames}
                         dataSourceMode={dataSourceMode}
                         availableMainTables={availableMainTables}

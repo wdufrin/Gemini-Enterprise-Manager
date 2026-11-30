@@ -1,5 +1,6 @@
 import {
     ViewDefinition,
+    assertSafeIdentifier,
     hasTable,
     getLogsSource,
     resolveSinkTable,
@@ -14,7 +15,7 @@ export const telemetryFeedbackViews: Record<string, ViewDefinition> = {
         viewName: 'v_gemini_genai_telemetry',
         title: 'GenAI Telemetry & Tool Invocations',
         description: 'Token consumption, step & trace latency, model inferences, prompts, responses, and tool calls with full arguments.',
-        category: 'Model & Ingestion',
+        category: 'Model & Telemetry',
         columns: [
             { key: 'timestamp', header: 'Timestamp', type: 'timestamp' },
             { key: 'user_email', header: 'User Email' },
@@ -30,6 +31,9 @@ export const telemetryFeedbackViews: Record<string, ViewDefinition> = {
             { key: 'user_prompt', header: 'User Prompt' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
+            assertSafeIdentifier(projectId, 'project');
+            assertSafeIdentifier(dataset, 'dataset');
+
             const hasAssist = hasTable(tables, 'gemini_assist_activity');
             const assistCte = hasAssist ? `
 assist_agents AS (
@@ -41,17 +45,24 @@ assist_agents AS (
 ),` : '';
 
             const agentNameSelect = hasAssist ? `COALESCE(
-      NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(a.agent_name, r'_[0-9]+.*$', ''), r'-[0-9]+.*$', ''), 'root_agent'),
-      NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(r.raw_agent_name, r'_[0-9]+.*$', ''), r'-[0-9]+.*$', ''), 'root_agent'),
+      NULLIF(REGEXP_REPLACE(a.agent_name, r'(?:[-_][0-9]{10,})$', ''), 'root_agent'),
+      NULLIF(REGEXP_REPLACE(r.raw_agent_name, r'(?:[-_][0-9]{10,})$', ''), 'root_agent'),
       'General Assistant'
     ) AS agent_name,` : `COALESCE(
-      NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(raw_agent_name, r'_[0-9]+.*$', ''), r'-[0-9]+.*$', ''), 'root_agent'),
+      NULLIF(REGEXP_REPLACE(raw_agent_name, r'(?:[-_][0-9]{10,})$', ''), 'root_agent'),
       'General Assistant'
     ) AS agent_name,`;
 
             const assistJoin = hasAssist ? `LEFT JOIN assist_agents a ON COALESCE(r.conversation_id, r.trace) = a.session_id` : '';
 
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace', 'spanId'],
+            });
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'trace'],
+            });
+
+            if (!sinkInference.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_gemini_genai_telemetry\` AS
 WITH raw_inferences AS (
@@ -69,7 +80,8 @@ WITH raw_inferences AS (
       SELECT STRING_AGG(JSON_VALUE(p, '$.content'), '\\n')
       FROM UNNEST(JSON_QUERY_ARRAY(TO_JSON_STRING(t.json_payload), '$."gen_ai.input.messages"')) m,
       UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
-      WHERE JSON_VALUE(p, '$.content') IS NOT NULL
+      WHERE JSON_VALUE(m, '$.role') = 'user'
+        AND JSON_VALUE(p, '$.content') IS NOT NULL
     ) AS user_prompt,
     (
       SELECT STRING_AGG(JSON_VALUE(p, '$.content'), '\\n')
@@ -89,15 +101,15 @@ WITH raw_inferences AS (
       UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
       WHERE JSON_VALUE(p, '$.name') IS NOT NULL
     ) AS tool_calls,
-    CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.input_tokens"') AS INT64) AS input_tokens,
-    CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.output_tokens"') AS INT64) AS output_tokens,
+    SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.input_tokens"') AS FLOAT64) AS INT64) AS input_tokens,
+    SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.output_tokens"') AS FLOAT64) AS INT64) AS output_tokens,
     COALESCE(
       JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.response.finish_reasons"[0]'),
       'stop'
     ) AS finish_reason
   FROM ${logsSource} t
   WHERE t.log_name LIKE '%gen_ai.client.inference.operation.details%'
-  QUALIFY ROW_NUMBER() OVER(PARTITION BY t.insert_id ORDER BY t.timestamp DESC) = 1
+  QUALIFY ROW_NUMBER() OVER(PARTITION BY t.insert_id, t.timestamp ORDER BY t.timestamp DESC) = 1
 ),
 user_map AS (
   SELECT
@@ -180,8 +192,6 @@ SELECT
 FROM ranked_steps;`;
             }
 
-            const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables);
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             const includeActivityMap = sinkActivity.hasAnyTable || !sinkInference.hasAnyTable;
 
             const userMapCteBody = includeActivityMap
@@ -230,7 +240,8 @@ WITH raw_inferences AS (
         JSON_QUERY_ARRAY(t.payload, '$."gen_ai.input.messages"')
       )) m,
       UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
-      WHERE JSON_VALUE(p, '$.content') IS NOT NULL
+      WHERE JSON_VALUE(m, '$.role') = 'user'
+        AND JSON_VALUE(p, '$.content') IS NOT NULL
     ) AS user_prompt,
     (
       SELECT STRING_AGG(JSON_VALUE(p, '$.content'), '\\n')
@@ -256,14 +267,14 @@ WITH raw_inferences AS (
       UNNEST(JSON_QUERY_ARRAY(m, '$.parts')) p
       WHERE JSON_VALUE(p, '$.name') IS NOT NULL
     ) AS tool_calls,
-    CAST(COALESCE(
+    SAFE_CAST(SAFE_CAST(COALESCE(
       JSON_VALUE(t.payload, '$.gen_ai_usage_input_tokens'),
       JSON_VALUE(t.payload, '$."gen_ai.usage.input_tokens"')
-    ) AS INT64) AS input_tokens,
-    CAST(COALESCE(
+    ) AS FLOAT64) AS INT64) AS input_tokens,
+    SAFE_CAST(SAFE_CAST(COALESCE(
       JSON_VALUE(t.payload, '$.gen_ai_usage_output_tokens'),
       JSON_VALUE(t.payload, '$."gen_ai.usage.output_tokens"')
-    ) AS INT64) AS output_tokens,
+    ) AS FLOAT64) AS INT64) AS output_tokens,
     COALESCE(
       JSON_VALUE(t.payload, '$.gen_ai_response_finish_reasons[0]'),
       JSON_VALUE(t.payload, '$."gen_ai.response.finish_reasons"[0]'),
@@ -273,7 +284,7 @@ WITH raw_inferences AS (
     SELECT timestamp, trace, spanId, insertId, TO_JSON_STRING(jsonPayload) AS payload
     FROM ${sinkInference.tableRef}
   ) t
-  QUALIFY ROW_NUMBER() OVER(PARTITION BY t.insertId ORDER BY t.timestamp DESC) = 1
+  QUALIFY ROW_NUMBER() OVER(PARTITION BY t.insertId, t.timestamp ORDER BY t.timestamp DESC) = 1
 ),
 user_map AS (
   ${userMapCteBody}
@@ -344,11 +355,11 @@ FROM ranked_steps;`;
   SUM(output_tokens) AS total_output_tokens,
   COUNT(1) AS inference_count,
   CAST(ROUND(AVG(IF(step_latency_ms > 0 AND step_latency_ms < 600000, step_latency_ms, NULL))) AS INT64) AS avg_step_latency_ms,
-  APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(50)] AS p50_trace_duration_ms,
-  APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[OFFSET(95)] AS p95_trace_duration_ms
+  APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[SAFE_OFFSET(50)] AS p50_trace_duration_ms,
+  APPROX_QUANTILES(IF(is_final_step IS TRUE AND trace_duration_ms > 0 AND trace_duration_ms < 600000, trace_duration_ms, NULL), 100)[SAFE_OFFSET(95)] AS p95_trace_duration_ms
 FROM \`${projectId}.${dataset}.v_gemini_genai_telemetry\`
 GROUP BY agent_name
-ORDER BY (total_input_tokens + total_output_tokens) DESC
+ORDER BY (COALESCE(total_input_tokens, 0) + COALESCE(total_output_tokens, 0)) DESC
 LIMIT 50;`,
         getRowsQuery: (projectId: string, dataset: string) => `SELECT
   timestamp,
@@ -376,7 +387,7 @@ LIMIT 100;`
         viewName: 'v_consolidated_ai_choices',
         title: 'AI Generation Choices',
         description: 'Model finish reasons (STOP, MAX_TOKENS, SAFETY, UNEXPECTED_TOOL_CALL) and generation outputs.',
-        category: 'Model & Ingestion',
+        category: 'Model & Telemetry',
         columns: [
             { key: 'timestamp', header: 'Timestamp', type: 'timestamp' },
             { key: 'finish_reason', header: 'Finish Reason', type: 'badge' },
@@ -385,20 +396,13 @@ LIMIT 100;`
             { key: 'trace', header: 'Trace ID', type: 'mono' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, 'gemini_genai_telemetry')) {
-                return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_ai_choices\` AS
-SELECT 
-  timestamp,
-  CONCAT(trace, '-', COALESCE(span_id, CAST(timestamp AS STRING))) AS insertId,
-  trace,
-  COALESCE(finish_reason, 'STOP') AS finish_reason,
-  'model' AS role,
-  'active' AS table_date
-FROM \`${projectId}.${dataset}.gemini_genai_telemetry\`
-QUALIFY ROW_NUMBER() OVER(PARTITION BY trace, COALESCE(span_id, CAST(timestamp AS STRING)) ORDER BY timestamp DESC) = 1;`;
-            }
+            assertSafeIdentifier(projectId, 'project');
+            assertSafeIdentifier(dataset, 'dataset');
 
-            const sinkChoices = resolveSinkTable(projectId, dataset, AI_CHOICE_TABLE, tables);
+            // Source precedence: dedicated Discovery Engine sink table > _AllLogs > legacy gemini_genai_telemetry.
+            const sinkChoices = resolveSinkTable(projectId, dataset, AI_CHOICE_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
             if (!sinkChoices.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_ai_choices\` AS
@@ -419,8 +423,21 @@ SELECT
   ) AS role,
   FORMAT_TIMESTAMP('%Y%m%d', timestamp) AS table_date
 FROM ${logsSource}
-WHERE log_name LIKE '%gen_ai.choice%' OR log_name LIKE '%gen_ai_choice%'
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id ORDER BY timestamp DESC) = 1;`;
+WHERE (log_name LIKE '%gen_ai.choice%' OR log_name LIKE '%gen_ai_choice%')
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
+            }
+
+            if (!sinkChoices.hasAnyTable && hasTable(tables, 'gemini_genai_telemetry')) {
+                return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_ai_choices\` AS
+SELECT 
+  timestamp,
+  CONCAT(trace, '-', COALESCE(span_id, CAST(timestamp AS STRING))) AS insertId,
+  trace,
+  COALESCE(finish_reason, 'STOP') AS finish_reason,
+  'model' AS role,
+  'active' AS table_date
+FROM \`${projectId}.${dataset}.gemini_genai_telemetry\`
+QUALIFY ROW_NUMBER() OVER(PARTITION BY trace, COALESCE(span_id, CAST(timestamp AS STRING)), timestamp ORDER BY timestamp DESC) = 1;`;
             }
 
             const tableDateExpr = sinkChoices.isWildcard
@@ -445,7 +462,7 @@ SELECT
   ) AS role,
   ${tableDateExpr}
 FROM ${sinkChoices.tableRef}
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   COALESCE(finish_reason, 'STOP') AS finish_reason,
@@ -479,7 +496,10 @@ LIMIT 100;`
             { key: 'user_email', header: 'User Email' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
+            if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_agent_feedback\` AS
 WITH feedback_events AS (
@@ -568,13 +588,12 @@ FROM feedback_events f
 LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
             }
 
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_agent_feedback\` AS
 WITH raw_activity AS (
   SELECT timestamp, insertId, trace, TO_JSON_STRING(jsonPayload) AS payload
   FROM ${sinkActivity.tableRef}
 ),
-parsed_events AS (
+feedback_events AS (
   SELECT
     timestamp AS event_time,
     insertId,
@@ -582,10 +601,6 @@ parsed_events AS (
       JSON_VALUE(payload, '$.userIamPrincipal'),
       JSON_VALUE(payload, '$.useriamprincipal')
     ) AS user_email,
-    COALESCE(
-      JSON_VALUE(payload, '$.request.userEvent.eventType'),
-      JSON_VALUE(payload, '$.request.userevent.eventtype')
-    ) AS event_type,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.feedbackType'),
       JSON_VALUE(payload, '$.request.userevent.feedback.feedbacktype')
@@ -602,71 +617,61 @@ parsed_events AS (
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.conversationInfo.assistToken'),
       JSON_VALUE(payload, '$.request.userevent.feedback.conversationinfo.assisttoken')
-    ) AS fb_assist_token,
+    ) AS assist_token,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
       JSON_VALUE(payload, '$.request.userevent.agentspaceinfo.agentinfo.name'),
       REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.request.userEvent.engine'), JSON_VALUE(payload, '$.request.userevent.engine')), r'/engines/([^/]+)')
-    ) AS fallback_agent_name,
-    COALESCE(
-      JSON_VALUE(payload, '$.response.assistToken'),
-      JSON_VALUE(payload, '$.response.assisttoken')
-    ) AS resp_assist_token,
-    COALESCE(
-      JSON_VALUE(payload, '$.response.agentInfo.displayName'),
-      JSON_VALUE(payload, '$.response.agentinfo.displayname'),
-      JSON_VALUE(payload, '$.request.agent.displayName'),
-      JSON_VALUE(payload, '$.request.agent.displayname')
-    ) AS resp_agent_name
+    ) AS fallback_agent_name
   FROM raw_activity
   WHERE COALESCE(
     JSON_VALUE(payload, '$.request.userEvent.eventType'),
     JSON_VALUE(payload, '$.request.userevent.eventtype')
   ) = 'add-feedback'
-  OR COALESCE(
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY COALESCE(assist_token, insertId), feedback
+    ORDER BY event_time DESC
+  ) = 1
+),
+interaction_events AS (
+  SELECT
+    COALESCE(
+      JSON_VALUE(payload, '$.response.assistToken'),
+      JSON_VALUE(payload, '$.response.assisttoken')
+    ) AS assist_token,
+    COALESCE(
+      JSON_VALUE(payload, '$.response.agentInfo.displayName'),
+      JSON_VALUE(payload, '$.response.agentinfo.displayname'),
+      JSON_VALUE(payload, '$.request.agent.displayName'),
+      JSON_VALUE(payload, '$.request.agent.displayname')
+    ) AS agent_name
+  FROM raw_activity
+  WHERE COALESCE(
     JSON_VALUE(payload, '$.response.assistToken'),
     JSON_VALUE(payload, '$.response.assisttoken')
   ) IS NOT NULL
-),
-enriched_events AS (
-  SELECT
-    event_time,
-    insertId,
-    user_email,
-    event_type,
-    feedback,
-    reason,
-    comment,
-    fb_assist_token,
-    COALESCE(
-      MAX(IF(resp_assist_token IS NOT NULL, resp_agent_name, NULL)) OVER(
-        PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-      ),
-      fallback_agent_name
-    ) AS agent_name
-  FROM parsed_events
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY assist_token
+    ORDER BY timestamp DESC
+  ) = 1
 )
 SELECT
-  agent_name,
-  feedback,
-  reason,
-  comment,
-  event_time,
-  user_email
-FROM enriched_events
-WHERE event_type = 'add-feedback'
-QUALIFY ROW_NUMBER() OVER(
-  PARTITION BY COALESCE(fb_assist_token, insertId), feedback
-  ORDER BY event_time DESC
-) = 1;`;
+  COALESCE(i.agent_name, f.fallback_agent_name) AS agent_name,
+  f.feedback,
+  f.reason,
+  f.comment,
+  f.event_time,
+  f.user_email
+FROM feedback_events f
+LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
-  agent_name,
+  COALESCE(agent_name, 'General Assistant') AS agent_name,
   COUNTIF(feedback IN ('LIKE', 'THUMBS_UP', 'POSITIVE')) AS thumbs_up,
   COUNTIF(feedback IN ('DISLIKE', 'THUMBS_DOWN', 'NEGATIVE')) AS thumbs_down,
   COUNT(1) AS total_feedback
 FROM \`${projectId}.${dataset}.v_agent_feedback\`
-GROUP BY agent_name
+GROUP BY 1
 ORDER BY total_feedback DESC;`,
         getRowsQuery: (projectId: string, dataset: string) => `SELECT
   event_time,
@@ -695,7 +700,10 @@ LIMIT 100;`
             { key: 'prompt', header: 'User Prompt' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
+            if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_admin_feedback_review\` AS
 WITH feedback_events AS (
@@ -721,6 +729,11 @@ WITH feedback_events AS (
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.feedback.conversationInfo.assistToken'),
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.feedback.conversationinfo.assisttoken')
     ) AS assist_token,
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.agentspaceInfo.agentInfo.name'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.agentspaceinfo.agentinfo.name'),
+      REGEXP_EXTRACT(COALESCE(JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.engine'), JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.engine')), r'/engines/([^/]+)')
+    ) AS fallback_agent_name,
     insert_id
   FROM ${logsSource}
   WHERE log_name LIKE '%gemini_enterprise_user_activity%'
@@ -789,7 +802,7 @@ interaction_events AS (
 SELECT
   f.feedback_time,
   f.user_email,
-  i.agent_name,
+  COALESCE(i.agent_name, f.fallback_agent_name) AS agent_name,
   f.feedback_type,
   f.feedback_reasons,
   f.feedback_comment,
@@ -801,25 +814,19 @@ FROM feedback_events f
 LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
             }
 
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_admin_feedback_review\` AS
 WITH raw_activity AS (
   SELECT timestamp, insertId, trace, jsonPayload, TO_JSON_STRING(jsonPayload) AS payload
   FROM ${sinkActivity.tableRef}
 ),
-parsed_events AS (
+feedback_events AS (
   SELECT
     timestamp AS feedback_time,
     insertId AS insert_id,
-    trace,
     COALESCE(
       JSON_VALUE(payload, '$.userIamPrincipal'),
       JSON_VALUE(payload, '$.useriamprincipal')
     ) AS user_email,
-    COALESCE(
-      JSON_VALUE(payload, '$.request.userEvent.eventType'),
-      JSON_VALUE(payload, '$.request.userevent.eventtype')
-    ) AS event_type,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.feedbackType'),
       JSON_VALUE(payload, '$.request.userevent.feedback.feedbacktype')
@@ -835,30 +842,43 @@ parsed_events AS (
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.conversationInfo.assistToken'),
       JSON_VALUE(payload, '$.request.userevent.feedback.conversationinfo.assisttoken')
-    ) AS fb_assist_token,
+    ) AS assist_token,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
       JSON_VALUE(payload, '$.request.userevent.agentspaceinfo.agentinfo.name'),
       REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.request.userEvent.engine'), JSON_VALUE(payload, '$.request.userevent.engine')), r'/engines/([^/]+)')
-    ) AS fallback_agent_name,
+    ) AS fallback_agent_name
+  FROM raw_activity
+  WHERE COALESCE(
+    JSON_VALUE(payload, '$.request.userEvent.eventType'),
+    JSON_VALUE(payload, '$.request.userevent.eventtype')
+  ) = 'add-feedback'
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY COALESCE(assist_token, insert_id), feedback_type
+    ORDER BY feedback_time DESC
+  ) = 1
+),
+interaction_events AS (
+  SELECT
     COALESCE(
       JSON_VALUE(payload, '$.response.assistToken'),
       JSON_VALUE(payload, '$.response.assisttoken')
-    ) AS resp_assist_token,
+    ) AS assist_token,
+    trace,
     COALESCE(
       JSON_VALUE(payload, '$.response.agentInfo.displayName'),
       JSON_VALUE(payload, '$.response.agentinfo.displayname'),
       JSON_VALUE(payload, '$.request.agent.displayName'),
       JSON_VALUE(payload, '$.request.agent.displayname'),
       REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.logMetadata.name'), JSON_VALUE(payload, '$.logmetadata.name')), r'/engines/([^/]+)')
-    ) AS resp_agent_name,
+    ) AS agent_name,
     COALESCE(
       JSON_VALUE(payload, '$.serviceTextReply'),
       JSON_VALUE(payload, '$.servicetextreply'),
       JSON_VALUE(payload, '$.response.answer.replies[0].content.text'),
       JSON_VALUE(payload, '$.response.answer.replies[0].groundedContent.content.text'),
       JSON_VALUE(payload, '$.response.answer.replies[0].groundedcontent.content.text')
-    ) AS resp_text,
+    ) AS response_text,
     COALESCE(
       JSON_VALUE(payload, '$.request.query.text'),
       (SELECT STRING_AGG(JSON_VALUE(p, '$.text'), '\\n') FROM UNNEST(JSON_QUERY_ARRAY(payload, '$.request.query.parts')) p),
@@ -867,61 +887,30 @@ parsed_events AS (
       JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query'),
       JSON_VALUE(payload, '$.request.userEvent.searchInfo.searchQuery'),
       JSON_VALUE(payload, '$.request.userevent.searchinfo.searchquery')
-    ) AS resp_prompt
+    ) AS prompt
   FROM raw_activity
   WHERE COALESCE(
-    JSON_VALUE(payload, '$.request.userEvent.eventType'),
-    JSON_VALUE(payload, '$.request.userevent.eventtype')
-  ) = 'add-feedback'
-  OR COALESCE(
     JSON_VALUE(payload, '$.response.assistToken'),
     JSON_VALUE(payload, '$.response.assisttoken')
   ) IS NOT NULL
-),
-enriched_events AS (
-  SELECT
-    feedback_time,
-    insert_id,
-    user_email,
-    event_type,
-    feedback_type,
-    feedback_reasons,
-    feedback_comment,
-    fb_assist_token AS assist_token,
-    COALESCE(
-      MAX(IF(resp_assist_token IS NOT NULL, resp_agent_name, NULL)) OVER(
-        PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-      ),
-      fallback_agent_name
-    ) AS agent_name,
-    MAX(IF(resp_assist_token IS NOT NULL, resp_prompt, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS prompt,
-    MAX(IF(resp_assist_token IS NOT NULL, resp_text, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS response,
-    MAX(IF(resp_assist_token IS NOT NULL, trace, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS trace
-  FROM parsed_events
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY assist_token
+    ORDER BY timestamp DESC
+  ) = 1
 )
 SELECT
-  feedback_time,
-  user_email,
-  agent_name,
-  feedback_type,
-  feedback_reasons,
-  feedback_comment,
-  prompt,
-  response,
-  assist_token,
-  trace
-FROM enriched_events
-WHERE event_type = 'add-feedback'
-QUALIFY ROW_NUMBER() OVER(
-  PARTITION BY COALESCE(assist_token, insert_id), feedback_type
-  ORDER BY feedback_time DESC
-) = 1;`;
+  f.feedback_time,
+  f.user_email,
+  COALESCE(i.agent_name, f.fallback_agent_name) AS agent_name,
+  f.feedback_type,
+  f.feedback_reasons,
+  f.feedback_comment,
+  i.prompt,
+  i.response_text AS response,
+  f.assist_token,
+  i.trace
+FROM feedback_events f
+LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   COALESCE(agent_name, 'General Assistant') AS agent_name,
@@ -934,11 +923,12 @@ ORDER BY 2 DESC;`,
   user_email,
   agent_name,
   feedback_type,
-  feedback_reasons,
   feedback_comment,
   prompt,
   response,
-  assist_token
+  feedback_reasons,
+  assist_token,
+  trace
 FROM \`${projectId}.${dataset}.v_admin_feedback_review\`
 ORDER BY feedback_time DESC
 LIMIT 100;`
@@ -959,7 +949,10 @@ LIMIT 100;`
             { key: 'result', header: 'Agent Answer' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
+            if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_agent_feedback_detailed\` AS
 WITH feedback_events AS (
@@ -984,7 +977,12 @@ WITH feedback_events AS (
     COALESCE(
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.feedback.conversationInfo.assistToken'),
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.feedback.conversationinfo.assisttoken')
-    ) AS assist_token
+    ) AS assist_token,
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.agentspaceInfo.agentInfo.name'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.agentspaceinfo.agentinfo.name'),
+      REGEXP_EXTRACT(COALESCE(JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.engine'), JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.engine')), r'/engines/([^/]+)')
+    ) AS fallback_agent_name
   FROM ${logsSource}
   WHERE log_name LIKE '%gemini_enterprise_user_activity%'
     AND COALESCE(
@@ -1015,7 +1013,9 @@ interaction_events AS (
     COALESCE(
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.serviceTextReply'),
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.servicetextreply'),
-      JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].content.text')
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].content.text'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].groundedContent.content.text'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].groundedcontent.content.text')
     ) AS result,
     COALESCE(
       JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.agentInfo.displayName'),
@@ -1053,9 +1053,9 @@ interaction_events AS (
 SELECT
   f.feedback_time,
   f.user_email,
-  i.underlying_agent_name,
+  COALESCE(i.underlying_agent_name, f.fallback_agent_name) AS underlying_agent_name,
   i.underlying_agent_id,
-  i.gemini_enterprise_app_id,
+  COALESCE(i.gemini_enterprise_app_id, f.fallback_agent_name) AS gemini_enterprise_app_id,
   f.feedback_type,
   f.feedback_reasons,
   f.feedback_comment,
@@ -1066,25 +1066,19 @@ FROM feedback_events f
 LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
             }
 
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_agent_feedback_detailed\` AS
 WITH raw_activity AS (
   SELECT timestamp, insertId, trace, jsonPayload, TO_JSON_STRING(jsonPayload) AS payload
   FROM ${sinkActivity.tableRef}
 ),
-parsed_events AS (
+feedback_events AS (
   SELECT
     timestamp AS feedback_time,
     insertId AS insert_id,
-    trace,
     COALESCE(
       JSON_VALUE(payload, '$.userIamPrincipal'),
       JSON_VALUE(payload, '$.useriamprincipal')
     ) AS user_email,
-    COALESCE(
-      JSON_VALUE(payload, '$.request.userEvent.eventType'),
-      JSON_VALUE(payload, '$.request.userevent.eventtype')
-    ) AS event_type,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.feedbackType'),
       JSON_VALUE(payload, '$.request.userevent.feedback.feedbacktype')
@@ -1100,101 +1094,79 @@ parsed_events AS (
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.feedback.conversationInfo.assistToken'),
       JSON_VALUE(payload, '$.request.userevent.feedback.conversationinfo.assisttoken')
-    ) AS fb_assist_token,
+    ) AS assist_token,
     COALESCE(
       JSON_VALUE(payload, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
       JSON_VALUE(payload, '$.request.userevent.agentspaceinfo.agentinfo.name'),
       REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.request.userEvent.engine'), JSON_VALUE(payload, '$.request.userevent.engine')), r'/engines/([^/]+)')
-    ) AS fallback_agent_name,
+    ) AS fallback_agent_name
+  FROM raw_activity
+  WHERE COALESCE(
+    JSON_VALUE(payload, '$.request.userEvent.eventType'),
+    JSON_VALUE(payload, '$.request.userevent.eventtype')
+  ) = 'add-feedback'
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY COALESCE(assist_token, insert_id), feedback_type
+    ORDER BY feedback_time DESC
+  ) = 1
+),
+interaction_events AS (
+  SELECT
     COALESCE(
       JSON_VALUE(payload, '$.response.assistToken'),
       JSON_VALUE(payload, '$.response.assisttoken')
-    ) AS resp_assist_token,
+    ) AS assist_token,
+    trace,
     COALESCE(
       JSON_VALUE(payload, '$.serviceTextReply'),
       JSON_VALUE(payload, '$.servicetextreply'),
-      JSON_VALUE(payload, '$.response.answer.replies[0].content.text')
-    ) AS resp_result,
+      JSON_VALUE(payload, '$.response.answer.replies[0].content.text'),
+      JSON_VALUE(payload, '$.response.answer.replies[0].groundedContent.content.text'),
+      JSON_VALUE(payload, '$.response.answer.replies[0].groundedcontent.content.text')
+    ) AS result,
     COALESCE(
       JSON_VALUE(payload, '$.response.agentInfo.displayName'),
       JSON_VALUE(payload, '$.response.agentinfo.displayname'),
       JSON_VALUE(payload, '$.request.agent.displayName'),
       JSON_VALUE(payload, '$.request.agent.displayname')
-    ) AS resp_underlying_agent_name,
+    ) AS underlying_agent_name,
     COALESCE(
       JSON_VALUE(payload, '$.request.agentsSpec.agentSpecs[0].agentId'),
       JSON_VALUE(payload, '$.request.agentsspec.agentspecs[0].agentid'),
       REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.response.agentInfo.agent'), JSON_VALUE(payload, '$.response.agentinfo.agent')), r'/agents/([^/]+)')
-    ) AS resp_underlying_agent_id,
-    REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.logMetadata.name'), JSON_VALUE(payload, '$.logmetadata.name')), r'/engines/([^/]+)') AS resp_app_id,
+    ) AS underlying_agent_id,
+    REGEXP_EXTRACT(COALESCE(JSON_VALUE(payload, '$.logMetadata.name'), JSON_VALUE(payload, '$.logmetadata.name')), r'/engines/([^/]+)') AS gemini_enterprise_app_id,
     COALESCE(
       JSON_VALUE(payload, '$.request.query.text'),
       (SELECT STRING_AGG(JSON_VALUE(p, '$.text'), '\\n') FROM UNNEST(JSON_QUERY_ARRAY(payload, '$.request.query.parts')) p),
       JSON_VALUE(JSON_VALUE(payload, '$.request.query'), '$.text'),
       (SELECT STRING_AGG(JSON_VALUE(p, '$.text'), '\\n') FROM UNNEST(JSON_QUERY_ARRAY(JSON_VALUE(payload, '$.request.query'), '$.parts')) p),
       JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query')
-    ) AS resp_prompt
+    ) AS prompt
   FROM raw_activity
   WHERE COALESCE(
-    JSON_VALUE(payload, '$.request.userEvent.eventType'),
-    JSON_VALUE(payload, '$.request.userevent.eventtype')
-  ) = 'add-feedback'
-  OR COALESCE(
     JSON_VALUE(payload, '$.response.assistToken'),
     JSON_VALUE(payload, '$.response.assisttoken')
   ) IS NOT NULL
-),
-enriched_events AS (
-  SELECT
-    feedback_time,
-    insert_id,
-    user_email,
-    event_type,
-    feedback_type,
-    feedback_reasons,
-    feedback_comment,
-    fb_assist_token AS assist_token,
-    COALESCE(
-      MAX(IF(resp_assist_token IS NOT NULL, resp_underlying_agent_name, NULL)) OVER(
-        PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-      ),
-      fallback_agent_name
-    ) AS underlying_agent_name,
-    MAX(IF(resp_assist_token IS NOT NULL, resp_underlying_agent_id, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS underlying_agent_id,
-    COALESCE(
-      MAX(IF(resp_assist_token IS NOT NULL, resp_app_id, NULL)) OVER(
-        PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-      ),
-      fallback_agent_name
-    ) AS gemini_enterprise_app_id,
-    MAX(IF(resp_assist_token IS NOT NULL, resp_prompt, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS prompt,
-    MAX(IF(resp_assist_token IS NOT NULL, resp_result, NULL)) OVER(
-      PARTITION BY COALESCE(fb_assist_token, resp_assist_token)
-    ) AS result
-  FROM parsed_events
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY assist_token
+    ORDER BY timestamp DESC
+  ) = 1
 )
 SELECT
-  feedback_time,
-  user_email,
-  underlying_agent_name,
-  underlying_agent_id,
-  gemini_enterprise_app_id,
-  feedback_type,
-  feedback_reasons,
-  feedback_comment,
-  prompt,
-  result,
-  assist_token
-FROM enriched_events
-WHERE event_type = 'add-feedback'
-QUALIFY ROW_NUMBER() OVER(
-  PARTITION BY COALESCE(assist_token, insert_id), feedback_type
-  ORDER BY feedback_time DESC
-) = 1;`;
+  f.feedback_time,
+  f.user_email,
+  COALESCE(i.underlying_agent_name, f.fallback_agent_name) AS underlying_agent_name,
+  i.underlying_agent_id,
+  COALESCE(i.gemini_enterprise_app_id, f.fallback_agent_name) AS gemini_enterprise_app_id,
+  f.feedback_type,
+  f.feedback_reasons,
+  f.feedback_comment,
+  i.prompt,
+  i.result,
+  f.assist_token
+FROM feedback_events f
+LEFT JOIN interaction_events i ON f.assist_token = i.assist_token;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   COALESCE(underlying_agent_name, 'General Assistant') AS agent_name,
@@ -1209,6 +1181,9 @@ ORDER BY 2 DESC;`,
   feedback_type,
   prompt,
   result,
+  underlying_agent_id,
+  gemini_enterprise_app_id,
+  feedback_reasons,
   feedback_comment,
   assist_token
 FROM \`${projectId}.${dataset}.v_agent_feedback_detailed\`

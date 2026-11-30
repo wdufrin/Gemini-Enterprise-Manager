@@ -11,13 +11,11 @@ import {
     Legend,
     ResponsiveContainer,
     AreaChart,
-    Area,
-    PieChart,
-    Pie,
-    Cell
+    Area
 } from 'recharts';
 import { KPI_METRICS_INFO, CHARTS_METADATA } from './operational/analyticsMetadata';
 import { MetricInfoTooltip } from './operational/MetricInfoTooltip';
+import { ACCELERATION_TABLE_ID } from '../../services/observabilityAcceleration';
 
 export interface AgentDataItem {
     name: string;
@@ -38,10 +36,10 @@ export interface LatencyTimeSeriesPoint {
 
 interface Props {
     datasetId?: string;
+    isAccelerated?: boolean;
     customData?: {
         volumeData?: { time: string, requests: number, errors: number }[];
         latencyData?: LatencyTimeSeriesPoint[];
-        roleData?: { name: string, value: number }[];
         agentData?: AgentDataItem[];
         uniqueUsers?: number;
         uniqueAgents?: number;
@@ -49,11 +47,9 @@ interface Props {
         totalSessions?: number;
         p50LatencyMs?: number;
         p95LatencyMs?: number;
-        errorRate?: number;
         queries?: {
             volumeQuery?: string;
             latencyQuery?: string;
-            roleQuery?: string;
             agentQuery?: string;
             summaryQuery?: string;
             userCountQuery?: string;
@@ -65,17 +61,18 @@ interface Props {
     onPreviewModeChange?: (isPreview: boolean) => void;
 }
 
-const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444'];
-
 const QueryTooltip: React.FC<{ query: string }> = ({ query }) => {
     const [isVisible, setIsVisible] = useState(false);
     const [copied, setCopied] = useState(false);
     const tooltipRef = useRef<HTMLDivElement>(null);
 
     const handleCopy = () => {
-        navigator.clipboard.writeText(query);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        navigator.clipboard?.writeText(query).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        }).catch(() => {
+            // Clipboard write rejected
+        });
     };
 
     useEffect(() => {
@@ -152,6 +149,7 @@ const CustomXAxisTick = (props: any) => {
 
 const ObservabilityDashboard: React.FC<Props> = ({
     datasetId,
+    isAccelerated = false,
     customData,
     timeRange,
     setTimeRange,
@@ -178,13 +176,6 @@ const ObservabilityDashboard: React.FC<Props> = ({
         { time: '24:00', requests: 1 },
     ], []);
 
-    const defaultLatencyData = useMemo(() => [
-        { name: 'core_assistant', p50: 850, p95: 2450 },
-        { name: 'support_agent', p50: 620, p95: 1800 },
-        { name: 'search_agent', p50: 1200, p95: 3500 },
-        { name: 'routing_agent', p50: 320, p95: 900 },
-    ], []);
-
     const defaultSampleAgents = useMemo<AgentDataItem[]>(() => [
         { name: 'core_assistant', id: 'core_assistant', count: 18, p50: 850, p95: 2450 },
         { name: 'support_agent', id: 'support_agent', count: 9, p50: 620, p95: 1800 },
@@ -206,25 +197,17 @@ const ObservabilityDashboard: React.FC<Props> = ({
         : forceMockPreview
             ? defaultVolumeData
             : [];
-    const isVolumeLive = hasLiveResponse;
-
-    const roleData = useMemo(() => {
-        return hasLiveResponse ? (customData?.roleData || []) : [];
-    }, [customData?.roleData, hasLiveResponse]);
 
     const agentData = useMemo<AgentDataItem[]>(() => {
         if (hasLiveResponse) return customData?.agentData || [];
         if (forceMockPreview) return defaultSampleAgents;
         return [];
     }, [customData?.agentData, hasLiveResponse, forceMockPreview, defaultSampleAgents]);
-    const isAgentLive = hasLiveResponse;
 
     const totalRequests = hasLiveResponse
         ? (customData?.totalRequests !== undefined
             ? customData.totalRequests
-            : (roleData.length > 0
-                ? roleData.reduce((acc, curr) => acc + curr.value, 0)
-                : (volumeData.length > 0 ? volumeData.reduce((acc, curr) => acc + curr.requests, 0) : 0)))
+            : (volumeData.length > 0 ? volumeData.reduce((acc, curr) => acc + curr.requests, 0) : 0))
         : forceMockPreview
             ? defaultVolumeData.reduce((acc, curr) => acc + curr.requests, 0)
             : 0;
@@ -232,7 +215,7 @@ const ObservabilityDashboard: React.FC<Props> = ({
     const usedAgentsCount = hasLiveResponse
         ? (customData?.uniqueAgents !== undefined ? customData.uniqueAgents : agentData.length)
         : forceMockPreview
-            ? defaultLatencyData.length
+            ? defaultSampleAgents.length
             : 0;
 
     const uniqueUsers = hasLiveResponse
@@ -312,9 +295,10 @@ const ObservabilityDashboard: React.FC<Props> = ({
             }
         }
 
+        const liveSpanDays = timeRange === 1 ? 2 : daysCount;
         const spineIsoDates: string[] = [];
         const seenIso = new Set<string>();
-        for (let i = daysCount - 1; i >= 0; i--) {
+        for (let i = liveSpanDays - 1; i >= 0; i--) {
             const d = new Date(anchorNow);
             d.setUTCDate(d.getUTCDate() - i);
             const isoDay = d.toISOString().slice(0, 10);
@@ -330,7 +314,7 @@ const ObservabilityDashboard: React.FC<Props> = ({
         }
 
         spineIsoDates.sort((a, b) => a.localeCompare(b));
-        const boundedSpineDates = spineIsoDates.slice(-daysCount);
+        const boundedSpineDates = spineIsoDates.slice(-liveSpanDays);
 
         return boundedSpineDates.map((isoDay) => {
             const shortDay = isoDay.slice(5);
@@ -469,9 +453,23 @@ const ObservabilityDashboard: React.FC<Props> = ({
                             </svg>
                             Source Tables:
                         </span>
-                        <code className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-900 text-amber-300 border border-gray-700">
-                            discoveryengine_googleapis_com_gemini_enterprise_user_activity_*
-                        </code>
+                        {isAccelerated && !forceMockPreview ? (
+                            <>
+                                <code
+                                    data-testid="source-table-accelerated"
+                                    className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-700/60"
+                                >
+                                    {ACCELERATION_TABLE_ID}
+                                </code>
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-900/40 text-emerald-300 border border-emerald-800/50">
+                                    Accelerated
+                                </span>
+                            </>
+                        ) : (
+                            <code className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-900 text-amber-300 border border-gray-700">
+                                discoveryengine_googleapis_com_gemini_enterprise_user_activity_*
+                            </code>
+                        )}
                     </div>
                 </div>
 

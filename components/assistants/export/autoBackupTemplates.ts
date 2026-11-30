@@ -38,12 +38,12 @@ def auto_backup_metrics(request):
         auth_req = google.auth.transport.requests.Request()
         credentials.refresh(auth_req)
         
-        PROJECT_ID = "${config.projectId}"
-        LOCATION = "${config.appLocation}"
-        COLLECTION_ID = "${config.collectionId}"
-        APP_ID = "${config.appId}"
-        DATASET_ID = "${datasetId || 'YOUR_DATASET_ID'}"
-        BASE_TABLE_ID = "${baseTableId || 'metrics_backup'}"
+        PROJECT_ID = ${JSON.stringify(config.projectId || '')}
+        LOCATION = ${JSON.stringify(config.appLocation || 'global')}
+        COLLECTION_ID = ${JSON.stringify(config.collectionId || 'default_collection')}
+        APP_ID = ${JSON.stringify(config.appId || '')}
+        DATASET_ID = ${JSON.stringify(datasetId || 'YOUR_DATASET_ID')}
+        BASE_TABLE_ID = ${JSON.stringify(baseTableId || 'metrics_backup')}
         
         current_date = datetime.now(timezone.utc)
         table_id = f"{BASE_TABLE_ID}_{current_date.strftime('%Y_%m')}"
@@ -70,7 +70,7 @@ def auto_backup_metrics(request):
             method="POST"
         )
         
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=30) as response:
             result = json.loads(response.read().decode())
             return (f"Export initiated to {DATASET_ID}.{table_id}. Operation: {result.get('name')}", 200)
 
@@ -82,8 +82,7 @@ def auto_backup_metrics(request):
 `;
 
 export const generateRequirementsTxt = (): string => `functions-framework==3.*
-google-auth==2.*
-requests==2.*`;
+google-auth==2.*`;
 
 export const generateDeploySh = (backupDay: number): string => `#!/bin/bash
 set -e
@@ -176,6 +175,31 @@ export const generateCloudbuildYaml = (
       - --region=${cfLocation}
       - --project=${projectId}
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -e
+        INVOKER_GRANTED=0
+        if gcloud functions add-iam-policy-binding auto-backup-metrics \\
+          --region=${cfLocation} \\
+          --project=${projectId} \\
+          --member="serviceAccount:${oidcServiceAccount}" \\
+          --role="roles/cloudfunctions.invoker"; then
+          INVOKER_GRANTED=1
+        fi
+        if gcloud run services add-iam-policy-binding auto-backup-metrics \\
+          --region=${cfLocation} \\
+          --project=${projectId} \\
+          --member="serviceAccount:${oidcServiceAccount}" \\
+          --role="roles/run.invoker"; then
+          INVOKER_GRANTED=1
+        fi
+        if [ "$\${INVOKER_GRANTED}" -eq 0 ]; then
+          echo "ERROR: Could not grant roles/cloudfunctions.invoker or roles/run.invoker to ${oidcServiceAccount}" >&2
+          exit 1
+        fi
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     args:
       - gcloud
       - scheduler
@@ -198,21 +222,52 @@ export const generateDeployCommand = (
   cfLocation: string,
   projectId: string,
   backupDay: number,
+  projectNumber?: string,
 ): string => {
-  return deployMethod === 'cloud-build'
-    ? `gcloud builds submit . --config cloudbuild.yaml --project ${projectId}`
-    : `gcloud functions deploy auto-backup-metrics \\
+  if (deployMethod === 'cloud-build') {
+    return `gcloud builds submit . --config cloudbuild.yaml --project ${projectId}`;
+  }
+
+  const trimmedProjectNumber = projectNumber?.trim();
+  const saSetupBlock = trimmedProjectNumber
+    ? `COMPUTE_SA="${trimmedProjectNumber}-compute@developer.gserviceaccount.com"`
+    : `PROJECT_NUMBER="$(gcloud projects describe ${projectId} --format='value(projectNumber)')"
+COMPUTE_SA="\${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"`;
+
+  return `${saSetupBlock}
+
+gcloud functions deploy auto-backup-metrics \\
   --runtime python312 \\
   --trigger-http \\
   --entry-point auto_backup_metrics \\
   --region ${cfLocation} \\
   --project ${projectId}
 
+INVOKER_GRANTED=0
+if gcloud functions add-iam-policy-binding auto-backup-metrics \\
+  --region ${cfLocation} \\
+  --project ${projectId} \\
+  --member="serviceAccount:\${COMPUTE_SA}" \\
+  --role="roles/cloudfunctions.invoker"; then
+  INVOKER_GRANTED=1
+fi
+if gcloud run services add-iam-policy-binding auto-backup-metrics \\
+  --region ${cfLocation} \\
+  --project ${projectId} \\
+  --member="serviceAccount:\${COMPUTE_SA}" \\
+  --role="roles/run.invoker"; then
+  INVOKER_GRANTED=1
+fi
+if [ "\${INVOKER_GRANTED}" -eq 0 ]; then
+  echo "ERROR: Could not grant roles/cloudfunctions.invoker or roles/run.invoker to \${COMPUTE_SA}" >&2
+  exit 1
+fi
+
 gcloud scheduler jobs create http trigger-auto-backup \\
   --schedule "0 0 ${backupDay} * *" \\
   --uri "https://${cfLocation}-${projectId}.cloudfunctions.net/auto-backup-metrics" \\
   --http-method POST \\
-  --oidc-service-account-email "\${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \\
+  --oidc-service-account-email "\${COMPUTE_SA}" \\
   --location ${cfLocation} \\
   --project ${projectId}`;
 };
@@ -222,13 +277,18 @@ export const generateGrantPermissionsCommand = (
   projectNumber: string,
 ): string => {
   const cloudBuildSa = `${projectNumber}@cloudbuild.gserviceaccount.com`;
-  return `gcloud projects add-iam-policy-binding ${projectId} \\
+  return `# Scoped least-privilege roles for Cloud Build auto-backup deployment (avoids project-wide projectIamAdmin):
+# - roles/cloudfunctions.admin: deploy Cloud Functions (Gen1/Gen2) and bind function-level invoker IAM
+# - roles/run.admin: deploy Gen2 Cloud Run service and bind service-level roles/run.invoker IAM
+# - roles/cloudscheduler.admin: create/update the monthly Cloud Scheduler HTTP trigger
+# - roles/iam.serviceAccountUser: attach the runtime & OIDC invoker service account
+gcloud projects add-iam-policy-binding ${projectId} \\
   --member="serviceAccount:${cloudBuildSa}" \\
-  --role="roles/resourcemanager.projectIamAdmin"
+  --role="roles/cloudfunctions.admin"
 
 gcloud projects add-iam-policy-binding ${projectId} \\
   --member="serviceAccount:${cloudBuildSa}" \\
-  --role="roles/cloudfunctions.developer"
+  --role="roles/run.admin"
 
 gcloud projects add-iam-policy-binding ${projectId} \\
   --member="serviceAccount:${cloudBuildSa}" \\

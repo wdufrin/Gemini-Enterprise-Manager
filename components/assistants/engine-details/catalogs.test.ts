@@ -154,7 +154,8 @@ describe('modelsCatalog integrity, visibility inference, and workflow filtering'
         expect(byId.get('gemini-3.8-flash')?.visibilityNote).toContain('europe-west2');
         expect(byId.get('gemini-3.8-flash')?.visibilityNote).toContain('sg');
 
-        // Internal / Sobi-only models must NOT be in STANDARD_ENTERPRISE_MODELS
+        // Internal / Sobi-only and allowlist-only models must NOT be in default STANDARD_ENTERPRISE_MODELS
+        expect(ids).not.toContain('gemini-4-neon-cyber-permissive');
         expect(ids).not.toContain('gemini-4-hydrogen-fast');
         expect(ids).not.toContain('gemini-4-hydrogen-f-fast');
         expect(ids).not.toContain('claude-fable-5-1');
@@ -163,27 +164,44 @@ describe('modelsCatalog integrity, visibility inference, and workflow filtering'
         expect(ids).not.toContain('gpt-6.1-sol');
         expect(ids).not.toContain('openai-gpt-6_1-sol');
 
+        // Retired 2.5 text models must NOT be in default active STANDARD_ENTERPRISE_MODELS (2.5-flash-image stays active GA)
+        expect(ids).not.toContain('gemini-2.5-pro');
+        expect(ids).not.toContain('gemini-2.5-flash');
+        expect(ids).toContain('gemini-2.5-flash-image');
+
         // Superseded preview image IDs must NOT be in active STANDARD_ENTERPRISE_MODELS
         expect(ids).not.toContain('gemini-3-pro-image-preview');
         expect(ids).not.toContain('gemini-3.1-flash-image-preview');
     });
 
-    it('excludes standalone image-generation models from WORKFLOW_ENTERPRISE_MODELS and resolveAvailableAppModels', () => {
+    it('excludes standalone image-generation and retired 2.5 text models from WORKFLOW_ENTERPRISE_MODELS and resolveAvailableAppModels', () => {
         WORKFLOW_ENTERPRISE_MODELS.forEach(m => {
             expect(m.id.includes('image')).toBe(false);
         });
         expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-4-neon')).toBe(true);
         expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-4-hydrogen')).toBe(true);
         expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-4-carbon')).toBe(true);
+        expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-3.8-flash')).toBe(true);
+        expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-2.5-pro')).toBe(false);
+        expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-2.5-flash')).toBe(false);
+        expect(WORKFLOW_ENTERPRISE_MODELS.some(m => m.id === 'gemini-4-neon-cyber-permissive')).toBe(false);
 
         const resolved = resolveAvailableAppModels(null, null);
         expect(resolved.some(m => m.id.includes('image'))).toBe(false);
         expect(resolved.some(m => m.id === 'gemini-4-neon')).toBe(true);
         expect(resolved.some(m => m.id === 'gemini-4-hydrogen')).toBe(true);
+        expect(resolved.some(m => m.id === 'gemini-3.8-flash')).toBe(true);
+        expect(resolved.some(m => m.id === 'gemini-2.5-pro')).toBe(false);
+        expect(resolved.some(m => m.id === 'gemini-2.5-flash')).toBe(false);
     });
 
-    it('classifies dynamically surfaced GA, internal, EAP, and partner models accurately', () => {
+    it('classifies dynamically surfaced GA, allowlisted cyber, retired legacy, internal, EAP, and partner models accurately', () => {
         expect(inferModelVisibility('gemini-4-neon').visibility).toBe('GA');
+        expect(inferModelVisibility('gemini-4-neon-cyber-permissive')).toMatchObject({
+            visibility: 'GA',
+            visibilityNote: 'GA via Fairwind Program allowlist — defensive cybersecurity workloads (global, us, eu)',
+            isPartner: false,
+        });
         expect(inferModelVisibility('gemini-4-hydrogen').visibility).toBe('GA');
         expect(inferModelVisibility('gemini-4-hydrogen-fast').visibility).toBe('INTERNAL');
         expect(inferModelVisibility('gemini-4-hydrogen-f-fast').visibility).toBe('INTERNAL');
@@ -218,15 +236,24 @@ describe('modelsCatalog integrity, visibility inference, and workflow filtering'
         });
 
         expect(formatModelDisplayName('gemini-4-neon')).toBe('Gemini 4 Neon');
+        expect(formatModelDisplayName('gemini-4-neon-cyber-permissive')).toBe('Gemini 4 Neon for Cyber');
         expect(formatModelDisplayName('gemini-4-carbon')).toBe('Gemini 4 Carbon');
+        expect(formatModelDisplayName('gemini-2.5-pro')).toBe('Gemini 2.5 Pro');
+        expect(formatModelDisplayName('gemini-2.5-flash')).toBe('Gemini 2.5 Flash');
         expect(formatModelDisplayName('claude-fable-5-2')).toBe('Claude Fable 5.2');
         expect(formatModelDisplayName('openai-gpt-6_1-sol')).toBe('OpenAI GPT-6.1 Sol');
         expect(formatModelDisplayName('gpt-6.1-sol')).toBe('GPT-6.1 Sol');
 
         expect(categorizeModel('gemini-4-neon')).toBe('Pro / Reasoning');
+        expect(categorizeModel('gemini-4-neon-cyber-permissive')).toBe('Pro / Reasoning');
         expect(categorizeModel('gemini-4-hydrogen')).toBe('Pro / Reasoning');
         expect(categorizeModel('gemini-4-carbon')).toBe('Pro / Reasoning');
         expect(getModelDefaultDescription('gemini-4-neon')).toContain('reasoning');
+        expect(getModelDefaultDescription('gemini-4-neon-cyber-permissive')).toContain('Fairwind');
+        expect(getModelDefaultDescription('gemini-2.5-pro')).toMatch(/legacy|retired/i);
+        expect(getModelDefaultDescription('gemini-2.5-pro')).toContain('gemini-3.8-flash');
+        expect(getModelDefaultDescription('gemini-2.5-flash')).toMatch(/legacy|retired/i);
+        expect(getModelDefaultDescription('gemini-2.5-flash')).toContain('gemini-3.8-flash');
         expect(getModelDefaultDescription('openai-gpt-6_1-sol')).toContain('OpenAI');
     });
 });

@@ -31,10 +31,17 @@ export const DataTable: React.FC<Props> = ({
     const [currentPage, setCurrentPage] = useState(1);
     const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
 
-    // Reset pagination when data array reference changes (e.g. switching views)
+    // Reset pagination when data array reference changes
     useEffect(() => {
         setCurrentPage(1);
     }, [data]);
+
+    // Reset search filter and sort order when switching views
+    useEffect(() => {
+        setSearch('');
+        setSortConfig(null);
+        setCurrentPage(1);
+    }, [title, columns]);
 
     const handleSort = (key: string) => {
         setSortConfig(prev => {
@@ -88,14 +95,16 @@ export const DataTable: React.FC<Props> = ({
     // CSV Export
     const handleExportCSV = () => {
         if (!data.length) return;
-        const headers = columns.map(c => c.header || c.key);
+        const quoteCsvCell = (raw: string): string => {
+            const safeStr = /^[=+\-@]/.test(raw.trimStart()) ? `'${raw}` : raw;
+            return `"${safeStr.replace(/"/g, '""')}"`;
+        };
+        const headers = columns.map(c => quoteCsvCell(String(c.header || c.key)));
         const rows = filteredData.map(row => {
             return columns.map(c => {
                 const val = row[c.key];
                 if (val === null || val === undefined) return '""';
-                const strVal = String(val);
-                const safeStr = /^[=+\-@]/.test(strVal.trimStart()) ? `'${strVal}` : strVal;
-                return `"${safeStr.replace(/"/g, '""')}"`;
+                return quoteCsvCell(String(val));
             }).join(',');
         });
         const csvContent = [headers.join(','), ...rows].join('\n');
@@ -128,7 +137,12 @@ export const DataTable: React.FC<Props> = ({
 
     const formatCell = (val: any, col: ColumnDef) => {
         if (val === null || val === undefined) return <span className="text-gray-500 italic">null</span>;
-        if (col.type === 'timestamp' || col.key.includes('time') || col.key.includes('timestamp')) {
+        if (
+            col.type === 'timestamp' ||
+            col.key.includes('time') ||
+            col.key.includes('timestamp') ||
+            col.key.endsWith('_at')
+        ) {
             try {
                 // If value is a numeric epoch seconds or milliseconds (like 1.787851532467888E9)
                 if (typeof val === 'number' || (!isNaN(Number(val)) && Number(val) > 1000000000)) {
@@ -284,9 +298,20 @@ export const DataTable: React.FC<Props> = ({
                                 <tr
                                     key={row.id || row.insertId ? `${row.id || row.insertId}` : `${row.trace || 'row'}_${idx}`}
                                     onClick={() => onRowClick && onRowClick(row)}
+                                    tabIndex={onRowClick ? 0 : undefined}
+                                    onKeyDown={
+                                        onRowClick
+                                            ? (e) => {
+                                                  if (e.key === 'Enter' || e.key === ' ') {
+                                                      e.preventDefault();
+                                                      onRowClick(row);
+                                                  }
+                                              }
+                                            : undefined
+                                    }
                                     className={`transition-colors duration-150 ${
                                         onRowClick
-                                            ? 'cursor-pointer hover:bg-blue-950/30'
+                                            ? 'cursor-pointer hover:bg-blue-950/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500'
                                             : 'hover:bg-gray-750/50'
                                     }`}
                                 >

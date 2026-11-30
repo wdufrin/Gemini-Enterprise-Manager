@@ -1,5 +1,6 @@
 import {
     ViewDefinition,
+    assertSafeIdentifier,
     hasTable,
     getLogsSource,
     resolveSinkTable,
@@ -22,26 +23,19 @@ export const userViews: Record<string, ViewDefinition> = {
             { key: 'session_id', header: 'Session ID', type: 'mono' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, 'gemini_assist_activity')) {
-                return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
-SELECT 
-  user_email, 
-  timestamp AS event_time, 
-  COALESCE(REGEXP_EXTRACT(answer_name, r'/engines/([^/]+)'), 'General Assistant') AS agent_name, 
-  REGEXP_EXTRACT(answer_name, r'/engines/([^/]+)') AS agent_id, 
-  COALESCE(REGEXP_EXTRACT(answer_name, r'sessions/([^/]+)'), trace) AS session_id, 
-  method_name, 
-  CONCAT(trace, '-', CAST(timestamp AS STRING)) AS insertId 
-FROM \`${projectId}.${dataset}.gemini_assist_activity\`;`;
-            }
+            assertSafeIdentifier(projectId, 'project');
+            assertSafeIdentifier(dataset, 'dataset');
 
+            // Source precedence: dedicated Discovery Engine sink table > _AllLogs > legacy gemini_assist_activity.
             // Notes for large tenants:
             // - jsonPayload is serialized ONCE per row (as `jp`) instead of once per JSON_VALUE call.
             // - Dedup partitions by (insertId, timestamp). Cloud Logging duplicate exports of the same
             //   LogEntry share both values, and because `timestamp` is a window partition key, an outer
             //   `WHERE event_time >= ...` filter cannot change ROW_NUMBER() results, so BigQuery is
             //   allowed to apply it before the window instead of deduplicating all history first.
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
             if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
@@ -86,6 +80,19 @@ FROM (
   WHERE log_name LIKE '%gemini_enterprise_user_activity%'
 )
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
+            }
+
+            if (!sinkActivity.hasAnyTable && hasTable(tables, 'gemini_assist_activity')) {
+                return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
+SELECT 
+  user_email, 
+  timestamp AS event_time, 
+  COALESCE(REGEXP_EXTRACT(answer_name, r'/engines/([^/]+)'), 'General Assistant') AS agent_name, 
+  REGEXP_EXTRACT(answer_name, r'/engines/([^/]+)') AS agent_id, 
+  COALESCE(REGEXP_EXTRACT(answer_name, r'sessions/([^/]+)'), trace) AS session_id, 
+  method_name, 
+  CONCAT(trace, '-', CAST(timestamp AS STRING)) AS insertId 
+FROM \`${projectId}.${dataset}.gemini_assist_activity\`;`;
             }
 
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
@@ -166,7 +173,9 @@ LIMIT 100;`
             { key: 'trace', header: 'Trace ID', type: 'mono' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            const sinkMessages = resolveSinkTable(projectId, dataset, USER_MESSAGE_TABLE, tables);
+            const sinkMessages = resolveSinkTable(projectId, dataset, USER_MESSAGE_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace', 'spanId', 'severity'],
+            });
             if (!sinkMessages.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_messages\` AS
@@ -179,8 +188,8 @@ SELECT
   COALESCE(ARRAY_LENGTH(JSON_QUERY_ARRAY(TO_JSON_STRING(json_payload), '$.content.parts')), 0) AS parts_count,
   FORMAT_TIMESTAMP('%Y%m%d', timestamp) AS table_date
 FROM ${logsSource}
-WHERE log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%'
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id ORDER BY timestamp DESC) = 1;`;
+WHERE (log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%')
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
 
             const tableDateExpr = sinkMessages.isWildcard
@@ -197,7 +206,7 @@ SELECT
   COALESCE(ARRAY_LENGTH(JSON_QUERY_ARRAY(TO_JSON_STRING(jsonPayload), '$.content.parts')), 0) AS parts_count,
   ${tableDateExpr}
 FROM ${sinkMessages.tableRef}
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   DATE(timestamp) AS message_date,
@@ -234,7 +243,10 @@ LIMIT 100;`
             { key: 'assistant_response', header: 'Assistant Response' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
+            if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_gemini_assist_activity\` AS
 SELECT
@@ -257,7 +269,10 @@ SELECT
   ) AS user_query,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.serviceTextReply'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.servicetextreply')
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.servicetextreply'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].content.text'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].groundedContent.content.text'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.replies[0].groundedcontent.content.text')
   ) AS assistant_response,
   JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.name') AS answer_name,
   JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.state') AS answer_state
@@ -267,10 +282,9 @@ WHERE log_name LIKE "%gemini_enterprise_user_activity%"
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
   ) IN ("StreamAssist", "Assist")
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
 
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_gemini_assist_activity\` AS
 SELECT
   timestamp,
@@ -292,7 +306,10 @@ SELECT
   ) AS user_query,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.serviceTextReply'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.servicetextreply')
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.servicetextreply'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.replies[0].content.text'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.replies[0].groundedContent.content.text'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.replies[0].groundedcontent.content.text')
   ) AS assistant_response,
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.name') AS answer_name,
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.state') AS answer_state
@@ -301,7 +318,7 @@ WHERE COALESCE(
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
 ) IN ("StreamAssist", "Assist")
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   DATE(timestamp) AS assist_date,
@@ -338,7 +355,10 @@ LIMIT 100;`
             { key: 'attribution_token', header: 'Attribution Token', type: 'mono' }
         ],
         getDdl: (projectId: string, dataset: string, tables?: Set<string> | string[]) => {
-            if (hasTable(tables, '_AllLogs')) {
+            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+                requiredColumns: ['timestamp', 'insertId', 'trace'],
+            });
+            if (!sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
                 const logsSource = getLogsSource(projectId, dataset, tables);
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_gemini_search_activity\` AS
 SELECT
@@ -354,7 +374,10 @@ SELECT
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.query'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.searchQuery')
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.searchQuery'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.searchquery'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.searchInfo.searchQuery'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userevent.searchinfo.searchquery')
   ) AS search_query,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.attributionToken'),
@@ -370,10 +393,9 @@ WHERE log_name LIKE "%gemini_enterprise_user_activity%"
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
   ) = "Search"
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
 
-            const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_gemini_search_activity\` AS
 SELECT
   timestamp,
@@ -388,7 +410,10 @@ SELECT
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.searchQuery')
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.searchQuery'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.searchquery'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userEvent.searchInfo.searchQuery'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userevent.searchinfo.searchquery')
   ) AS search_query,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.attributionToken'),
@@ -403,7 +428,7 @@ WHERE COALESCE(
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
 ) = "Search"
-QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId ORDER BY timestamp DESC) = 1;`;
+QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },
         getQuery: (projectId: string, dataset: string) => `SELECT
   DATE(timestamp) AS search_date,

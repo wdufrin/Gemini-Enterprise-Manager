@@ -32,6 +32,7 @@ import {
   FloorSettingsAndSanitizeTester,
   validateRegionalDlpTemplate,
 } from './FloorSettingsAndSanitizeTester';
+import { PolicyGenerator } from './PolicyGenerator';
 
 vi.mock('../../services/api/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api/core')>();
@@ -327,5 +328,101 @@ describe('FloorSettingsAndSanitizeTester & Model Armor Regional/Wildcard Hardeni
     await expect(
       setAgentIamPolicy(agentName, { bindings: [] }, config),
     ).rejects.toThrow(/Failed to read current agent IAM policy etag/i);
+  });
+
+  it('hydrates csamFilterSettings from getFloorSetting, persists enabled (MEDIUM_AND_ABOVE) and disabled states via updateFloorSetting, and surfaces Nov 2026 guidance', async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+
+    mockedGapi.mockImplementation(async (url: string, method?: string, _proj?: string, _hdr?: unknown, body?: unknown) => {
+      if (url.endsWith('/floorSetting') && method === 'GET') {
+        return {
+          enableFloorSettingEnforcement: true,
+          filterConfig: {
+            piAndJailbreakFilterSettings: { filterEnforcement: 'ENABLED', confidenceLevel: 'LOW_AND_ABOVE' },
+            csamFilterSettings: { filterEnforcement: 'ENABLED', confidenceLevel: 'HIGH' },
+          },
+        };
+      }
+      if (url.includes('/floorSetting?updateMask=') && method === 'PATCH') {
+        patchPayloads.push(body as Record<string, unknown>);
+        return body as Record<string, unknown>;
+      }
+      return {};
+    });
+
+    render(<FloorSettingsAndSanitizeTester projectId="csam-proj-1" />);
+
+    // Verify Nov 2026 GA guidance banner renders
+    const guidance = await screen.findByTestId('model-armor-nov2026-guidance');
+    expect(guidance).toHaveTextContent(/Custom Organization Policies/i);
+    expect(guidance).toHaveTextContent(/Rich-Document Image Screening/i);
+    expect(guidance).toHaveTextContent(/v4/i);
+
+    // Wait for hydration from getFloorSetting (ENABLED + HIGH)
+    const csamToggle = (await screen.findByTestId('floor-csam-toggle')) as HTMLInputElement;
+    await waitFor(() => expect(csamToggle.checked).toBe(true));
+
+    const csamConfidence = (await screen.findByTestId('floor-csam-confidence')) as HTMLSelectElement;
+    expect(csamConfidence.value).toBe('HIGH');
+
+    // Positive case: change CSAM confidence to MEDIUM_AND_ABOVE and persist
+    fireEvent.change(csamConfidence, { target: { value: 'MEDIUM_AND_ABOVE' } });
+    fireEvent.click(screen.getByTestId('save-floor-settings-button'));
+
+    await waitFor(() => expect(patchPayloads.length).toBe(1));
+    expect((patchPayloads[0].filterConfig as Record<string, unknown>).csamFilterSettings).toEqual({
+      filterEnforcement: 'ENABLED',
+      confidenceLevel: 'MEDIUM_AND_ABOVE',
+    });
+
+    // Negative / disable case: disable CSAM toggle -> confidence selector disappears and PATCH sends DISABLED without confidenceLevel
+    fireEvent.click(csamToggle);
+    expect(csamToggle.checked).toBe(false);
+    expect(screen.queryByTestId('floor-csam-confidence')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('save-floor-settings-button'));
+
+    await waitFor(() => expect(patchPayloads.length).toBe(2));
+    expect((patchPayloads[1].filterConfig as Record<string, unknown>).csamFilterSettings).toEqual({
+      filterEnforcement: 'DISABLED',
+    });
+  });
+
+  it('emits csamFilterSettings inside PolicyGenerator generated template payloads when toggled enabled vs disabled', async () => {
+    const createPayloads: Array<Record<string, unknown>> = [];
+    mockedGapi.mockImplementation(async (url: string, method?: string, _proj?: string, _hdr?: unknown, body?: unknown) => {
+      if (url.includes('/templates?templateId=') && method === 'POST') {
+        createPayloads.push(body as Record<string, unknown>);
+        return { name: 'projects/csam-proj-2/locations/global/templates/my-safety-policy-input' };
+      }
+      return {};
+    });
+
+    render(<PolicyGenerator projectId="csam-proj-2" engines={[]} onRefresh={vi.fn()} />);
+
+    // Default state: CSAM disabled -> payload emits filterEnforcement: DISABLED
+    const toggle = screen.getByTestId('policy-csam-toggle') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByTestId('policy-csam-confidence')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Template' }));
+    await waitFor(() => expect(createPayloads.length).toBe(1));
+    expect((createPayloads[0].filterConfig as Record<string, unknown>).csamFilterSettings).toEqual({
+      filterEnforcement: 'DISABLED',
+    });
+
+    // Enable CSAM and select MEDIUM_AND_ABOVE -> payload emits ENABLED + MEDIUM_AND_ABOVE
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    const confidenceSelect = screen.getByTestId('policy-csam-confidence') as HTMLSelectElement;
+    expect(confidenceSelect.value).toBe('HIGH');
+    fireEvent.change(confidenceSelect, { target: { value: 'MEDIUM_AND_ABOVE' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Template' }));
+    await waitFor(() => expect(createPayloads.length).toBe(2));
+    expect((createPayloads[1].filterConfig as Record<string, unknown>).csamFilterSettings).toEqual({
+      filterEnforcement: 'ENABLED',
+      confidenceLevel: 'MEDIUM_AND_ABOVE',
+    });
   });
 });

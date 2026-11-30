@@ -70,25 +70,36 @@ export const ConnectorAlertPolicyModal: React.FC<ConnectorAlertPolicyModalProps>
   const [deletingPolicyName, setDeletingPolicyName] = useState<string | null>(
     null,
   );
+  const [confirmDeletePolicyName, setConfirmDeletePolicyName] = useState<
+    string | null
+  >(null);
 
   const refreshMonitoringData = async () => {
     if (!projectId.trim()) return;
     setIsLoadingMeta(true);
     setMetaError(null);
     try {
-      const [fetchedPolicies, fetchedChannels] = await Promise.all([
+      const [policiesResult, channelsResult] = await Promise.allSettled([
         alertPoliciesApi.listAlertPolicies(projectId),
         alertPoliciesApi.listNotificationChannels(projectId),
       ]);
-      setExistingPolicies(fetchedPolicies);
-      setChannels(fetchedChannels);
-    } catch (err: unknown) {
-      setMetaError(
-        toErrorMessage(
-          err,
-          "Failed to load existing Cloud Monitoring alert policies or notification channels.",
-        ),
-      );
+
+      const loadErrors: string[] = [];
+      if (policiesResult.status === "fulfilled") {
+        setExistingPolicies(policiesResult.value);
+      } else {
+        loadErrors.push(
+          `Alert policies: ${toErrorMessage(policiesResult.reason, "failed to load")}`,
+        );
+      }
+      if (channelsResult.status === "fulfilled") {
+        setChannels(channelsResult.value);
+      } else {
+        loadErrors.push(
+          `Notification channels: ${toErrorMessage(channelsResult.reason, "failed to load")}`,
+        );
+      }
+      setMetaError(loadErrors.length > 0 ? loadErrors.join(" | ") : null);
     } finally {
       setIsLoadingMeta(false);
     }
@@ -100,6 +111,7 @@ export const ConnectorAlertPolicyModal: React.FC<ConnectorAlertPolicyModalProps>
       setDeployError(null);
       setDeploySuccess(null);
       setCopiedCli(false);
+      setConfirmDeletePolicyName(null);
       void refreshMonitoringData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,7 +148,15 @@ export const ConnectorAlertPolicyModal: React.FC<ConnectorAlertPolicyModalProps>
               dailyRequestThreshold: dailyQuotaThreshold,
               notificationChannels: selectedChannels,
             });
-      const cli = alertPoliciesApi.buildGcloudAlertPolicyCommand(projectId, policy);
+      const policyFileName =
+        templateKind === "daily_quota_threshold"
+          ? "gemini-quota-alert-policy.json"
+          : "gemini-connector-alert-policy.json";
+      const cli = alertPoliciesApi.buildGcloudAlertPolicyCommand(
+        projectId,
+        policy,
+        policyFileName,
+      );
       return { previewPolicy: policy, previewError: null, gcloudCli: cli };
     } catch (err: unknown) {
       return {
@@ -199,6 +219,7 @@ export const ConnectorAlertPolicyModal: React.FC<ConnectorAlertPolicyModalProps>
     try {
       await alertPoliciesApi.deleteAlertPolicy(projectId, policyName);
       setExistingPolicies((prev) => prev.filter((p) => p.name !== policyName));
+      setConfirmDeletePolicyName((prev) => (prev === policyName ? null : prev));
     } catch (err: unknown) {
       setDeployError(toErrorMessage(err, "Failed to delete alert policy."));
     } finally {
@@ -472,14 +493,37 @@ export const ConnectorAlertPolicyModal: React.FC<ConnectorAlertPolicyModalProps>
                         {pol.enabled !== false ? "ENABLED" : "DISABLED"}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      disabled={deletingPolicyName === pol.name}
-                      onClick={() => handleDeleteExisting(pol.name)}
-                      className="text-red-400 hover:text-red-300 font-semibold shrink-0"
-                    >
-                      {deletingPolicyName === pol.name ? "Deleting..." : "Delete"}
-                    </button>
+                    {confirmDeletePolicyName === pol.name ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={deletingPolicyName === pol.name}
+                          onClick={() => void handleDeleteExisting(pol.name)}
+                          className="px-2 py-0.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded text-[11px] font-semibold"
+                        >
+                          {deletingPolicyName === pol.name
+                            ? "Deleting..."
+                            : "Confirm Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingPolicyName === pol.name}
+                          onClick={() => setConfirmDeletePolicyName(null)}
+                          className="px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-[11px] font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={deletingPolicyName === pol.name}
+                        onClick={() => setConfirmDeletePolicyName(pol.name)}
+                        className="text-red-400 hover:text-red-300 font-semibold shrink-0"
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

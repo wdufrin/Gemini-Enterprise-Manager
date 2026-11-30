@@ -42,6 +42,7 @@ interface Props {
     operatingViewId: string | null;
     brokenViews: Map<string, string>;
     stubViews?: Set<string>;
+    showSamplePreview?: boolean;
     tableNames: Set<string>;
     onCreateView: (viewId: string) => Promise<void>;
     onDropView: (viewId: string) => Promise<void>;
@@ -64,6 +65,7 @@ export const IndividualViewDetail: React.FC<Props> = ({
     operatingViewId,
     brokenViews,
     stubViews,
+    showSamplePreview = false,
     tableNames,
     onCreateView,
     onDropView,
@@ -90,9 +92,11 @@ export const IndividualViewDetail: React.FC<Props> = ({
 
     const isInstalled = installedViews.has(viewId);
     const hasMainTable = availableMainTables.has(viewId);
+    const isStub = Boolean(stubViews?.has(viewId));
     const hasLiveSource = dataSourceMode === 'tables' ? hasMainTable : isInstalled;
     const isViewSimulated =
-        !hasLiveSource || brokenViews.has(viewId) || Boolean(stubViews?.has(viewId));
+        !hasLiveSource || brokenViews.has(viewId) || isStub;
+    const isPanelSimulated = Boolean(showSamplePreview && isViewSimulated);
     const actualViewName = installedViewsMap.get(viewId) || viewDef.viewName;
     const viewMeta = getViewMetadata(viewId);
     const targetDataset = datasetId || 'your_dataset';
@@ -111,7 +115,7 @@ export const IndividualViewDetail: React.FC<Props> = ({
                         viewId={viewId}
                         data={effectiveData}
                         overviewLiveData={overviewLiveData}
-                        isSimulated={isViewSimulated}
+                        isSimulated={isPanelSimulated}
                     />
                 );
 
@@ -124,6 +128,7 @@ export const IndividualViewDetail: React.FC<Props> = ({
                         viewId={viewId}
                         data={data}
                         overviewLiveData={overviewLiveData}
+                        isSimulated={isPanelSimulated}
                     />
                 );
 
@@ -136,6 +141,7 @@ export const IndividualViewDetail: React.FC<Props> = ({
                         viewId={viewId}
                         data={data}
                         overviewLiveData={overviewLiveData}
+                        isSimulated={isPanelSimulated}
                     />
                 );
 
@@ -175,6 +181,8 @@ export const IndividualViewDetail: React.FC<Props> = ({
                     viewName={actualViewName}
                     datasetId={datasetId}
                     isInstalled={isInstalled}
+                    isStub={isStub}
+                    showSamplePreview={showSamplePreview}
                     isOperating={operatingViewId === viewId}
                     isBroken={brokenViews.has(viewId)}
                     errorMessage={brokenViews.get(viewId)}

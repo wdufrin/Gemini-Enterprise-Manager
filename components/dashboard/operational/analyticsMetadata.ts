@@ -64,19 +64,21 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         viewName: 'Live Activity Query',
         title: 'Live Activity Dashboard',
         category: 'Live Traffic',
-        description: 'Direct multi-sharded BigQuery query over raw Gemini Enterprise audit logs.',
+        description: 'Direct query over Gemini Enterprise user activity audit logs, with optional acceleration via the partitioned gem_accel_user_activity table.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity'
+            'gem_accel_user_activity (optional acceleration table)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)'
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
+            'gem_accel_user_activity (Partitioned Acceleration Materialization, manual refresh)'
         ],
         logFilters: [
             'log_name LIKE "%gemini_enterprise_user_activity%"',
-            'methodName IN ("StreamAssist", "Assist", "Search")'
+            'methodName IN ("WriteUserEvent", "StreamAssist", "Assist", "Search")'
         ],
-        primarySourceDescription: 'Partitioned Google Cloud Logging table created by Gemini Enterprise audit log sinks.',
+        primarySourceDescription: 'Reads from the optional pre-extracted gem_accel_user_activity partitioned table when enabled and populated, falling back to the raw Gemini Enterprise user activity Cloud Logging sink tables.',
         keyMetrics: [
             {
                 name: 'Total Queries',
@@ -107,17 +109,18 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'User Interactions',
         description: 'Interactive session logs with agent attribution, method calls, and user activity timelines.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
-            'gemini_assist_activity (fallback)',
-            '_AllLogs (fallback)'
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _*)',
+            '_AllLogs (fallback)',
+            'gemini_assist_activity (legacy fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)'
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
+            '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
             'log_name LIKE "%gemini_enterprise_user_activity%"'
         ],
-        primarySourceDescription: 'Log Router sink table for discoveryengine.googleapis.com/gemini_enterprise_user_activity.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine user activity sink table > _AllLogs > legacy gemini_assist_activity table.',
         keyMetrics: [
             {
                 name: 'event_time',
@@ -127,22 +130,22 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
             {
                 name: 'user_email',
                 description: 'Authenticated Google Cloud IAM principal or user email address.',
-                formula: "JSON_VALUE(jsonPayload, '$.useriamprincipal')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.useriamprincipal'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.userIamPrincipal'))"
             },
             {
                 name: 'agent_name',
                 description: 'Human-readable display name of the assistant or search engine.',
-                formula: "COALESCE(response.agentinfo.displayname, request.agent.displayname, 'General Assistant')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.agentInfo.displayName'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.agent.displayName'), 'General Assistant')"
             },
             {
                 name: 'method_name',
                 description: 'API method invoked (e.g. StreamAssist, Assist, Search, WriteUserEvent).',
-                formula: "JSON_VALUE(jsonPayload, '$.logmetadata.methodname')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname'))"
             },
             {
                 name: 'session_id',
                 description: 'Conversation session UUID tracking multi-turn dialogue continuity.',
-                formula: "REGEXP_EXTRACT(response.answer.name, r'sessions/([^/]+)')"
+                formula: "COALESCE(REGEXP_EXTRACT(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.name'), r'sessions/([^/]+)'), trace)"
             }
         ]
     },
@@ -153,30 +156,32 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'User Interactions',
         description: 'Chat turn histories, role payloads, and multi-shard message volumes across agent sessions.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gen_ai_user_message_*'
+            'discoveryengine_googleapis_com_gen_ai_user_message (or _*)',
+            '_AllLogs (fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gen_ai_user_message_* (Cloud Logging Log Router Sink)'
+            'discoveryengine_googleapis_com_gen_ai_user_message (Cloud Logging Log Router Sink)',
+            '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
-            'log_name LIKE "%gen_ai_user_message%"'
+            '(log_name LIKE "%gen_ai.user_message%" OR log_name LIKE "%gen_ai_user_message%")'
         ],
-        primarySourceDescription: 'Partitioned Log Router sink table capturing user message turn envelopes.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine user message sink table > _AllLogs fallback.',
         keyMetrics: [
             {
                 name: 'role',
                 description: 'Message author role in the conversational exchange (user, model, system).',
-                formula: "JSON_VALUE(jsonPayload, '$.content.role')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.content.role'), 'user')"
             },
             {
                 name: 'parts_count',
                 description: 'Count of message parts (text chunks, inline data, function calls) in the turn.',
-                formula: "ARRAY_LENGTH(JSON_QUERY_ARRAY(jsonPayload, '$.content.parts'))"
+                formula: "COALESCE(ARRAY_LENGTH(JSON_QUERY_ARRAY(TO_JSON_STRING(jsonPayload), '$.content.parts')), 0)"
             },
             {
                 name: 'table_date',
-                description: 'Date partition shard string from BigQuery table suffix.',
-                formula: '_TABLE_SUFFIX'
+                description: 'Date partition shard string from BigQuery table suffix or formatted timestamp.',
+                formula: "FORMAT_TIMESTAMP('%Y%m%d', timestamp) / _TABLE_SUFFIX"
             }
         ]
     },
@@ -187,34 +192,33 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'Gemini Enterprise',
         description: 'Assist-level queries, answers, and completion states from Enterprise assistants.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
-            '_AllLogs (fallback)',
-            'gemini_assist_activity (optional)'
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _*)',
+            '_AllLogs (fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
             '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
             'log_name LIKE "%gemini_enterprise_user_activity%"',
-            'JSON_VALUE(json_payload.logMetadata.methodName) IN ("StreamAssist", "Assist")'
+            "JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName') IN ('StreamAssist', 'Assist')"
         ],
-        primarySourceDescription: 'Partitioned Log Router sink table (or _AllLogs stream) filtered by log_name LIKE "%gemini_enterprise_user_activity%" and methodName IN ("StreamAssist", "Assist").',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine user activity sink table > _AllLogs fallback, filtered to StreamAssist and Assist methods.',
         keyMetrics: [
             {
                 name: 'user_query',
                 description: 'Raw text prompt or query submitted by the end user.',
-                formula: "COALESCE(request.query.text, STRING_AGG(parts.text))"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query.text'), STRING_AGG(parts.text), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query'))"
             },
             {
                 name: 'assistant_response',
                 description: 'Complete synthesized text reply produced by the assistant.',
-                formula: "JSON_VALUE(json_payload.serviceTextReply)"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.serviceTextReply'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.replies[0].groundedContent.content.text'))"
             },
             {
                 name: 'answer_state',
                 description: 'Completion status of the answer generation (e.g. SUCCEEDED, FAILED).',
-                formula: "JSON_VALUE(json_payload.response.answer.state)"
+                formula: "JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.state')"
             }
         ]
     },
@@ -225,33 +229,33 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'Gemini Enterprise',
         description: 'Enterprise Search queries, data source retrieval operations, and caller emails.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _*)',
             '_AllLogs (fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
             '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
             'log_name LIKE "%gemini_enterprise_user_activity%"',
-            'JSON_VALUE(json_payload.logMetadata.methodName) = "Search"'
+            "JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName') = 'Search'"
         ],
-        primarySourceDescription: 'Partitioned Log Router sink table (or _AllLogs stream) filtered by log_name LIKE "%gemini_enterprise_user_activity%" and methodName = "Search".',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine user activity sink table > _AllLogs fallback, filtered to Search operations.',
         keyMetrics: [
             {
                 name: 'search_query',
                 description: 'Search keyword string submitted against enterprise data stores.',
-                formula: "JSON_VALUE(json_payload.request.query)"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.searchQuery'), JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userEvent.searchInfo.searchQuery'))"
             },
             {
                 name: 'attribution_token',
                 description: 'Cryptographic token identifying the search ranking and citation context.',
-                formula: "JSON_VALUE(json_payload.response.attributionToken)"
+                formula: "JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.attributionToken')"
             },
             {
                 name: 'result_ids',
                 description: 'Array of data store document IDs returned in the search candidate list.',
-                formula: "ARRAY(SELECT id FROM results)"
+                formula: "ARRAY(SELECT JSON_VALUE(r, '$.id') FROM UNNEST(JSON_QUERY_ARRAY(TO_JSON_STRING(jsonPayload), '$.response.results')) r)"
             }
         ]
     },
@@ -262,41 +266,41 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'Model & Telemetry',
         description: 'Token consumption, model inferences, prompts, responses, and tool calls with full arguments.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_*',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (or _*)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _*)',
             '_AllLogs (fallback)',
-            'gemini_assist_activity (optional)'
+            'gemini_assist_activity (optional agent enrichment)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_* (Cloud Logging Log Router Sink)',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
             '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
             'log_name LIKE "%gen_ai.client.inference.operation.details%" (inferences & tool calls)',
             'log_name LIKE "%gemini_enterprise_user_activity%" (joined on trace for user principal)'
         ],
-        primarySourceDescription: 'Unified inferences stream joined with user activity logs to map tokens, tools, and prompts to users and agents.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine inference & user activity sink tables > _AllLogs fallback, joined on trace to attribute tokens, tools, and prompts.',
         keyMetrics: [
             {
                 name: 'input_tokens',
                 description: 'Tokens in model context: system instructions, chat history, user prompt, and grounding documents.',
-                formula: "CAST(json_payload.'gen_ai.usage.input_tokens' AS INT64)"
+                formula: "SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.\"gen_ai.usage.input_tokens\"') AS FLOAT64) AS INT64)"
             },
             {
                 name: 'output_tokens',
                 description: 'Tokens generated by the model: synthesized answer and tool call parameter payloads.',
-                formula: "CAST(json_payload.'gen_ai.usage.output_tokens' AS INT64)"
+                formula: "SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.\"gen_ai.usage.output_tokens\"') AS FLOAT64) AS INT64)"
             },
             {
                 name: 'tool_calls',
                 description: 'Semi-colon delimited list of tool/function names and JSON arguments executed during inference.',
-                formula: 'Extracted from gen_ai.output.messages.parts'
+                formula: "Extracted from JSON_QUERY_ARRAY(TO_JSON_STRING(jsonPayload), '$.\"gen_ai.output.messages\"')"
             },
             {
                 name: 'finish_reason',
                 description: 'Termination state returned by Gemini (stop, max_tokens, safety, recitation).',
-                formula: "json_payload.'gen_ai.response.finish_reasons'[0]"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.\"gen_ai.response.finish_reasons\"[0]'), 'stop')"
             },
             {
                 name: 'step_index',
@@ -322,26 +326,28 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         category: 'Model & Telemetry',
         description: 'Model finish reasons (STOP, MAX_TOKENS, SAFETY, UNEXPECTED_TOOL_CALL) and generation outputs.',
         sourceTables: [
-            'discoveryengine_googleapis_com_gen_ai_choice_*',
-            'gemini_genai_telemetry (fallback)'
+            'discoveryengine_googleapis_com_gen_ai_choice (or _*)',
+            '_AllLogs (fallback)',
+            'gemini_genai_telemetry (legacy fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gen_ai_choice_* (Cloud Logging Log Router Sink)'
+            'discoveryengine_googleapis_com_gen_ai_choice (Cloud Logging Log Router Sink)',
+            '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
-            'log_name LIKE "%gen_ai_choice%"'
+            '(log_name LIKE "%gen_ai.choice%" OR log_name LIKE "%gen_ai_choice%")'
         ],
-        primarySourceDescription: 'BigQuery sink table capturing candidate choices and finish reasons from model generation endpoints.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine AI choice sink table > _AllLogs fallback > legacy gemini_genai_telemetry table.',
         keyMetrics: [
             {
                 name: 'finish_reason',
                 description: 'Termination state: STOP (natural end), MAX_TOKENS (length cutoff), SAFETY (policy filter), RECITATION (copyright check).',
-                formula: "COALESCE(JSON_VALUE(jsonPayload, '$.finishReason'), 'STOP')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.finishReason'), 'STOP')"
             },
             {
                 name: 'role',
                 description: 'Role generating the choice candidate (typically model).',
-                formula: "COALESCE(JSON_VALUE(jsonPayload, '$.content.role'), 'model')"
+                formula: "COALESCE(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.content.role'), 'model')"
             }
         ]
     },
@@ -350,15 +356,15 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         viewName: 'v_user_connector_usage',
         title: 'Connector Usage (All-Time)',
         category: 'Connectors & Tools',
-        description: 'Cumulative invocations across Sharepoint, Drive, Jira, Search, and custom agent tools.',
+        description: 'Cumulative all-time invocations across Sharepoint, Drive, Jira, Search, and custom agent tools (no 30-day lookback filter applied).',
         sourceTables: [
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_*',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*',
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (or _*)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _*)',
             '_AllLogs (fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_* (Cloud Logging Log Router Sink)',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
             '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
@@ -366,7 +372,7 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
             'log_name LIKE "%gemini_enterprise_user_activity%" AND methodName = "Search" (Search invocations)',
             'log_name LIKE "%gemini_enterprise_user_activity%" (joined on trace for userIamPrincipal)'
         ],
-        primarySourceDescription: 'Union of agent tool calls from gen_ai inferences and Search data store operations joined with user principals.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine inference & user activity sink tables > _AllLogs fallback. Aggregates full available history without 30-day truncation.',
         keyMetrics: [
             {
                 name: 'usage_count',
@@ -395,26 +401,27 @@ export const OPERATIONAL_VIEWS_METADATA: Record<string, ViewMetadata> = {
         viewName: 'v_user_connector_usage_30d',
         title: 'Connector Usage (Past 30 Days)',
         category: 'Connectors & Tools',
-        description: 'Rolling 30-day active connector adoption with first and last usage timestamps.',
+        description: 'Rolling 30-day active connector adoption with partition pruning and shard pruning applied directly before aggregation.',
         sourceTables: [
-            'v_user_connector_usage',
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_*',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (or _* pruned to 30d)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (or _* pruned to 30d)',
+            '_AllLogs (fallback)'
         ],
         rawSyncTables: [
-            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details_* (Cloud Logging Log Router Sink)',
-            'discoveryengine_googleapis_com_gemini_enterprise_user_activity_* (Cloud Logging Log Router Sink)',
-            '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset via v_user_connector_usage)'
+            'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details (Cloud Logging Log Router Sink)',
+            'discoveryengine_googleapis_com_gemini_enterprise_user_activity (Cloud Logging Log Router Sink)',
+            '_AllLogs (Cloud Logging Sink / Log Analytics Linked Dataset)'
         ],
         logFilters: [
-            'Filters v_user_connector_usage WHERE last_used_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY) OR first_used_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)'
+            'timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY) applied directly to raw sink tables before GROUP BY',
+            'Prunes expired daily date-sharded tables older than 30 days in multi-shard unions'
         ],
-        primarySourceDescription: 'Filtered view of v_user_connector_usage restricting to events with activity in the last 30 days.',
+        primarySourceDescription: 'Source precedence: dedicated Discovery Engine inference & user activity sink tables > _AllLogs fallback, directly pruned to the rolling 30-day window prior to aggregation.',
         keyMetrics: [
             {
                 name: 'usage_count',
-                description: 'Total calls executed through this connector in the past 30 days.',
-                formula: 'SUM(usage_count)'
+                description: 'Total distinct calls executed through this connector in the past 30 days.',
+                formula: 'COUNT(DISTINCT call_id)'
             },
             {
                 name: 'first_used_at',
@@ -556,7 +563,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'The total count of prompt queries submitted to assistants or search engines in the chosen time window.',
         meaning: 'Quantifies overall conversational demand and user engagement volume across your enterprise deployment.',
         formula: "COUNTIF(methodName IN ('StreamAssist', 'Assist', 'Search'))",
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['jsonPayload.logMetadata.methodName', 'timestamp']
     },
     unique_users_live: {
@@ -565,7 +572,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'Count of distinct employee emails or IAM principals who sent at least one prompt.',
         meaning: 'Measures active seat adoption across your enterprise organization. Tracks how broadly the assistant is being used.',
         formula: 'COUNT(DISTINCT userIamPrincipal)',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['jsonPayload.userIamPrincipal']
     },
     avg_messages_session: {
@@ -574,7 +581,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'The average number of conversational turns per interaction session.',
         meaning: 'Indicates engagement depth. High values (>4) indicate deep multi-turn problem solving; lower values indicate quick Q&A lookups.',
         formula: 'Total Queries / COUNT(DISTINCT session_id)',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['response.answer.name', 'trace', 'methodName']
     },
     used_agents: {
@@ -583,7 +590,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'The number of distinct assistant agents or search configurations that received queries.',
         meaning: 'Highlights which specialized agents from your catalog are actively delivering value to users.',
         formula: 'COUNT(DISTINCT agent_id)',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['response.agentInfo.displayName', 'request.userEvent.engine']
     },
     total_interactions: {
@@ -601,7 +608,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'Total model inference execution operations and tool dispatch cycles logged.',
         meaning: 'Measures backend foundation model workload. Each user turn may trigger 1 or more inference reasoning steps.',
         formula: 'COUNT(1) FROM v_gemini_genai_telemetry',
-        sourceTables: ['v_gemini_genai_telemetry (from _AllLogs gen_ai.client.inference)'],
+        sourceTables: ['v_gemini_genai_telemetry (dedicated sink table or _AllLogs fallback)'],
         fieldsUsed: ['gen_ai.client.inference.operation.details', 'trace', 'span_id']
     },
     tokens_tracked: {
@@ -609,8 +616,8 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         label: 'Tokens Tracked',
         whatItShows: 'Combined sum of input prompt tokens and output generated tokens processed across all agent runs.',
         meaning: 'Key operational and billing metric. Input tokens include instructions, chat history, and retrieved grounding text; output tokens are generated words.',
-        formula: 'SUM(input_tokens + output_tokens)',
-        sourceTables: ['v_gemini_genai_telemetry (from _AllLogs gen_ai usage)'],
+        formula: 'SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0))',
+        sourceTables: ['v_gemini_genai_telemetry (dedicated sink table or _AllLogs fallback)'],
         fieldsUsed: ['gen_ai.usage.input_tokens', 'gen_ai.usage.output_tokens']
     },
     active_connectors: {
@@ -619,7 +626,7 @@ export const KPI_METRICS_INFO: Record<string, MetricDefinition> = {
         whatItShows: 'Count of unique external enterprise data sources and tools called in the past 30 days.',
         meaning: 'Reflects data grounding adoption (e.g. SharePoint, Google Drive, Jira, Vertex Data Stores).',
         formula: 'COUNT(DISTINCT connector_name) in past 30 days',
-        sourceTables: ['v_user_connector_usage_30d (from _AllLogs)'],
+        sourceTables: ['v_user_connector_usage_30d (dedicated sink tables or _AllLogs fallback)'],
         fieldsUsed: ['connector_name', 'last_used_at']
     }
 };
@@ -634,7 +641,7 @@ export const CHARTS_METADATA: Record<string, ChartMetadata> = {
         category: 'Live Traffic',
         whatItShows: 'Time-series area chart plotting query volume over time (15-min, 1-hour, or 1-day buckets).',
         metricMeaning: 'Reveals peak traffic hours, concurrency spikes, and off-peak maintenance windows.',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['timestamp', 'methodName']
     },
     agent_activity_table: {
@@ -643,7 +650,7 @@ export const CHARTS_METADATA: Record<string, ChartMetadata> = {
         category: 'Live Traffic',
         whatItShows: 'Ranked list of agents with display name, engine ID, and total query counts.',
         metricMeaning: 'Identifies which specific assistants handle the majority of user requests.',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['response.agentInfo', 'request.userEvent']
     },
     top_agents_chart: {
@@ -652,7 +659,7 @@ export const CHARTS_METADATA: Record<string, ChartMetadata> = {
         category: 'Live Traffic',
         whatItShows: 'Bar chart comparing query traffic across the top 10 most active agents.',
         metricMeaning: 'Visualizes workload distribution across assistants to identify top performers.',
-        sourceTables: ['discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
+        sourceTables: ['gem_accel_user_activity (when enabled)', 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_*'],
         fieldsUsed: ['agent_name', 'count']
     },
     trace_latency_daily: {

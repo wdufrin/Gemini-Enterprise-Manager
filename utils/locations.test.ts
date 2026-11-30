@@ -20,6 +20,8 @@ import {
   GEMINI_ENTERPRISE_LOCATION_IDS,
   getLocationSpec,
   isModelSupportedInRegion,
+  resolveBigQueryLocation,
+  resolveCloudFunctionsRegion,
 } from './locations';
 
 describe('locations registry & regional model checks', () => {
@@ -76,5 +78,50 @@ describe('locations registry & regional model checks', () => {
     // API-supplied regions take precedence over static table
     expect(isModelSupportedInRegion('gemini-4-neon', 'ca', ['global', 'ca'])).toBe(true);
     expect(isModelSupportedInRegion('custom-eap-model', 'br')).toBe(true);
+  });
+
+  it('maps all 10 canonical Gemini Enterprise locations to DRZ-compliant BigQuery and Cloud Functions regions', () => {
+    const expected: Record<string, { bq: string; cf: string }> = {
+      global: { bq: 'US', cf: 'us-central1' },
+      us: { bq: 'US', cf: 'us-central1' },
+      eu: { bq: 'EU', cf: 'europe-west1' },
+      'europe-west2': { bq: 'europe-west2', cf: 'europe-west2' },
+      'asia-northeast1': { bq: 'asia-northeast1', cf: 'asia-northeast1' },
+      ca: { bq: 'northamerica-northeast1', cf: 'northamerica-northeast1' },
+      br: { bq: 'southamerica-east1', cf: 'southamerica-east1' },
+      sg: { bq: 'asia-southeast1', cf: 'asia-southeast1' },
+      in: { bq: 'asia-south1', cf: 'asia-south1' },
+      au: { bq: 'australia-southeast1', cf: 'australia-southeast1' },
+    };
+
+    for (const [loc, regions] of Object.entries(expected)) {
+      const spec = getLocationSpec(loc);
+      expect(spec?.bigqueryLocation).toBe(regions.bq);
+      expect(spec?.cloudFunctionsRegion).toBe(regions.cf);
+      expect(resolveBigQueryLocation(loc)).toBe(regions.bq);
+      expect(resolveCloudFunctionsRegion(loc)).toBe(regions.cf);
+      // Case-insensitive and whitespace-tolerant
+      expect(resolveBigQueryLocation(`  ${loc.toUpperCase()}  `)).toBe(regions.bq);
+      expect(resolveCloudFunctionsRegion(`  ${loc.toUpperCase()}  `)).toBe(regions.cf);
+    }
+
+    // UK DRZ must never collapse to EU multi-region
+    expect(resolveBigQueryLocation('europe-west2')).not.toBe('EU');
+    expect(resolveCloudFunctionsRegion('europe-west2')).not.toBe('europe-west1');
+  });
+
+  it('handles explicit GCP regional passthrough and safely defaults empty or malformed locations', () => {
+    expect(resolveBigQueryLocation('us-east4')).toBe('us-east4');
+    expect(resolveCloudFunctionsRegion('europe-west4')).toBe('europe-west4');
+
+    expect(resolveBigQueryLocation(undefined)).toBe('US');
+    expect(resolveBigQueryLocation('')).toBe('US');
+    expect(resolveBigQueryLocation('   ')).toBe('US');
+    expect(resolveBigQueryLocation('invalid/region;drop')).toBe('US');
+
+    expect(resolveCloudFunctionsRegion(undefined)).toBe('us-central1');
+    expect(resolveCloudFunctionsRegion('')).toBe('us-central1');
+    expect(resolveCloudFunctionsRegion('   ')).toBe('us-central1');
+    expect(resolveCloudFunctionsRegion('invalid/region;drop')).toBe('us-central1');
   });
 });

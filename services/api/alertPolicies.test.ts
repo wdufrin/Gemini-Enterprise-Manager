@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
+import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, renderHook, act } from "@testing-library/react";
 
 const gapiRequestMock = vi.fn();
 const getTokenMock = vi.fn(() => ({ access_token: "FAKE-TEST-SENTINEL-TOKEN" }));
@@ -41,11 +42,27 @@ import {
   buildQuotaThresholdAlertPolicy,
   buildGcloudAlertPolicyCommand,
 } from "./alertPolicies";
+import {
+  listLoggingSinks,
+  updateLoggingSink,
+  fetchViolationLogs,
+  fetchConnectorLogs,
+  fetchLastRunLog,
+  exportAnalyticsMetrics,
+  getAgentEngineToolLatencies,
+  getCloudMonitoringMetrics,
+} from "./monitoring";
+import { ConnectorAlertPolicyModal } from "../../components/connectors/ConnectorAlertPolicyModal";
+import AgentEngineMetricsViewer, {
+  areBucketOptionsCompatible,
+  formatLatencyMs,
+} from "../../components/assistants/AgentEngineMetricsViewer";
 import { listMcpTools } from "./mcp";
 import { isSafeExternalHttpsUrl } from "../../vite.config";
 import { generateCodeSnippets } from "../../components/datastores/query/QueryCodeGenerator";
 import { useDataStoreQuery } from "../../hooks/useDataStoreQuery";
 import * as apiService from "../apiService";
+import type { Config } from "../../types";
 
 describe("Cloud Monitoring Alert Policies API (services/api/alertPolicies.ts)", () => {
   beforeEach(() => {
@@ -166,9 +183,8 @@ describe("Cloud Monitoring Alert Policies API (services/api/alertPolicies.ts)", 
     );
 
     const cli = buildGcloudAlertPolicyCommand("prod-proj-99", quotaPolicy);
-    expect(cli).toContain(
-      "gcloud alpha monitoring policies create",
-    );
+    expect(cli).toContain("gcloud monitoring policies create");
+    expect(cli).not.toContain("gcloud alpha monitoring policies create");
     expect(cli).toContain("--policy-from-file=");
 
     gapiRequestMock.mockResolvedValueOnce({});
@@ -232,7 +248,207 @@ describe("Cloud Monitoring Alert Policies API (services/api/alertPolicies.ts)", 
       deleteAlertPolicy("valid-proj", "projects/valid-proj/sinks/not-a-policy"),
     ).rejects.toThrow(/Invalid alert policy resource name/i);
 
+    // Cross-project deletion attempt MUST be rejected
+    await expect(
+      deleteAlertPolicy("valid-proj", "projects/other-proj/alertPolicies/12345"),
+    ).rejects.toThrow(/does not belong to project/i);
+
     expect(gapiRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("ConnectorAlertPolicyModal requires inline confirmation before delete, differentiates quota filename, and survives partial load failure via Promise.allSettled", async () => {
+    gapiRequestMock
+      .mockResolvedValueOnce({
+        alertPolicies: [
+          {
+            name: "projects/my-proj/alertPolicies/pol-99",
+            displayName: "[Gemini Enterprise] DataConnector Sync Failure - jira",
+            combiner: "OR",
+            enabled: true,
+            conditions: [],
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("403 notificationChannels denied"));
+
+    render(
+      React.createElement(ConnectorAlertPolicyModal, {
+        isOpen: true,
+        onClose: vi.fn(),
+        projectId: "my-proj",
+        collections: [],
+      }),
+    );
+
+    // Partial failure: policies STILL render even though notificationChannels rejected!
+    expect(
+      await screen.findByText("[Gemini Enterprise] DataConnector Sync Failure - jira"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/403 notificationChannels denied/i);
+
+    // Switch to Daily Quota template -> CLI uses distinct gemini-quota-alert-policy.json filename
+    fireEvent.click(screen.getByText(/Daily Quota Threshold Breach/i));
+    expect(screen.getByText(/gemini-quota-alert-policy\.json/)).toBeInTheDocument();
+    expect(screen.getByText(/gcloud monitoring policies create/)).toBeInTheDocument();
+
+    // Clicking Delete reveals inline confirmation WITHOUT immediately invoking DELETE
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
+    expect(screen.getByRole("button", { name: /Confirm Delete/i })).toBeInTheDocument();
+    expect(gapiRequestMock).toHaveBeenCalledTimes(2); // only initial list calls
+
+    // Confirm Delete invokes DELETE
+    gapiRequestMock.mockResolvedValueOnce({});
+    fireEvent.click(screen.getByRole("button", { name: /Confirm Delete/i }));
+    await waitFor(() => {
+      expect(gapiRequestMock).toHaveBeenLastCalledWith(
+        "https://monitoring.googleapis.com/v3/projects/my-proj/alertPolicies/pol-99",
+        "DELETE",
+        "my-proj",
+      );
+    });
+  });
+});
+
+describe("Monitoring API Hardening, Pagination & Tool Latency Aggregation", () => {
+  beforeEach(() => {
+    gapiRequestMock.mockReset();
+    vi.clearAllMocks();
+  });
+
+  it("paginates listLoggingSinks, getCloudMonitoringMetrics, and getAgentEngineToolLatencies (capped at 20 pages) and adapts alignmentPeriod", async () => {
+    gapiRequestMock
+      .mockResolvedValueOnce({ sinks: [{ name: "s1", destination: "d1" }], nextPageToken: "p2" })
+      .mockResolvedValueOnce({ sinks: [{ name: "s2", destination: "d2" }] });
+
+    const sinksRes = await listLoggingSinks("proj-1");
+    expect(sinksRes.sinks).toHaveLength(2);
+    expect(gapiRequestMock).toHaveBeenCalledTimes(2);
+    expect(gapiRequestMock.mock.calls[1][3]).toEqual({ pageSize: 100, pageToken: "p2" });
+
+    // Cap at 20 pages even if server keeps returning nextPageToken
+    gapiRequestMock.mockReset();
+    gapiRequestMock.mockResolvedValue({ timeSeries: [{ metric: { type: "m" } }], nextPageToken: "infinite" });
+    const tsRes = await getCloudMonitoringMetrics("proj-1", 'metric.type="m"', "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z");
+    expect(gapiRequestMock).toHaveBeenCalledTimes(20);
+    expect(tsRes.timeSeries).toHaveLength(20);
+
+    // Adaptive alignmentPeriod: 3600s for <=7d, 21600s for >7d
+    gapiRequestMock.mockReset();
+    gapiRequestMock.mockResolvedValue({ timeSeries: [] });
+    const cfg = { projectId: "proj-1", appLocation: "global" } as Config;
+    await getAgentEngineToolLatencies(cfg, "eng-1", "2026-11-23T00:00:00Z", "2026-11-30T00:00:00Z");
+    expect(gapiRequestMock.mock.calls[0][0]).toContain("alignmentPeriod=3600s");
+
+    await getAgentEngineToolLatencies(cfg, "eng-1", "2026-11-01T00:00:00Z", "2026-11-30T00:00:00Z");
+    expect(gapiRequestMock.mock.calls[1][0]).toContain("alignmentPeriod=21600s");
+  });
+
+  it("updates logging sinks with PUT, wraps customFilter in parens, escapes LQL values, and defaults collectionId", async () => {
+    gapiRequestMock.mockResolvedValue({});
+
+    await updateLoggingSink(
+      "proj-1",
+      "audit_sink",
+      "bigquery.googleapis.com/projects/proj-1/datasets/ds1",
+      'log_id("discoveryengine.googleapis.com/gemini_enterprise_user_activity")',
+    );
+    expect(gapiRequestMock).toHaveBeenCalledWith(
+      "https://logging.googleapis.com/v2/projects/proj-1/sinks/audit_sink",
+      "PUT",
+      "proj-1",
+      { uniqueWriterIdentity: true, updateMask: "destination,filter,bigqueryOptions" },
+      expect.objectContaining({
+        bigqueryOptions: { usePartitionedTables: true },
+      }),
+    );
+
+    const cfg = { projectId: "proj-1", appLocation: "global", collectionId: "", appId: "eng-1" } as Config;
+    await fetchViolationLogs(cfg, 'severity="ERROR" OR severity="CRITICAL"');
+    const violBody = gapiRequestMock.mock.calls[1][4] as { filter: string };
+    expect(violBody.filter).toBe(
+      'resource.type="modelarmor.googleapis.com/SanitizeOperation" AND (severity="ERROR" OR severity="CRITICAL")',
+    );
+
+    await fetchConnectorLogs(cfg, 'projects/p/collections/evil" OR 1=1\\/dataConnector', 2);
+    const connBody = gapiRequestMock.mock.calls[2][4] as { filter: string };
+    expect(connBody.filter).toContain('\\" OR 1=1\\\\');
+
+    await fetchLastRunLog(cfg, 'svc" OR severity>=DEFAULT\\');
+    const lastRunBody = gapiRequestMock.mock.calls[3][4] as { filter: string };
+    expect(lastRunBody.filter).toContain('service_name="svc\\" OR severity>=DEFAULT\\\\"');
+
+    await exportAnalyticsMetrics(cfg, "ds1", "tbl1");
+    expect(gapiRequestMock.mock.calls[4][0]).toContain("/collections/default_collection/engines/eng-1/analytics:exportMetrics");
+  });
+
+  it("AgentEngineMetricsViewer treats missing status as non-error, computes true aggregate bucket P95, and preserves sub-ms formatting", async () => {
+    expect(formatLatencyMs(0.45)).toBe("0.45 ms");
+    expect(formatLatencyMs(125.6)).toBe("126 ms");
+    expect(
+      areBucketOptionsCompatible(
+        { explicitBuckets: { bounds: [10, 50, 100] } },
+        { explicitBuckets: { bounds: [10, 50, 100] } },
+      ),
+    ).toBe(true);
+    expect(
+      areBucketOptionsCompatible(
+        { explicitBuckets: { bounds: [10, 50, 100] } },
+        { explicitBuckets: { bounds: [10, 50, 200] } },
+      ),
+    ).toBe(false);
+
+    // 98 calls on fast tool (0-10ms) with NO status label (must NOT be counted as errors!)
+    // + 2 calls on slow tool (50-100ms) with explicit status="ERROR"
+    // Combined histogram: 98 in [0,10], 0 in [10,50], 2 in [50,100] => 95th call is inside [0,10] (true P95 < 10ms, NOT 100ms max!)
+    gapiRequestMock.mockResolvedValueOnce({
+      timeSeries: [
+        {
+          resource: { labels: { tool_id: "fast_tool" } },
+          metric: { labels: {} },
+          points: [
+            {
+              value: {
+                distributionValue: {
+                  count: "98",
+                  mean: 5,
+                  bucketOptions: { explicitBuckets: { bounds: [10, 50, 100] } },
+                  bucketCounts: ["98", "0", "0", "0"],
+                },
+              },
+            },
+          ],
+        },
+        {
+          resource: { labels: { tool_id: "slow_tool" } },
+          metric: { labels: { status: "ERROR" } },
+          points: [
+            {
+              value: {
+                distributionValue: {
+                  count: "2",
+                  mean: 75,
+                  bucketOptions: { explicitBuckets: { bounds: [10, 50, 100] } },
+                  bucketCounts: ["0", "0", "2", "0"],
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    render(
+      React.createElement(AgentEngineMetricsViewer, {
+        config: { projectId: "proj-1", appLocation: "global" } as Config,
+        engineId: "eng-1",
+      }),
+    );
+
+    expect(await screen.findByText("Discovery Engine Tool Latencies")).toBeInTheDocument();
+    // Total calls = 100, Total errors = 2 (NOT 100!), Error rate = 2.0%
+    expect(await screen.findByText("2.0%")).toBeInTheDocument();
+    // Aggregate P95 from combined buckets is ~10ms (NOT 98ms from slow_tool alone)
+    expect(screen.getByText(/6ms \/ 10ms/)).toBeInTheDocument();
   });
 });
 

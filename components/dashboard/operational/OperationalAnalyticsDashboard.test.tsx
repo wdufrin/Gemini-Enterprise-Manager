@@ -47,7 +47,7 @@ describe('OperationalAnalyticsDashboard', () => {
         });
     });
 
-    it('shows Live View for installed views and MOCK for missing views', async () => {
+    it('shows Live View for installed views and NOT DEPLOYED for missing views by default, revealing MOCK only on opt-in Sample Preview', async () => {
         render(
             <OperationalAnalyticsDashboard
                 projectId="test-project"
@@ -61,9 +61,14 @@ describe('OperationalAnalyticsDashboard', () => {
         const liveBadges = screen.getAllByText('Live View');
         expect(liveBadges.length).toBeGreaterThanOrEqual(1);
 
-        // v_gemini_genai_telemetry is not in mockTables -> MOCK
-        const mockBadges = screen.getAllByText('MOCK');
-        expect(mockBadges.length).toBeGreaterThanOrEqual(1);
+        // Missing views must NOT silently show MOCK badges before opt-in
+        expect(screen.queryByText('MOCK')).not.toBeInTheDocument();
+        expect(screen.getAllByText('NOT DEPLOYED').length).toBeGreaterThanOrEqual(1);
+
+        // Explicit opt-in enables Sample Preview with MOCK badges
+        fireEvent.click(screen.getByTestId('toggle-sample-preview-btn'));
+        expect(screen.getByTestId('operational-simulated-banner')).toBeInTheDocument();
+        expect(screen.getAllByText('MOCK').length).toBeGreaterThanOrEqual(1);
 
         await waitFor(() => {
             expect(apiService.runBigQueryQuery).toHaveBeenCalled();
@@ -193,6 +198,10 @@ describe('OperationalAnalyticsDashboard', () => {
 
         // Search input is rendered in DataTable
         expect(screen.getByPlaceholderText(/Search rows/i)).toBeInTheDocument();
+
+        // Unprovisioned view starts empty without silent sample rows until Preview Sample Data is clicked
+        expect(screen.queryByText(/What is Mr\. Whiskers Stage Name\?/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('toggle-sample-preview-btn'));
 
         // Find and click a table row to open DetailDrawer
         const promptCells = await screen.findAllByText(/What is Mr. Whiskers Stage Name\?/i);
@@ -471,8 +480,9 @@ describe('OperationalAnalyticsDashboard', () => {
             />
         );
 
-        // Initially in Views mode with zero v_* views installed -> all sections show MOCK and Add View buttons are visible
-        expect(screen.getAllByText('MOCK').length).toBeGreaterThanOrEqual(5);
+        // Initially in Views mode with zero v_* views installed -> all sections show NOT DEPLOYED (never silent MOCK) and Add View buttons are visible
+        expect(screen.queryByText('MOCK')).not.toBeInTheDocument();
+        expect(screen.getAllByText('NOT DEPLOYED').length).toBeGreaterThanOrEqual(5);
         expect(screen.getAllByRole('button', { name: /Add View to BigQuery/i }).length).toBeGreaterThanOrEqual(1);
         expect(screen.getByRole('button', { name: /Validate Schemas & Views/i })).toBeInTheDocument();
         expect(apiService.runBigQueryQuery).not.toHaveBeenCalled();
@@ -930,6 +940,158 @@ describe('OperationalAnalyticsDashboard', () => {
         // Clicking explicit opt-in sample preview reveals sample rows
         fireEvent.click(screen.getByTestId('toggle-sample-preview-btn'));
         expect((await screen.findAllByText(/What is Mr\. Whiskers Stage Name\?/i)).length).toBeGreaterThan(0);
+    });
+
+    it('renders red ERROR badges (never MOCK) on broken OverviewKpiCards and EMPTY STUB (never Live View) on stub views', async () => {
+        const { OverviewKpiCards } = await import('./OverviewKpiCards');
+        const { ViewControlHeader } = await import('./ViewControlHeader');
+
+        const { unmount } = render(
+            <OverviewKpiCards
+                isUserActivityLive={false}
+                isUserActivityBroken={true}
+                totalInteractions={0}
+                isGenAiTelemetryLive={false}
+                isGenAiTelemetryBroken={true}
+                totalTelemetry={0}
+                tokensTrackedStr="Error"
+                isConnectorUsageLive={false}
+                isConnectorUsageBroken={false}
+                activeConnectorsCount={0}
+                showSamplePreview={false}
+            />
+        );
+
+        expect(screen.getAllByText('ERROR')).toHaveLength(3);
+        expect(screen.getAllByText('NOT DEPLOYED')).toHaveLength(1);
+        expect(screen.queryByText('MOCK')).not.toBeInTheDocument();
+        unmount();
+
+        render(
+            <ViewControlHeader
+                title="User Activity"
+                viewName="v_consolidated_user_activity"
+                datasetId="ds"
+                isInstalled={true}
+                isStub={true}
+                onCreate={vi.fn()}
+                onDrop={vi.fn()}
+                ddlQuery="CREATE VIEW..."
+            />
+        );
+
+        expect(screen.getByTestId('empty-stub-badge')).toHaveTextContent('EMPTY STUB');
+        expect(screen.queryByText('Live View')).not.toBeInTheDocument();
+    });
+
+    it('eliminates all hardcoded fake KPIs in ActivityAndMessagePanels and ChoicesAndFeedbackPanels on empty live views and normalizes lowercase OTel finish reasons', async () => {
+        const { ActivityAndMessagePanels } = await import('./view-panels/ActivityAndMessagePanels');
+        const { ChoicesAndFeedbackPanels } = await import('./view-panels/ChoicesAndFeedbackPanels');
+
+        for (const viewId of [
+            'v_consolidated_user_activity',
+            'v_consolidated_user_messages',
+            'v_gemini_assist_activity',
+            'v_gemini_search_activity',
+        ]) {
+            const { unmount } = render(
+                <ActivityAndMessagePanels viewId={viewId} data={[]} isSimulated={false} />
+            );
+            expect(screen.queryByText('2,089')).not.toBeInTheDocument();
+            expect(screen.queryByText('2,012')).not.toBeInTheDocument();
+            expect(screen.queryByText('entraid-test')).not.toBeInTheDocument();
+            expect(screen.queryByText('8,197+')).not.toBeInTheDocument();
+            expect(screen.queryByText('40')).not.toBeInTheDocument();
+            expect(screen.queryByText('885+')).not.toBeInTheDocument();
+            expect(screen.queryByText('277+')).not.toBeInTheDocument();
+            expect(screen.queryByText('Cosmere')).not.toBeInTheDocument();
+            unmount();
+        }
+
+        for (const viewId of [
+            'v_consolidated_ai_choices',
+            'v_admin_feedback_review',
+            'v_agent_feedback',
+            'v_agent_feedback_detailed',
+        ]) {
+            const { unmount } = render(
+                <ChoicesAndFeedbackPanels viewId={viewId} data={[]} isSimulated={false} />
+            );
+            expect(screen.queryByText('4,536')).not.toBeInTheDocument();
+            expect(screen.queryByText('4,501')).not.toBeInTheDocument();
+            expect(screen.queryByText('100% Ready')).not.toBeInTheDocument();
+            expect(screen.queryByText('Enterprise Data')).not.toBeInTheDocument();
+            expect(screen.queryByText('CANVAS_NOT_GENERATED')).not.toBeInTheDocument();
+            unmount();
+        }
+
+        // Verify lowercase OTel finish_reason normalization & null non-coercion
+        const { unmount: unmountChoices } = render(
+            <ChoicesAndFeedbackPanels
+                viewId="v_consolidated_ai_choices"
+                data={[
+                    { finish_reason: 'stop' },
+                    { finish_reason: 'max_tokens' },
+                    { finish_reason: 'error' },
+                    { finish_reason: null },
+                ]}
+                isSimulated={false}
+            />
+        );
+        expect(screen.getByText('4')).toBeInTheDocument(); // Total Choices
+        expect(screen.getAllByText('1').length).toBeGreaterThanOrEqual(3); // 1 STOP (not 2!), 1 MAX_TOKENS, 1 ERROR
+        unmountChoices();
+
+        // Verify JSON-array feedback_reasons parsing
+        render(
+            <ChoicesAndFeedbackPanels
+                viewId="v_admin_feedback_review"
+                data={[
+                    {
+                        agent_name: 'Billing Agent',
+                        feedback_type: 'DISLIKE',
+                        feedback_reasons: '["CANVAS_NOT_GENERATED", "INACCURATE"]',
+                    },
+                ]}
+                isSimulated={false}
+            />
+        );
+        expect(screen.getByText('CANVAS_NOT_GENERATED')).toBeInTheDocument();
+        expect(screen.getByText('INACCURATE')).toBeInTheDocument();
+        expect(screen.getByText('Billing Agent')).toBeInTheDocument();
+    });
+
+    it('uses nearest-rank percentile math in computePercentile and scrubs leaked project number 180054373655 from fallback fixtures', async () => {
+        const { computePercentile, formatTokenCount } = await import('./view-panels/TelemetryAndConnectorPanels');
+        const { activityFallbacks } = await import('./fallbacks/activityFallbacks');
+        const { feedbackFallbacks } = await import('./fallbacks/feedbackFallbacks');
+        const { FALLBACK_SNAPSHOT } = await import('./fallbacks/fallbackSnapshot');
+
+        const hundred = Array.from({ length: 100 }, (_, i) => i + 1);
+        expect(computePercentile(hundred, 50)).toBe(50);
+        expect(computePercentile(hundred, 95)).toBe(95);
+        expect(computePercentile([100, 500], 50)).toBe(100);
+        expect(computePercentile([100, 500], 95)).toBe(500);
+        expect(computePercentile([], 95)).toBe(0);
+
+        expect(formatTokenCount(500)).toBe('500');
+        expect(formatTokenCount(12_500)).toBe('12.5K');
+        expect(formatTokenCount(2_400_000)).toBe('2.4M');
+
+        // Verify leaked project number (plain or base64) is scrubbed from activityFallbacks
+        const serializedActivity = JSON.stringify(activityFallbacks);
+        expect(serializedActivity).not.toContain('180054373655');
+        expect(serializedActivity).not.toContain('MTgwMDU0MzczNjU1');
+        expect(serializedActivity).not.toContain('xODAwNTQzNzM2NTU');
+        expect(serializedActivity).not.toContain('E4MDA1NDM3MzY1NS');
+        expect(activityFallbacks.v_gemini_genai_telemetry[0]).toHaveProperty('user_email');
+        expect(activityFallbacks.v_gemini_genai_telemetry[0]).not.toHaveProperty('user_id');
+
+        // Verify feedback fallback schema alignment & unused connectorUsageAll removal
+        expect(feedbackFallbacks.v_consolidated_ai_choices[0]).toHaveProperty('role');
+        expect(feedbackFallbacks.v_consolidated_user_messages[0]).toHaveProperty('role');
+        expect(feedbackFallbacks.v_consolidated_user_messages[0]).toHaveProperty('parts_count');
+        expect(FALLBACK_SNAPSHOT).not.toHaveProperty('connectorUsageAll');
     });
 });
 

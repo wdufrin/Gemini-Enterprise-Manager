@@ -291,12 +291,17 @@ describe('FinOps Cloud Billing Export & Query Guardrails (Item #3)', () => {
     expect(screen.getByText('Gemini 2.5 Pro Input Tokens')).toBeInTheDocument();
   });
 
-  it('injects 30-day partition-pruning filters into operational view queries and inline raw sink subqueries', () => {
+  it('injects 30-day partition-pruning filters into time-windowed operational views while keeping v_user_connector_usage All-Time unpruned', () => {
     for (const [viewId, def] of Object.entries(OPERATIONAL_VIEWS)) {
       const q = def.getQuery('proj-1', 'ds_logs');
       const rq = def.getRowsQuery('proj-1', 'ds_logs');
-      expect(q, `${viewId}.getQuery missing 30d pruning`).toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
-      expect(rq, `${viewId}.getRowsQuery missing 30d pruning`).toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+      if (viewId === 'v_user_connector_usage') {
+        expect(q, `${viewId}.getQuery should not inject 30d pruning`).not.toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+        expect(rq, `${viewId}.getRowsQuery should not inject 30d pruning`).not.toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+      } else {
+        expect(q, `${viewId}.getQuery missing 30d pruning`).toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+        expect(rq, `${viewId}.getRowsQuery missing 30d pruning`).toContain('TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)');
+      }
     }
 
     const rawSubquery = buildMainTableSubqueryForView(

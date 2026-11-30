@@ -1,5 +1,9 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AgentObservabilityPolicyModal } from './AgentObservabilityPolicyModal';
 import * as api from '../../../services/apiService';
 import { GEMINI_ENTERPRISE_LOCATION_IDS } from '../../../utils/locations';
@@ -349,5 +353,107 @@ describe('AgentObservabilityPolicyModal', () => {
 
     expect(screen.getByText('Google-Managed (Exempt)')).toBeInTheDocument();
     expect(screen.getByText(/1 \/ 1 Agents Telemetry Enabled/i)).toBeInTheDocument();
+  });
+
+  it('generates valid Python Eventarc handler that resolves response.name, merges GET observabilityConfig before PATCH, skips retry on 4xx, and handles clipboard failures cleanly', async () => {
+    const clipboardSpy = vi.fn().mockRejectedValue(new Error('Clipboard write blocked'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: clipboardSpy },
+      configurable: true,
+    });
+
+    render(<AgentObservabilityPolicyModal {...defaultProps} />);
+    fireEvent.click(screen.getByText(/Option 1: Eventarc Auto-Enabler/i));
+
+    const preElements = document.querySelectorAll('pre');
+    const pythonCode = Array.from(preElements)
+      .map((el) => el.textContent || '')
+      .find((text) => text.includes('def on_agent_created'));
+
+    expect(pythonCode).toBeDefined();
+    expect(pythonCode).toContain('proto_payload.get("response")');
+    expect(pythonCode).toContain('proto_payload.get("resourceName", "")');
+    expect(pythonCode).toContain('requests.get(get_url');
+    expect(pythonCode).toContain('**existing_obs');
+    expect(pythonCode).toContain('if 400 <= resp.status_code < 500:');
+    expect(pythonCode).toContain('if 400 <= get_resp.status_code < 500:');
+
+    // Verify generated Python compiles with zero syntax errors
+    const tmpDir = mkdtempSync(join(tmpdir(), 'eventarc-obs-'));
+    const mainPy = join(tmpDir, 'main.py');
+    writeFileSync(mainPy, pythonCode!, 'utf8');
+    try {
+      execFileSync('python3', ['-m', 'py_compile', mainPy], { stdio: 'pipe' });
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Clipboard failure must surface an alert cleanly without unhandled rejection
+    fireEvent.click(screen.getByRole('button', { name: /Copy Python/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Clipboard write blocked/i);
+  });
+
+  it('isolates post-sweep refresh errors from sweep success result', async () => {
+    let agentListCalls = 0;
+    vi.mocked(api.listResources).mockImplementation(((type: string) => {
+      if (type === 'engines') {
+        return Promise.resolve({
+          engines: [
+            {
+              name: 'projects/test-project-123/locations/global/collections/default_collection/engines/engine-alpha',
+              displayName: 'Enterprise Engine',
+            },
+          ],
+        });
+      }
+      if (type === 'agents') {
+        agentListCalls++;
+        if (agentListCalls === 1) {
+          return Promise.resolve({
+            agents: [
+              {
+                name: 'projects/test-project-123/locations/global/collections/default_collection/engines/engine-alpha/assistants/default_assistant/agents/bot-1',
+                displayName: 'Support Agent',
+                observabilityConfig: { observabilityEnabled: false },
+              },
+            ],
+          });
+        }
+        return Promise.reject(new Error('503 temporary refresh outage'));
+      }
+      return Promise.resolve({});
+    }) as unknown as typeof api.listResources);
+
+    vi.mocked(api.getAgent).mockResolvedValue({
+      name: 'projects/test-project-123/locations/global/collections/default_collection/engines/engine-alpha/assistants/default_assistant/agents/bot-1',
+      displayName: 'Support Agent',
+      observabilityConfig: { observabilityEnabled: false },
+    });
+    vi.mocked(api.bulkEnforceAgentsObservability).mockResolvedValue({
+      total: 1,
+      updated: 1,
+      alreadyCompliant: 0,
+      failed: 0,
+      legacyAuthCount: 0,
+      errors: [],
+    });
+
+    render(<AgentObservabilityPolicyModal {...defaultProps} />);
+    fireEvent.click(screen.getByText(/Option 2: Bulk Sweep in Manager/i));
+
+    await waitFor(() => {
+      expect(screen.getByText('Support Agent')).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Enforce Telemetry on All Non-Compliant Agents/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Enforcement Sweep Completed Successfully!/i)).toBeInTheDocument();
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(/Sweep completed, but refreshing the agent list failed/i);
+      expect(alert).not.toHaveTextContent(/Bulk enforcement failed/i);
+    });
   });
 });

@@ -139,5 +139,30 @@ describe('DataTable', () => {
     });
     expect(csvText).toContain('"\'=CMD|\' /C calc\'!A0"');
     expect(csvText).toContain('"\'+SUM(1,2)"');
+    // Verify CSV headers are quoted
+    expect(csvText.split('\n')[0]).toBe('"Agent Name","Latency (ms)"');
+  });
+
+  it('resets search and sort when switching views and supports keyboard activation on clickable rows', () => {
+    const onRowClick = vi.fn();
+    const { rerender } = render(
+      <DataTable title="View A" columns={COLUMNS} data={SAMPLE_ROWS} onRowClick={onRowClick} />
+    );
+
+    const searchInput = screen.getByPlaceholderText(/Search rows/i) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'Alpha' } });
+    expect(searchInput.value).toBe('Alpha');
+
+    // Keyboard activation (Enter) triggers onRowClick
+    const bodyRows = screen.getAllByRole('row').slice(1);
+    expect(bodyRows[0]).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(bodyRows[0], { key: 'Enter' });
+    expect(onRowClick).toHaveBeenCalledWith(SAMPLE_ROWS[1]);
+
+    // Switching to another view resets search and sort state
+    rerender(
+      <DataTable title="View B" columns={[...COLUMNS]} data={SAMPLE_ROWS} onRowClick={onRowClick} />
+    );
+    expect((screen.getByPlaceholderText(/Search rows/i) as HTMLInputElement).value).toBe('');
   });
 });

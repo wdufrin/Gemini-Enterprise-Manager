@@ -1,4 +1,4 @@
-import { ColumnDef } from '../DataTable';
+import type { ColumnDef } from '../DataTable';
 
 export interface ViewDefinition {
   id: string;
@@ -21,6 +21,34 @@ export const AI_CHOICE_TABLE =
 export const INFERENCE_DETAILS_TABLE =
   'discoveryengine_googleapis_com_gen_ai_client_inference_operation_details';
 
+export type SinkColumn = 'timestamp' | 'insertId' | 'trace' | 'spanId' | 'severity';
+
+export const DEFAULT_SINK_COLUMNS: SinkColumn[] = [
+  'timestamp',
+  'insertId',
+  'trace',
+  'spanId',
+  'severity',
+];
+
+const ALLOWED_SINK_COLUMNS = new Set<string>(DEFAULT_SINK_COLUMNS);
+
+export interface ResolveSinkTableOptions {
+  requiredColumns?: SinkColumn[];
+  lookbackDays?: number;
+  now?: Date;
+}
+
+/**
+ * Validates a BigQuery project, dataset, or table identifier before interpolating into SQL.
+ * Project IDs may contain '-', ':' and '.' (domain-scoped); dataset/table IDs are [A-Za-z0-9_].
+ */
+export const assertSafeIdentifier = (value: string, label: string): void => {
+  if (!value || !/^[A-Za-z0-9_.:-]+$/.test(value)) {
+    throw new Error(`Invalid BigQuery ${label}: ${JSON.stringify(value)}`);
+  }
+};
+
 export const hasTable = (
   tables: Set<string> | string[] | undefined,
   name: string,
@@ -39,8 +67,9 @@ export const hasMatchingTable = (
 };
 
 /**
- * Returns true if `tables` contains any date-sharded fragments for `baseTable`
+ * Returns true if `tables` contains any valid date-sharded (`_YYYYMMDD`) fragments for `baseTable`
  * (e.g. `discoveryengine_googleapis_com_gemini_enterprise_user_activity_20260801`).
+ * Non-date suffixes such as `_backup` are intentionally excluded.
  */
 export const hasShardedTable = (
   tables: Set<string> | string[] | undefined,
@@ -49,22 +78,34 @@ export const hasShardedTable = (
   if (!tables) return false;
   const list = tables instanceof Set ? Array.from(tables) : tables;
   const prefix = `${baseTable}_`;
-  return list.some((t) => t.startsWith(prefix));
+  return list.some((t) => t.startsWith(prefix) && /^\d{8}$/.test(t.slice(prefix.length)));
 };
 
 export const getShardedTables = (
   tables: Set<string> | string[] | undefined,
   baseTable: string,
   maxShards: number = 90,
+  lookbackDays?: number,
+  now: Date = new Date(),
 ): string[] => {
   if (!tables) return [];
   const list = tables instanceof Set ? Array.from(tables) : tables;
   const prefix = `${baseTable}_`;
+  const cutoffSuffix =
+    lookbackDays !== undefined && Number.isFinite(lookbackDays) && lookbackDays > 0
+      ? new Date(now.getTime() - lookbackDays * 24 * 3600 * 1000)
+          .toISOString()
+          .slice(0, 10)
+          .replace(/-/g, '')
+      : null;
+
   return list
     .filter((t) => {
       if (!t.startsWith(prefix)) return false;
       const suffix = t.slice(prefix.length);
-      return /^\d{8}$/.test(suffix);
+      if (!/^\d{8}$/.test(suffix)) return false;
+      if (cutoffSuffix && suffix < cutoffSuffix) return false;
+      return true;
     })
     .sort((a, b) => b.localeCompare(a))
     .slice(0, maxShards);
@@ -72,6 +113,7 @@ export const getShardedTables = (
 
 /**
  * Resolves the appropriate BigQuery table reference for a Cloud Logging sink table.
+ * - Validates `projectId`, `dataset`, and `baseTable` via `assertSafeIdentifier`.
  * - When multiple date-sharded fragments (`${baseTable}_YYYYMMDD`) exist in `tables` and
  *   the un-suffixed partitioned base table does not exist, builds a per-shard `UNION ALL`
  *   subquery that serializes each shard's `jsonPayload` independently via
@@ -79,25 +121,62 @@ export const getShardedTables = (
  *   cross-shard STRUCT unification failures (e.g. `Cannot resolve field 'parts' inside
  *   leaf column 'jsonPayload.request.query' of type STRING`) and prevents wildcard scans
  *   from dropping nested STRUCT fields absent from the newest daily shard.
- * - Uses `${baseTable}_*` when only a single shard or non-date suffix exists.
+ * - Accepts optional `requiredColumns` to avoid projecting unused columns (e.g. `spanId`, `severity`)
+ *   and optional `lookbackDays` to prune expired daily shards from multi-shard unions.
+ * - Uses `${baseTable}_*` when only a single valid `_YYYYMMDD` shard exists.
  * - Uses `${baseTable}` (without trailing `_*`) when the un-suffixed partitioned table
- *   exists OR when no date-sharded fragments exist.
+ *   exists OR when no valid date-sharded fragments exist.
  */
 export const resolveSinkTable = (
   projectId: string,
   dataset: string,
   baseTable: string,
   tables?: Set<string> | string[],
+  options?: ResolveSinkTableOptions,
 ): { tableRef: string; isWildcard: boolean; hasAnyTable: boolean } => {
+  assertSafeIdentifier(projectId, 'project');
+  assertSafeIdentifier(dataset, 'dataset');
+  assertSafeIdentifier(baseTable, 'table');
+
   const hasExact = hasTable(tables, baseTable);
-  const shardTables = getShardedTables(tables, baseTable);
-  const hasShards = shardTables.length > 0 || hasShardedTable(tables, baseTable);
+  const allShardTables = getShardedTables(tables, baseTable);
+  const hasShards = allShardTables.length > 0;
   const useWildcard = !hasExact && hasShards;
 
-  if (useWildcard && shardTables.length > 1) {
-    const unionBranches = shardTables.map((t) => {
+  if (useWildcard && allShardTables.length > 1) {
+    let selectedShards = allShardTables;
+    if (
+      options?.lookbackDays !== undefined &&
+      Number.isFinite(options.lookbackDays) &&
+      options.lookbackDays > 0
+    ) {
+      const prunedShards = getShardedTables(
+        tables,
+        baseTable,
+        90,
+        options.lookbackDays,
+        options.now,
+      );
+      // If every shard is older than lookbackDays, keep only the newest single shard so
+      // downstream WHERE timestamp >= ... returns 0 rows cleanly without scanning expired shards.
+      selectedShards = prunedShards.length > 0 ? prunedShards : [allShardTables[0]];
+    }
+
+    const rawCols =
+      options?.requiredColumns && options.requiredColumns.length > 0
+        ? options.requiredColumns
+        : DEFAULT_SINK_COLUMNS;
+    const selectCols = Array.from(
+      new Set<SinkColumn>([
+        'timestamp',
+        ...rawCols.filter((c): c is SinkColumn => ALLOWED_SINK_COLUMNS.has(c)),
+      ]),
+    );
+
+    const unionBranches = selectedShards.map((t) => {
+      assertSafeIdentifier(t, 'table');
       const suffix = t.slice(baseTable.length + 1);
-      return `SELECT timestamp, insertId, trace, spanId, severity, PARSE_JSON(TO_JSON_STRING(jsonPayload)) AS jsonPayload, '${suffix}' AS _TABLE_SUFFIX FROM \`${projectId}.${dataset}.${t}\``;
+      return `SELECT ${selectCols.join(', ')}, PARSE_JSON(TO_JSON_STRING(jsonPayload)) AS jsonPayload, '${suffix}' AS _TABLE_SUFFIX FROM \`${projectId}.${dataset}.${t}\``;
     });
     return {
       tableRef: `(\n    ${unionBranches.join('\n    UNION ALL\n    ')}\n  )`,
@@ -119,6 +198,8 @@ export const getLogsSource = (
   dataset: string,
   tables?: Set<string> | string[],
 ): string => {
+  assertSafeIdentifier(projectId, 'project');
+  assertSafeIdentifier(dataset, 'dataset');
   if (hasTable(tables, '_AllLogs')) {
     return `\`${projectId}.${dataset}._AllLogs\``;
   }
@@ -172,6 +253,9 @@ export const getEmptyViewDdl = (
   dataset: string,
   viewId: string,
 ): string | null => {
+  assertSafeIdentifier(projectId, 'project');
+  assertSafeIdentifier(dataset, 'dataset');
+  assertSafeIdentifier(viewId, 'view');
   const target = `\`${projectId}.${dataset}.${viewId}\``;
   switch (viewId) {
     case 'v_consolidated_user_activity':
@@ -353,8 +437,7 @@ export const hasMainTablesForView = (
     case 'v_gemini_genai_telemetry':
       return (
         hasTable(baseTables, INFERENCE_DETAILS_TABLE) ||
-        hasShardedTable(baseTables, INFERENCE_DETAILS_TABLE) ||
-        hasTable(baseTables, 'gemini_genai_telemetry')
+        hasShardedTable(baseTables, INFERENCE_DETAILS_TABLE)
       );
     case 'v_consolidated_ai_choices':
       return (

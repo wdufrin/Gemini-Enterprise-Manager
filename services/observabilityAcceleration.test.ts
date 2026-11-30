@@ -20,6 +20,8 @@ import {
     ACCELERATION_TABLE_ID,
     ACCELERATION_BACKFILL_DAYS,
     ACCELERATION_REFRESH_OVERLAP_HOURS,
+    ACTIVITY_PROJECTION_SQL,
+    DEFAULT_ACCELERATION_MAX_BYTES_BILLED,
     USER_ACTIVITY_TABLE_PREFIX,
     buildAcceleratedActivitySelect,
     buildCreateAccelerationTableDdl,
@@ -110,6 +112,23 @@ describe('observabilityAcceleration SQL builders', () => {
         expect(computeRefreshStart(wm, now).getTime()).toBe(wm.getTime() - ACCELERATION_REFRESH_OVERLAP_HOURS * 3600_000);
         expect(computeRefreshStart(null, now).getTime()).toBe(now.getTime() - ACCELERATION_BACKFILL_DAYS * 86400_000);
     });
+
+    it('projects agentspaceInfo (both casings) and aligns agent_id extraction with userViews', () => {
+        expect(ACTIVITY_PROJECTION_SQL).toContain("$.request.userEvent.agentspaceInfo.agentInfo.name");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("$.request.userEvent.agentSpaceInfo.agentInfo.name");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("$.request.userEvent.agentspaceInfo.agentInfo.agentId");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("$.request.agentsSpec.agentSpecs[0].agentId");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("$.request.agentsspec.agentspecs[0].agentid");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.agentInfo.agent'), r'/agents/([^/]+)')");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.agentinfo.agent'), r'/agents/([^/]+)')");
+    });
+
+    it('deduplicates buildRawActivitySelect on (insertId, event_time) when insertId is not null so raw and accelerated reads match', () => {
+        const rawSql = buildRawActivitySelect(P, D, SHARD('20261105'), '2026-11-05T00:00:00.000Z');
+        expect(rawSql).toContain(
+            'QUALIFY insertId IS NULL OR ROW_NUMBER() OVER (PARTITION BY insertId, event_time ORDER BY event_time) = 1'
+        );
+    });
 });
 
 describe('observabilityAcceleration operations', () => {
@@ -172,5 +191,33 @@ describe('observabilityAcceleration operations', () => {
         mockedQuery.mockResolvedValueOnce({});
         await disableAcceleration(P, D);
         expect(mockedQuery.mock.calls[0][1]).toBe(`DROP TABLE IF EXISTS \`${P}.${D}.${ACCELERATION_TABLE_ID}\`;`);
+        expect(mockedQuery.mock.calls[0][2]).toEqual({
+            suppressErrorLog: true,
+            maximumBytesBilled: DEFAULT_ACCELERATION_MAX_BYTES_BILLED,
+        });
+    });
+
+    it('enforces default 10 GiB maximumBytesBilled guardrail on acceleration queries/merges and supports custom override', async () => {
+        expect(DEFAULT_ACCELERATION_MAX_BYTES_BILLED).toBe('10737418240');
+        mockedQuery
+            .mockResolvedValueOnce({ rows: [{ f: [{ v: null }] }] })
+            .mockResolvedValueOnce({ numDmlAffectedRows: '5' })
+            .mockResolvedValueOnce({ rows: [{ f: [{ v: null }] }] });
+
+        await refreshAcceleration(P, D, [USER_ACTIVITY_TABLE_PREFIX], new Date('2026-11-06T12:00:00Z'));
+        for (const call of mockedQuery.mock.calls) {
+            expect(call[2]).toEqual({
+                suppressErrorLog: true,
+                maximumBytesBilled: '10737418240',
+            });
+        }
+
+        mockedQuery.mockReset();
+        mockedQuery.mockResolvedValueOnce({ rows: [{ f: [{ v: null }] }] });
+        await getAccelerationWatermark(P, D, { maximumBytesBilled: '53687091200' });
+        expect(mockedQuery.mock.calls[0][2]).toEqual({
+            suppressErrorLog: true,
+            maximumBytesBilled: '53687091200',
+        });
     });
 });

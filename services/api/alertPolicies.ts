@@ -251,6 +251,12 @@ export const deleteAlertPolicy = async (
       `Invalid alert policy resource name: "${policyName}". Expected "projects/{project}/alertPolicies/{policyId}".`,
     );
   }
+  const expectedPrefix = `projects/${cleanProject}/alertPolicies/`;
+  if (!trimmedName.startsWith(expectedPrefix)) {
+    throw new Error(
+      `Alert policy "${trimmedName}" does not belong to project "${cleanProject}". Expected prefix "${expectedPrefix}".`,
+    );
+  }
   const url = `https://monitoring.googleapis.com/v3/${trimmedName}`;
   await gapiRequest<Record<string, never>>(url, "DELETE", cleanProject);
 };
@@ -416,7 +422,7 @@ export function buildGcloudAlertPolicyCommand(
     `cat <<'EOF' > ${safeFile}`,
     jsonText,
     `EOF`,
-    `gcloud alpha monitoring policies create \\`,
+    `gcloud monitoring policies create \\`,
     `  --project='${cleanProject.replace(/'/g, "'\\''")}' \\`,
     `  --policy-from-file=${safeFile}`,
   ].join("\n");

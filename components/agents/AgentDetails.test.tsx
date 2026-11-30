@@ -84,7 +84,7 @@ const baseAgent: Agent = {
                 id: 'root',
                 displayName: 'Main Node',
                 llmAgentNode: {
-                    model: 'gemini-3.6-flash',
+                    model: 'gemini-3.8-flash',
                     instruction: 'Help users.',
                 },
             },
@@ -97,19 +97,27 @@ describe('resolveAvailableAppModels & AgentDetails Low-Code Model Selector', () 
         vi.clearAllMocks();
     });
 
-    it('includes gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.1-pro-preview, gemini-2.5-pro, and gemini-2.5-flash by default while excluding image-only and retired 1.5 models', () => {
+    it('includes gemini-4-* and gemini-3.8-flash/3.7-flash/3.5-flash/3.1-pro-preview by default while excluding image-only, allowlist-only, and retired 3.6/2.5/1.5 text models', () => {
         const models = resolveAvailableAppModels(null, null);
         const ids = models.map(m => m.id);
 
+        expect(ids).toContain('gemini-4-neon');
+        expect(ids).toContain('gemini-4-argon');
+        expect(ids).toContain('gemini-4-carbon');
+        expect(ids).toContain('gemini-4-hydrogen');
         expect(ids).toContain('gemini-3.8-flash');
         expect(ids).toContain('gemini-3.7-flash');
-        expect(ids).toContain('gemini-3.6-flash');
         expect(ids).toContain('gemini-3.5-flash');
         expect(ids).toContain('gemini-3.1-pro-preview');
-        expect(ids).toContain('gemini-2.5-pro');
-        expect(ids).toContain('gemini-2.5-flash');
 
-        // Image generation models and retired 1.5 models must NOT be in the default LLM agent catalog
+        // Image generation models, allowlist-only cyber model, and retired text models must NOT be in the default LLM agent catalog
+        expect(ids).not.toContain('gemini-4-neon-cyber-permissive');
+        expect(ids).not.toContain('gemini-3.6-flash');
+        expect(ids).not.toContain('gemini-2.5-pro');
+        expect(ids).not.toContain('gemini-2.5-flash');
+        expect(ids).not.toContain('gemini-2.5-flash-image');
+        expect(ids).not.toContain('gemini-3-pro-image');
+        expect(ids).not.toContain('gemini-3.1-flash-image');
         expect(ids).not.toContain('gemini-3-pro-image-preview');
         expect(ids).not.toContain('gemini-3.1-flash-image-preview');
         expect(ids).not.toContain('gemini-1.5-pro');
@@ -458,7 +466,7 @@ describe('resolveAvailableAppModels & AgentDetails Low-Code Model Selector', () 
                             id: 'root',
                             displayName: 'Main Node',
                             llmAgentNode: {
-                                model: 'gemini-3.6-flash',
+                                model: 'gemini-3.8-flash',
                                 instruction: 'You are an enterprise IT support specialist. Always cite KB articles.',
                             },
                         },
@@ -820,7 +828,7 @@ describe('resolveAvailableAppModels & AgentDetails Low-Code Model Selector', () 
                         id: 'root',
                         displayName: 'Main Node',
                         llmAgentNode: {
-                            model: 'gemini-3.6-flash',
+                            model: 'gemini-3.8-flash',
                             instruction: 'Help users.',
                         },
                     },

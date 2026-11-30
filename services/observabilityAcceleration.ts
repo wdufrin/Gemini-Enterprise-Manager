@@ -32,6 +32,7 @@
  */
 
 import { runBigQueryQuery, BigQueryQueryResponse } from './apiService';
+import { assertSafeIdentifier } from '../components/dashboard/operational/views/helpers';
 
 export const ACCELERATION_TABLE_ID = 'gem_accel_user_activity';
 export const USER_ACTIVITY_TABLE_PREFIX = 'discoveryengine_googleapis_com_gemini_enterprise_user_activity';
@@ -42,16 +43,15 @@ export const ACCELERATION_BACKFILL_DAYS = 30;
 export const ACCELERATION_REFRESH_OVERLAP_HOURS = 2;
 /** Partitions older than this are deleted by BigQuery automatically to bound storage. */
 export const ACCELERATION_PARTITION_EXPIRATION_DAYS = 90;
+/** Default BigQuery bytes-billed safety guardrail (10 GiB) for acceleration queries and merges. */
+export const DEFAULT_ACCELERATION_MAX_BYTES_BILLED = String(10 * 1024 * 1024 * 1024);
+
+export interface AccelerationQueryOptions {
+    maximumBytesBilled?: string;
+}
 
 const tableRef = (projectId: string, datasetId: string, tableId: string) =>
     `\`${projectId}.${datasetId}.${tableId}\``;
-
-const assertSafeIdentifier = (value: string, label: string) => {
-    // Project IDs may contain '-', ':' and '.' (domain-scoped); dataset/table IDs are [A-Za-z0-9_].
-    if (!/^[A-Za-z0-9_.:-]+$/.test(value)) {
-        throw new Error(`Invalid BigQuery ${label}: ${JSON.stringify(value)}`);
-    }
-};
 
 const assertIsoTimestamp = (value: string) => {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) || Number.isNaN(Date.parse(value))) {
@@ -74,7 +74,9 @@ export const ACTIVITY_PROJECTION_SQL = `
   trace,
   COALESCE(
     JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'),
+    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
     JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.name'),
+    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.displayName'),
     JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.displayName'),
     JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.displayname'),
     JSON_VALUE(jp, '$.response.agentinfo.displayname'),
@@ -84,7 +86,12 @@ export const ACTIVITY_PROJECTION_SQL = `
        NULL)
   ) as agent_name,
   COALESCE(
+    JSON_VALUE(jp, '$.request.agentsspec.agentspecs[0].agentid'),
+    JSON_VALUE(jp, '$.request.agentsSpec.agentSpecs[0].agentId'),
+    REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.agentinfo.agent'), r'/agents/([^/]+)'),
+    REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.agentInfo.agent'), r'/agents/([^/]+)'),
     JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.agentid'),
+    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.agentId'),
     JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.agentId'),
     JSON_VALUE(jp, '$.response.agentinfo.agent'),
     JSON_VALUE(jp, '$.response.agentInfo.agent'),
@@ -126,7 +133,7 @@ export const selectActivityTablesSince = (tableIds: string[], since: Date): stri
     });
 };
 
-/** One raw sink table, filtered by time and method; serializes jsonPayload once per row. */
+/** One raw sink table, filtered by time and method, and deduplicated on (insertId, event_time) so raw and accelerated reads match. */
 export const buildRawActivitySelect = (
     projectId: string,
     datasetId: string,
@@ -152,6 +159,7 @@ export const buildRawActivitySelect = (
           JSON_VALUE(jp, '$.logMetadata.methodName'),
           JSON_VALUE(jp, '$.logmetadata.methodname')
         ) IN ${ACTIVITY_METHODS_SQL}
+      QUALIFY insertId IS NULL OR ROW_NUMBER() OVER (PARTITION BY insertId, event_time ORDER BY event_time) = 1
     `;
 };
 
@@ -244,9 +252,22 @@ const throwIfQueryError = (res: BigQueryQueryResponse | undefined, action: strin
     }
 };
 
+const buildQueryOptions = (options?: AccelerationQueryOptions) => ({
+    suppressErrorLog: true,
+    maximumBytesBilled: options?.maximumBytesBilled ?? DEFAULT_ACCELERATION_MAX_BYTES_BILLED,
+});
+
 /** Returns the latest event_time in the acceleration table, or null if it is empty. */
-export const getAccelerationWatermark = async (projectId: string, datasetId: string): Promise<Date | null> => {
-    const res = await runBigQueryQuery(projectId, buildWatermarkQuery(projectId, datasetId), true);
+export const getAccelerationWatermark = async (
+    projectId: string,
+    datasetId: string,
+    options?: AccelerationQueryOptions,
+): Promise<Date | null> => {
+    const res = await runBigQueryQuery(
+        projectId,
+        buildWatermarkQuery(projectId, datasetId),
+        buildQueryOptions(options),
+    );
     throwIfQueryError(res, 'Reading acceleration watermark');
     const raw = res?.rows?.[0]?.f?.[0]?.v;
     if (raw === null || raw === undefined || raw === '') return null;
@@ -279,8 +300,10 @@ export const refreshAcceleration = async (
     datasetId: string,
     allTableIds: string[],
     now: Date = new Date(),
+    options?: AccelerationQueryOptions,
 ): Promise<AccelerationRefreshResult> => {
-    const watermarkBefore = await getAccelerationWatermark(projectId, datasetId);
+    const queryOptions = buildQueryOptions(options);
+    const watermarkBefore = await getAccelerationWatermark(projectId, datasetId, options);
     const start = computeRefreshStart(watermarkBefore, now);
     const startIso = start.toISOString();
     const sourceTables = selectActivityTablesSince(allTableIds, start);
@@ -288,11 +311,15 @@ export const refreshAcceleration = async (
         // No sink table (partitioned table or date shard) covers the window: nothing new to load.
         return { startIso, sourceTables, insertedRows: 0, watermark: watermarkBefore };
     }
-    const res = await runBigQueryQuery(projectId, buildRefreshMergeSql(projectId, datasetId, sourceTables, startIso), true);
+    const res = await runBigQueryQuery(
+        projectId,
+        buildRefreshMergeSql(projectId, datasetId, sourceTables, startIso),
+        queryOptions,
+    );
     throwIfQueryError(res, 'Refreshing acceleration table');
     const affected = (res as { numDmlAffectedRows?: string } | undefined)?.numDmlAffectedRows;
     const insertedRows = affected !== undefined && Number.isFinite(Number(affected)) ? Number(affected) : null;
-    const watermark = await getAccelerationWatermark(projectId, datasetId);
+    const watermark = await getAccelerationWatermark(projectId, datasetId, options);
     return { startIso, sourceTables, insertedRows, watermark };
 };
 
@@ -302,19 +329,28 @@ export const enableAcceleration = async (
     datasetId: string,
     allTableIds: string[],
     now: Date = new Date(),
+    options?: AccelerationQueryOptions,
 ): Promise<AccelerationRefreshResult> => {
-    const res = await runBigQueryQuery(projectId, buildCreateAccelerationTableDdl(projectId, datasetId), true);
+    const res = await runBigQueryQuery(
+        projectId,
+        buildCreateAccelerationTableDdl(projectId, datasetId),
+        buildQueryOptions(options),
+    );
     throwIfQueryError(res, 'Creating acceleration table');
-    return refreshAcceleration(projectId, datasetId, allTableIds, now);
+    return refreshAcceleration(projectId, datasetId, allTableIds, now, options);
 };
 
-export const disableAcceleration = async (projectId: string, datasetId: string): Promise<void> => {
+export const disableAcceleration = async (
+    projectId: string,
+    datasetId: string,
+    options?: AccelerationQueryOptions,
+): Promise<void> => {
     assertSafeIdentifier(projectId, 'project');
     assertSafeIdentifier(datasetId, 'dataset');
     const res = await runBigQueryQuery(
         projectId,
         `DROP TABLE IF EXISTS ${tableRef(projectId, datasetId, ACCELERATION_TABLE_ID)};`,
-        true,
+        buildQueryOptions(options),
     );
     throwIfQueryError(res, 'Dropping acceleration table');
 };

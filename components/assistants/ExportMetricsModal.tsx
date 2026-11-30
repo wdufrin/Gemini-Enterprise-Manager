@@ -265,17 +265,22 @@ export const ExportMetricsModal: React.FC<ExportMetricsModalProps> = ({
                   {isPermissionsExpanded && (
                     <div className="mt-3">
                       <p className="text-xs text-yellow-100 mb-2">
-                        Cloud Build needs <strong>Cloud Functions Developer</strong>,{' '}
-                        <strong>Cloud Scheduler Admin</strong>, and{' '}
-                        <strong>Service Account User</strong> roles to deploy this metrics export
-                        job. Run this once in your terminal:
+                        Cloud Build needs <strong>Cloud Functions Admin</strong>,{' '}
+                        <strong>Cloud Run Admin</strong>, <strong>Cloud Scheduler Admin</strong>,
+                        and <strong>Service Account User</strong> roles to deploy the function,
+                        grant the scoped invoker binding, and configure the monthly schedule
+                        (without granting project-wide IAM admin). Run this once in your terminal:
                       </p>
                       <div className="bg-black/50 p-2 rounded border border-yellow-900/50 relative group">
                         <pre className="text-[10px] text-yellow-50 whitespace-pre-wrap font-mono">
                           {grantPermissionsCommand}
                         </pre>
                         <button
-                          onClick={() => navigator.clipboard.writeText(grantPermissionsCommand)}
+                          onClick={() => {
+                            navigator.clipboard?.writeText(grantPermissionsCommand).catch((err) => {
+                              console.warn('Clipboard copy failed:', err);
+                            });
+                          }}
                           className="absolute top-2 right-2 px-2 py-1 bg-yellow-900/80 hover:bg-yellow-800 text-yellow-200 text-[10px] rounded opacity-0 group-hover:opacity-100 transition-opacity"
                         >
                           Copy
@@ -519,7 +524,7 @@ export const ExportMetricsModal: React.FC<ExportMetricsModalProps> = ({
                 {deployMethod === 'cloud-build' && (
                   <button
                     onClick={handleCloudBuildDeploy}
-                    disabled={isDeploying || !selectedBucket}
+                    disabled={isDeploying || !selectedBucket || !datasetId}
                     className="px-4 py-2 bg-gradient-to-r from-blue-600 to-teal-500 hover:from-blue-500 hover:to-teal-400 text-white font-bold rounded-md shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {isDeploying && (

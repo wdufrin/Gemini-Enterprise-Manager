@@ -167,7 +167,7 @@ interface RawTemplateLike {
     };
     piAndJailbreakFilterSettings?: { filterEnforcement?: string };
     maliciousUriFilterSettings?: { filterEnforcement?: string };
-    csamFilterfilterSettings?: { filterEnforcement?: string };
+    csamFilterSettings?: { filterEnforcement?: string; confidenceLevel?: string };
     filterRuleSettings?: {
       ruleSets?: Array<{
         filterTypes?: unknown[];

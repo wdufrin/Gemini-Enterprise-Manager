@@ -26,9 +26,30 @@ export const DetailDrawer: React.FC<Props> = ({
     if (!isOpen || !data) return null;
 
     const handleCopyJson = () => {
-        navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        navigator.clipboard?.writeText(JSON.stringify(data, null, 2)).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        }).catch(() => {
+            // Clipboard write rejected
+        });
+    };
+
+    const formatTimestampValue = (key: string, val: unknown): string | null => {
+        const lower = key.toLowerCase();
+        const isDateKey =
+            lower.includes('time') ||
+            lower.includes('timestamp') ||
+            lower.endsWith('_at');
+        if (!isDateKey) return null;
+        if (typeof val === 'number' || (!Number.isNaN(Number(val)) && String(val).trim() !== '' && Number(val) > 1000000000)) {
+            const num = Number(val);
+            const ms = num > 1e11 ? num : num * 1000;
+            const d = new Date(ms);
+            if (!Number.isNaN(d.getTime())) {
+                return d.toISOString().replace('T', ' ').slice(0, 19);
+            }
+        }
+        return null;
     };
 
     return (
@@ -122,10 +143,8 @@ export const DetailDrawer: React.FC<Props> = ({
                                         <div className="font-mono text-xs text-gray-300 mt-0.5 break-all">
                                             {val === null || val === undefined ? (
                                                 <span className="text-gray-500 italic">null</span>
-                                            ) : (key.toLowerCase().includes('time') || key.toLowerCase().includes('timestamp')) && (typeof val === 'number' || (!isNaN(Number(val)) && Number(val) > 1000000000)) ? (
-                                                new Date(Number(val) > 1e11 ? Number(val) : Number(val) * 1000).toISOString().replace('T', ' ').slice(0, 19)
                                             ) : (
-                                                String(val)
+                                                formatTimestampValue(key, val) ?? String(val)
                                             )}
                                         </div>
                                     )}

@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import JSZip from 'jszip';
 import { Config, GcsBucket } from '../types';
 import * as api from '../services/apiService';
 import { assertValidOpaqueId } from '../services/shellSafety';
+import { toErrorMessage } from '../utils/errors';
+import { resolveBigQueryLocation, resolveCloudFunctionsRegion } from '../utils/locations';
 import {
   generatePythonScript,
   generateRequirementsTxt,
@@ -27,7 +30,25 @@ import {
   generateGrantPermissionsCommand,
 } from '../components/assistants/export/autoBackupTemplates';
 
-declare let JSZip: any;
+const MAX_EXPORT_POLL_ATTEMPTS = 60;
+const EXPORT_POLL_INTERVAL_MS = 5000;
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function useExportMetrics(
   isOpen: boolean,
@@ -67,24 +88,46 @@ export function useExportMetrics(
   const [isDeploying, setIsDeploying] = useState(false);
   const [deployError, setDeployError] = useState<string | null>(null);
 
-  const bqLocation = config.appLocation === 'eu' ? 'EU' : 'US';
-  const cfLocation = config.appLocation === 'eu' ? 'europe-west1' : 'us-central1';
+  const bqLocation = resolveBigQueryLocation(config.appLocation);
+  const cfLocation = resolveCloudFunctionsRegion(config.appLocation);
+  const isMountedRef = useRef(true);
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      pollAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      pollAbortRef.current?.abort();
+    }
+  }, [isOpen]);
 
   const fetchDatasets = useCallback(async () => {
     setIsLoadingDatasets(true);
     setError(null);
     try {
       const res = await api.listBigQueryDatasets(config.projectId);
+      if (!isMountedRef.current) return;
       const validDatasets = (res.datasets || []).filter((d: any) => d.location === bqLocation);
       setDatasets(validDatasets);
 
       if (validDatasets.length === 0) {
         setIsCreationMode(true);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       console.error('Failed to list datasets', err);
+      setDatasets([]);
+      setError(`Failed to list BigQuery datasets: ${toErrorMessage(err)}`);
     } finally {
-      setIsLoadingDatasets(false);
+      if (isMountedRef.current) {
+        setIsLoadingDatasets(false);
+      }
     }
   }, [config.projectId, bqLocation]);
 
@@ -97,12 +140,19 @@ export function useExportMetrics(
       setIsLoadingTables(true);
       try {
         const res = await api.listBigQueryTables(config.projectId, selectedDatasetId);
+        if (!isMountedRef.current) return;
         setTables(res.tables || []);
-      } catch (err: any) {
+      } catch (err: unknown) {
+        if (!isMountedRef.current) return;
         console.error('Failed to list tables', err);
         setTables([]);
+        setError(
+          `Failed to list BigQuery tables for dataset "${selectedDatasetId}": ${toErrorMessage(err)}`,
+        );
       } finally {
-        setIsLoadingTables(false);
+        if (isMountedRef.current) {
+          setIsLoadingTables(false);
+        }
       }
     },
     [config.projectId],
@@ -114,6 +164,7 @@ export function useExportMetrics(
       setTableId('');
       setStatus(null);
       setError(null);
+      setDeployError(null);
       setNewDatasetId('');
       setNewTableId('');
       setIsCreationMode(false);
@@ -125,22 +176,33 @@ export function useExportMetrics(
 
   useEffect(() => {
     if (isOpen && isAutoBackupMode && deployMethod === 'cloud-build') {
+      let cancelled = false;
       const fetchBuckets = async () => {
         setIsLoadingBuckets(true);
+        setDeployError(null);
         try {
           const res = await api.listBuckets(config.projectId);
+          if (cancelled || !isMountedRef.current) return;
           const items = res.items || [];
           setBuckets(items);
           if (items.length > 0) {
             setSelectedBucket(items[0].name);
           }
-        } catch (e) {
+        } catch (e: unknown) {
+          if (cancelled || !isMountedRef.current) return;
           console.error('Failed to fetch buckets', e);
+          setBuckets([]);
+          setDeployError(`Failed to list Cloud Storage staging buckets: ${toErrorMessage(e)}`);
         } finally {
-          setIsLoadingBuckets(false);
+          if (!cancelled && isMountedRef.current) {
+            setIsLoadingBuckets(false);
+          }
         }
       };
       fetchBuckets();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [isOpen, isAutoBackupMode, deployMethod, config.projectId]);
 
@@ -172,7 +234,7 @@ export function useExportMetrics(
             err.message &&
             (err.message.includes('Already Exists') || err.message.includes('409'))
           ) {
-            console.log('Dataset already exists, proceeding.');
+            setStatus('Dataset already exists, proceeding.');
           } else {
             throw new Error(`Failed to create dataset: ${err.message}`);
           }
@@ -217,39 +279,65 @@ export function useExportMetrics(
       setError('Dataset ID and Table ID are required to export.');
       return;
     }
+
+    pollAbortRef.current?.abort();
+    const abortController = new AbortController();
+    pollAbortRef.current = abortController;
+
     setIsExporting(true);
     setError(null);
     setStatus('Initiating export...');
 
     try {
       const operation = await api.exportAnalyticsMetrics(config, targetDataset, targetTable);
+      if (abortController.signal.aborted || !isMountedRef.current) return;
       setStatus('Export initiated. Polling status...');
 
       let currentOperation = operation;
+      let attempts = 0;
       while (!currentOperation.done) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
+        if (abortController.signal.aborted || !isMountedRef.current) return;
+        if (attempts >= MAX_EXPORT_POLL_ATTEMPTS) {
+          throw new Error(
+            `Export operation timed out after ${(MAX_EXPORT_POLL_ATTEMPTS * EXPORT_POLL_INTERVAL_MS) / 1000}s. Operation "${currentOperation.name}" may still be running in the background.`,
+          );
+        }
+        await sleepWithAbort(EXPORT_POLL_INTERVAL_MS, abortController.signal);
+        if (abortController.signal.aborted || !isMountedRef.current) return;
+        attempts++;
         currentOperation = await api.getDiscoveryOperation(
           currentOperation.name,
           config,
           'v1alpha',
         );
-        setStatus('Exporting metrics to BigQuery...');
+        if (abortController.signal.aborted || !isMountedRef.current) return;
+        setStatus(`Exporting metrics to BigQuery... (poll ${attempts}/${MAX_EXPORT_POLL_ATTEMPTS})`);
       }
 
       if (currentOperation.error) {
         throw new Error(currentOperation.error.message);
       }
 
-      setStatus('Success! Metrics exported to BigQuery.');
-    } catch (err: any) {
-      setError(err.message || 'Export failed.');
-      setStatus(null);
+      if (isMountedRef.current && !abortController.signal.aborted) {
+        setStatus('Success! Metrics exported to BigQuery.');
+      }
+    } catch (err: unknown) {
+      if (isMountedRef.current && !abortController.signal.aborted) {
+        setError(toErrorMessage(err, 'Export failed.'));
+        setStatus(null);
+      }
     } finally {
-      setIsExporting(false);
+      if (isMountedRef.current) {
+        setIsExporting(false);
+      }
     }
   };
 
   const handleCloudBuildDeploy = async () => {
+    if (!datasetId) {
+      setDeployError('Please select a target BigQuery dataset before deploying.');
+      return;
+    }
     if (!selectedBucket) {
       setDeployError('Please select a bucket for staging.');
       return;
@@ -332,12 +420,21 @@ export function useExportMetrics(
 
   const pythonScript = generatePythonScript(config, datasetId, baseTableId);
   const requirementsTxt = generateRequirementsTxt();
-  const cloudbuildYaml = generateCloudbuildYaml(cfLocation, config.projectId, backupDay);
+  const oidcServiceAccountEmail = projectNumber?.trim()
+    ? `${projectNumber.trim()}-compute@developer.gserviceaccount.com`
+    : undefined;
+  const cloudbuildYaml = generateCloudbuildYaml(
+    cfLocation,
+    config.projectId,
+    backupDay,
+    oidcServiceAccountEmail,
+  );
   const deployCommand = generateDeployCommand(
     deployMethod,
     cfLocation,
     config.projectId,
     backupDay,
+    projectNumber,
   );
   const grantPermissionsCommand = generateGrantPermissionsCommand(
     config.projectId,

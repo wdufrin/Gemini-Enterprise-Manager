@@ -56,13 +56,22 @@ export interface TimeSeries {
   [key: string]: unknown;
 }
 
+const MAX_MONITORING_PAGES = 20;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+const escapeLoggingQuotedValue = (value: string): string =>
+  String(value ?? "")
+    .replace(/[\r\n\0]/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"');
+
 export const createLoggingSink = async (
   projectId: string,
   sinkName: string,
   destination: string,
   filter: string,
 ): Promise<LoggingSink> => {
-  const url = `https://logging.googleapis.com/v2/projects/${projectId}/sinks`;
+  const url = `https://logging.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/sinks`;
   const body: Record<string, unknown> = {
     name: sinkName,
     destination: destination,
@@ -77,26 +86,81 @@ export const createLoggingSink = async (
   return gapiRequest<LoggingSink>(url, "POST", projectId, params, body);
 };
 
+export const updateLoggingSink = async (
+  projectId: string,
+  sinkName: string,
+  destination: string,
+  filter: string,
+): Promise<LoggingSink> => {
+  const url = `https://logging.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/sinks/${encodeURIComponent(sinkName)}`;
+  const isBigQuery = destination.startsWith("bigquery.googleapis.com/");
+  const body: Record<string, unknown> = {
+    name: sinkName,
+    destination,
+    filter,
+  };
+  if (isBigQuery) {
+    body.bigqueryOptions = {
+      usePartitionedTables: true,
+    };
+  }
+  const params = {
+    uniqueWriterIdentity: true,
+    updateMask: isBigQuery
+      ? "destination,filter,bigqueryOptions"
+      : "destination,filter",
+  };
+  return gapiRequest<LoggingSink>(url, "PUT", projectId, params, body);
+};
+
 export const getLoggingSink = async (
   projectId: string,
   sinkName: string,
 ): Promise<LoggingSink> => {
-  const url = `https://logging.googleapis.com/v2/projects/${projectId}/sinks/${sinkName}`;
+  const url = `https://logging.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/sinks/${encodeURIComponent(sinkName)}`;
   return gapiRequest<LoggingSink>(url, "GET", projectId);
 };
 
 export const listLoggingSinks = async (
   projectId: string,
 ): Promise<{ sinks?: LoggingSink[]; nextPageToken?: string }> => {
-  const url = `https://logging.googleapis.com/v2/projects/${projectId}/sinks`;
-  return gapiRequest<{ sinks?: LoggingSink[]; nextPageToken?: string }>(url, "GET", projectId);
+  const url = `https://logging.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/sinks`;
+  const allSinks: LoggingSink[] = [];
+  let pageToken: string | undefined;
+  let pageCount = 0;
+
+  do {
+    const params: Record<string, string | number> = { pageSize: 100 };
+    if (pageToken) {
+      params.pageToken = pageToken;
+    }
+    const res = await gapiRequest<{ sinks?: LoggingSink[]; nextPageToken?: string }>(
+      url,
+      "GET",
+      projectId,
+      params,
+    );
+    if (Array.isArray(res?.sinks)) {
+      allSinks.push(...res.sinks);
+    }
+    pageToken = res?.nextPageToken;
+    pageCount++;
+  } while (pageToken && pageCount < MAX_MONITORING_PAGES);
+
+  return {
+    sinks: allSinks,
+    ...(pageToken ? { nextPageToken: pageToken } : {}),
+  };
 };
 
 export const fetchViolationLogs = async (
   config: Config,
   customFilter: string = "",
 ): Promise<{ entries?: LogEntry[]; nextPageToken?: string }> => {
-  const filter = `resource.type="modelarmor.googleapis.com/SanitizeOperation" ${customFilter ? "AND " + customFilter : ""}`;
+  const trimmedCustom = customFilter.trim();
+  const filter = trimmedCustom
+    ? `resource.type="modelarmor.googleapis.com/SanitizeOperation" AND (${trimmedCustom})`
+    : `resource.type="modelarmor.googleapis.com/SanitizeOperation"`;
   return gapiRequest<{ entries?: LogEntry[]; nextPageToken?: string }>(
     `https://logging.googleapis.com/v2/entries:list`,
     "POST",
@@ -172,16 +236,19 @@ export const fetchConnectorLogs = async (
     connectorName,
     config.collectionId,
   );
+  const safeConnectorId = escapeLoggingQuotedValue(connectorId);
+  const safeConnectorName = escapeLoggingQuotedValue(connectorName);
   const startTime = new Date(
     Date.now() - hoursAgo * 60 * 60 * 1000,
   ).toISOString();
 
-  let filter = `((resource.type="vertex_ai_search_connector" AND resource.labels.connector_id="${connectorId}") OR (jsonPayload.connectorRunPayload.dataConnector="${connectorName}")) AND severity>=ERROR`;
+  let filter = `((resource.type="vertex_ai_search_connector" AND resource.labels.connector_id="${safeConnectorId}") OR (jsonPayload.connectorRunPayload.dataConnector="${safeConnectorName}")) AND severity>=ERROR`;
 
   if (instanceUri) {
     const serviceName = extractCloudRunServiceName(instanceUri);
     if (serviceName) {
-      filter = `(${filter}) OR (resource.type="cloud_run_revision" AND resource.labels.service_name="${serviceName}" AND (severity>=ERROR OR httpRequest.status>=500))`;
+      const safeServiceName = escapeLoggingQuotedValue(serviceName);
+      filter = `(${filter}) OR (resource.type="cloud_run_revision" AND resource.labels.service_name="${safeServiceName}" AND (severity>=ERROR OR httpRequest.status>=500))`;
     }
   }
 
@@ -205,7 +272,8 @@ export const fetchLastRunLog = async (
   config: Config,
   serviceName: string,
 ): Promise<{ entries?: LogEntry[] }> => {
-  const filter = `resource.type="cloud_run_revision" AND resource.labels.service_name="${serviceName}"`;
+  const safeServiceName = escapeLoggingQuotedValue(serviceName);
+  const filter = `resource.type="cloud_run_revision" AND resource.labels.service_name="${safeServiceName}"`;
   return gapiRequest<{ entries?: LogEntry[] }>(
     "https://logging.googleapis.com/v2/entries:list",
     "POST",
@@ -226,8 +294,9 @@ export const exportAnalyticsMetrics = async (
   tableId: string,
 ): Promise<Operation> => {
   const { projectId, appLocation, collectionId, appId } = config;
+  const effectiveCollectionId = collectionId || "default_collection";
   const baseUrl = getDiscoveryEngineUrl(appLocation);
-  const url = `${baseUrl}/v1alpha/projects/${projectId}/locations/${appLocation}/collections/${collectionId}/engines/${appId}/analytics:exportMetrics`;
+  const url = `${baseUrl}/v1alpha/projects/${projectId}/locations/${appLocation}/collections/${effectiveCollectionId}/engines/${appId}/analytics:exportMetrics`;
   const payload = {
     outputConfig: {
       bigqueryDestination: {
@@ -247,16 +316,48 @@ export const getAgentEngineToolLatencies = async (
   endTime: string,
   filterBy: "engine_id" | "tool_id" = "engine_id",
 ): Promise<{ timeSeries?: TimeSeries[] }> => {
-  const safeId = resourceId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const safeId = escapeLoggingQuotedValue(resourceId);
   let filter = "";
   if (filterBy === "engine_id") {
     filter = `metric.type="discoveryengine.googleapis.com/tool_total_latencies" AND resource.labels.engine_id="${safeId}"`;
   } else {
     filter = `metric.type="discoveryengine.googleapis.com/tool_total_latencies" AND resource.labels.tool_id=has_substring("${safeId}")`;
   }
-  const url = `https://monitoring.googleapis.com/v3/projects/${config.projectId}/timeSeries?filter=${encodeURIComponent(filter)}&interval.startTime=${encodeURIComponent(startTime)}&interval.endTime=${encodeURIComponent(endTime)}&aggregation.perSeriesAligner=ALIGN_DELTA&aggregation.alignmentPeriod=3600s`;
 
-  return gapiRequest<{ timeSeries?: TimeSeries[] }>(url, "GET", config.projectId);
+  const durationMs = Date.parse(endTime) - Date.parse(startTime);
+  const alignmentPeriod =
+    Number.isFinite(durationMs) && durationMs > SEVEN_DAYS_MS ? "21600s" : "3600s";
+
+  const baseUrl = `https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(config.projectId)}/timeSeries`;
+  const allTimeSeries: TimeSeries[] = [];
+  let pageToken: string | undefined;
+  let pageCount = 0;
+
+  do {
+    const params = new URLSearchParams({
+      filter,
+      "interval.startTime": startTime,
+      "interval.endTime": endTime,
+      "aggregation.perSeriesAligner": "ALIGN_DELTA",
+      "aggregation.alignmentPeriod": alignmentPeriod,
+    });
+    if (pageToken) {
+      params.set("pageToken", pageToken);
+    }
+
+    const res = await gapiRequest<{ timeSeries?: TimeSeries[]; nextPageToken?: string }>(
+      `${baseUrl}?${params.toString()}`,
+      "GET",
+      config.projectId,
+    );
+    if (Array.isArray(res?.timeSeries)) {
+      allTimeSeries.push(...res.timeSeries);
+    }
+    pageToken = res?.nextPageToken;
+    pageCount++;
+  } while (pageToken && pageCount < MAX_MONITORING_PAGES);
+
+  return { timeSeries: allTimeSeries };
 };
 
 export const getCloudMonitoringMetrics = async (
@@ -267,15 +368,34 @@ export const getCloudMonitoringMetrics = async (
   aligner: string = "ALIGN_SUM",
   alignmentPeriod: string = "86400s",
 ): Promise<{ timeSeries?: TimeSeries[] }> => {
-  const url = `https://monitoring.googleapis.com/v3/projects/${projectId}/timeSeries`;
+  const baseUrl = `https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(projectId)}/timeSeries`;
+  const allTimeSeries: TimeSeries[] = [];
+  let pageToken: string | undefined;
+  let pageCount = 0;
 
-  const params = new URLSearchParams({
-    filter: metricFilter,
-    "interval.startTime": startTime,
-    "interval.endTime": endTime,
-    "aggregation.perSeriesAligner": aligner,
-    "aggregation.alignmentPeriod": alignmentPeriod,
-  });
+  do {
+    const params = new URLSearchParams({
+      filter: metricFilter,
+      "interval.startTime": startTime,
+      "interval.endTime": endTime,
+      "aggregation.perSeriesAligner": aligner,
+      "aggregation.alignmentPeriod": alignmentPeriod,
+    });
+    if (pageToken) {
+      params.set("pageToken", pageToken);
+    }
 
-  return gapiRequest<{ timeSeries?: TimeSeries[] }>(`${url}?${params.toString()}`, "GET", projectId);
+    const res = await gapiRequest<{ timeSeries?: TimeSeries[]; nextPageToken?: string }>(
+      `${baseUrl}?${params.toString()}`,
+      "GET",
+      projectId,
+    );
+    if (Array.isArray(res?.timeSeries)) {
+      allTimeSeries.push(...res.timeSeries);
+    }
+    pageToken = res?.nextPageToken;
+    pageCount++;
+  } while (pageToken && pageCount < MAX_MONITORING_PAGES);
+
+  return { timeSeries: allTimeSeries };
 };

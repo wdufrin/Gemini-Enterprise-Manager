@@ -82,6 +82,21 @@ interface ObservabilityDashboardMetrics {
     queries: Record<string, string>;
 }
 
+function parseBigQuerySinkDestination(destination?: string): { sinkProjectId?: string; datasetId?: string } {
+    if (!destination) return {};
+    const match = destination.match(/^bigquery\.googleapis\.com\/projects\/([^/]+)\/datasets\/([^/?#]+)/);
+    if (match) {
+        return { sinkProjectId: match[1], datasetId: match[2] };
+    }
+    const parts = destination.split('/').filter(Boolean);
+    return { datasetId: parts.pop() };
+}
+
+function safeParseInt(val: unknown): number {
+    const parsed = parseInt(String(val ?? ''), 10);
+    return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, projectId: propProjectId, config }) => {
     const projectNumber = propProjectNumber || config?.projectId || '';
     const projectId = propProjectId || config?.projectId || projectNumber;
@@ -176,11 +191,19 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
     }, [bqSinks]);
 
     const activeSink = (selectedSinkName ? bqSinks.find(s => s.name === selectedSinkName) : null) || preferredSink;
-    const datasetId = activeSink ? activeSink.destination.split('/').pop() : undefined;
+    const { sinkProjectId, datasetId } = useMemo(
+        () => parseBigQuerySinkDestination(activeSink?.destination),
+        [activeSink?.destination]
+    );
+    const effectiveProjectId = sinkProjectId || projectId || projectNumber;
 
-    // 2. Fetch BigQuery tables (only when projectNumber or active dataset changes)
+    // 2. Fetch BigQuery tables (only when target BigQuery project or active dataset changes)
     useEffect(() => {
-        if (!projectNumber || !datasetId) {
+        setAccelerationWatermark(null);
+        setAccelerationError(null);
+        setAccelerationLastInserted(null);
+        setAccelerationWindowStart(null);
+        if (!effectiveProjectId || !datasetId) {
             setTables([]);
             queryCache.current.clear();
             return;
@@ -190,7 +213,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         let isCurrent = true;
         const fetchTables = async () => {
             try {
-                const tablesResponse = await listBigQueryTables(projectId || projectNumber, datasetId);
+                const tablesResponse = await listBigQueryTables(effectiveProjectId, datasetId);
                 if (isCurrent) {
                     setTables(tablesResponse.tables || []);
                 }
@@ -205,9 +228,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         return () => {
             isCurrent = false;
         };
-    }, [projectNumber, projectId, datasetId]);
-
-    const effectiveProjectId = projectId || projectNumber;
+    }, [effectiveProjectId, datasetId]);
 
     // 3. Query Dashboard Metrics (optimized query with subquery JSON serialization & in-memory caching)
     useEffect(() => {
@@ -232,11 +253,11 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
             setError(null);
             try {
                 const suffixDate = new Date();
-                suffixDate.setDate(suffixDate.getDate() - timeRange);
+                suffixDate.setUTCDate(suffixDate.getUTCDate() - timeRange);
                 const suffixStart = suffixDate.toISOString().slice(0, 10).replace(/-/g, '');
                 
                 const startTime = new Date();
-                startTime.setDate(startTime.getDate() - timeRange);
+                startTime.setUTCDate(startTime.getUTCDate() - timeRange);
                 const startTimeStr = startTime.toISOString();
 
                 // Accelerated read (when enabled and non-empty): activity comes ONLY from the small
@@ -618,14 +639,14 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                         const val5 = row.f?.[6]?.v;
 
                         if (type === 'summary') {
-                            dashboardData.totalRequests = parseInt(label, 10);
-                            dashboardData.totalSessions = parseInt(val1, 10);
-                            dashboardData.uniqueUsers = parseInt(val2, 10);
+                            dashboardData.totalRequests = safeParseInt(label);
+                            dashboardData.totalSessions = safeParseInt(val1);
+                            dashboardData.uniqueUsers = safeParseInt(val2);
                             if (val3 != null && val3 !== '' && !Number.isNaN(Number(val3))) {
-                                dashboardData.p50LatencyMs = parseInt(String(val3), 10);
+                                dashboardData.p50LatencyMs = safeParseInt(val3);
                             }
                             if (val4 != null && val4 !== '' && !Number.isNaN(Number(val4))) {
-                                dashboardData.p95LatencyMs = parseInt(String(val4), 10);
+                                dashboardData.p95LatencyMs = safeParseInt(val4);
                             }
                         } else if (type === 'volume') {
                             let displayTime = label;
@@ -637,14 +658,14 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                             rawVolumePoints.push({
                                 sortKey: label,
                                 time: displayTime,
-                                requests: parseInt(val1, 10),
+                                requests: safeParseInt(val1),
                                 errors: 0
                             });
                         } else if (type === 'latency_daily') {
                             if (/^\d{4}-\d{2}-\d{2}$/.test(label)) {
-                                const parsedP50 = val1 !== '' && !Number.isNaN(Number(val1)) ? parseInt(val1, 10) : null;
-                                const parsedP95 = val2 !== '' && !Number.isNaN(Number(val2)) ? parseInt(val2, 10) : null;
-                                const parsedCount = val3 != null && val3 !== '' && !Number.isNaN(Number(val3)) ? parseInt(String(val3), 10) : 0;
+                                const parsedP50 = val1 !== '' && !Number.isNaN(Number(val1)) ? safeParseInt(val1) : null;
+                                const parsedP95 = val2 !== '' && !Number.isNaN(Number(val2)) ? safeParseInt(val2) : null;
+                                const parsedCount = val3 != null && val3 !== '' && !Number.isNaN(Number(val3)) ? safeParseInt(val3) : 0;
                                 if (parsedP50 !== null || parsedP95 !== null) {
                                     latencyByDay.set(label, {
                                         p50: parsedP50,
@@ -654,13 +675,13 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                                 }
                             }
                         } else if (type === 'agent') {
-                            const avgLat = val3 != null && val3 !== '' && !Number.isNaN(Number(val3)) ? parseInt(String(val3), 10) : undefined;
-                            const p50Lat = val4 != null && val4 !== '' && !Number.isNaN(Number(val4)) ? parseInt(String(val4), 10) : undefined;
-                            const p95Lat = val5 != null && val5 !== '' && !Number.isNaN(Number(val5)) ? parseInt(String(val5), 10) : undefined;
+                            const avgLat = val3 != null && val3 !== '' && !Number.isNaN(Number(val3)) ? safeParseInt(val3) : undefined;
+                            const p50Lat = val4 != null && val4 !== '' && !Number.isNaN(Number(val4)) ? safeParseInt(val4) : undefined;
+                            const p95Lat = val5 != null && val5 !== '' && !Number.isNaN(Number(val5)) ? safeParseInt(val5) : undefined;
                             dashboardData.agentData.push({
                                 name: label,
                                 id: val2,
-                                count: parseInt(val1, 10),
+                                count: safeParseInt(val1),
                                 ...(avgLat !== undefined ? { avgLatency: avgLat } : {}),
                                 ...(p50Lat !== undefined ? { p50: p50Lat } : {}),
                                 ...(p95Lat !== undefined ? { p95: p95Lat } : {})
@@ -688,11 +709,13 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                         };
                     });
 
-                    // Build daily spine spanning the selected timeRange duration without fabricating points or coercing missing days to 0
+                    // Build daily spine spanning the selected timeRange duration without fabricating points or coercing missing days to 0.
+                    // For rolling 24h (timeRange === 1), preserve both UTC calendar days spanned by the window.
                     if (latencyByDay.size > 0) {
+                        const spanDays = timeRange === 1 ? 2 : Math.max(1, timeRange);
                         const spineDates = new Set<string>();
                         const anchorNow = new Date();
-                        for (let i = Math.max(1, timeRange) - 1; i >= 0; i--) {
+                        for (let i = spanDays - 1; i >= 0; i--) {
                             const d = new Date(anchorNow);
                             d.setUTCDate(d.getUTCDate() - i);
                             spineDates.add(d.toISOString().slice(0, 10));
@@ -702,7 +725,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                         }
                         const orderedDays = Array.from(spineDates)
                             .sort((a, b) => a.localeCompare(b))
-                            .slice(-Math.max(1, timeRange));
+                            .slice(-spanDays);
                         dashboardData.latencyData = orderedDays.map((isoDay) => {
                             const match = latencyByDay.get(isoDay);
                             return {
@@ -734,17 +757,17 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
     }, [effectiveProjectId, datasetId, timeRange, tables, accelerationVersion]);
 
     const refreshTables = useCallback(async () => {
-        if ((!projectId && !projectNumber) || !datasetId) return;
+        if (!effectiveProjectId || !datasetId) return;
         try {
             queryCache.current.clear();
-            const tablesResponse = await listBigQueryTables(projectId || projectNumber, datasetId);
+            const tablesResponse = await listBigQueryTables(effectiveProjectId, datasetId);
             setTables(tablesResponse.tables || []);
             toast.success('BigQuery tables refreshed successfully.');
         } catch (e) {
             console.error('Failed to refresh tables:', e);
             toast.error(`Failed to refresh BigQuery tables: ${toErrorMessage(e)}`);
         }
-    }, [projectId, projectNumber, datasetId, toast]);
+    }, [effectiveProjectId, datasetId, toast]);
 
     const isAccelerationEnabled = useMemo(
         () => tables.some((t: BigQueryTable) => t.tableReference?.tableId === ACCELERATION_TABLE_ID),
@@ -904,7 +927,8 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                                             {bqSinks.map(sink => {
                                                 const isActive = activeSink && sink.name === activeSink.name;
-                                                const sinkDataset = sink.destination.split('/').pop();
+                                                const { sinkProjectId: cardProjectId, datasetId: sinkDataset } =
+                                                    parseBigQuerySinkDestination(sink.destination);
                                                 const hasCore4 = Boolean(
                                                     sink.filter &&
                                                     sink.filter.includes('gen_ai') &&
@@ -969,7 +993,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                                                                     )}
                                                                 </div>
                                                                 <p className="text-xs text-gray-400">
-                                                                    Dataset: <code className="text-green-400 font-mono font-medium">{sinkDataset}</code>
+                                                                    Dataset: <code className="text-green-400 font-mono font-medium">{cardProjectId && cardProjectId !== (projectId || projectNumber) ? `${cardProjectId}.${sinkDataset}` : sinkDataset}</code>
                                                                 </p>
                                                             </div>
                                                             <div className="shrink-0 pt-0.5">
@@ -1053,12 +1077,12 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                     )}
                 </div>
 
-            {/* Compact Telemetry Coverage Callout */}
+            {/* Compact Telemetry Governance Callout */}
             {activeDashboardTab !== 'policy' && (
                 <div className="px-3.5 py-2.5 rounded-xl border border-gray-800 bg-gray-900/60 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 text-xs min-w-0">
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-700/60 font-semibold shrink-0">
-                            Coverage: ~65% App / ~35% Agent OTel
+                            Telemetry Governance
                         </span>
                         <span className="text-gray-400 truncate">
                             Per-agent prompt &amp; tool traces require OpenTelemetry policy enablement.
@@ -1101,7 +1125,10 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                                     id="observability-time-range"
                                     aria-label="Observability Time Range"
                                     value={timeRange}
-                                    onChange={(e) => setTimeRange(parseInt(e.target.value, 10))}
+                                    onChange={(e) => {
+                                        const parsed = parseInt(e.target.value, 10);
+                                        if (!Number.isNaN(parsed) && parsed > 0) setTimeRange(parsed);
+                                    }}
                                     className="text-xs bg-gray-800 text-white border border-gray-700 rounded-lg px-2.5 h-9 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
                                 >
                                     <option value={1}>1 Day</option>
@@ -1125,6 +1152,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                         )}
                         <ObservabilityDashboard
                             datasetId={datasetId}
+                            isAccelerated={isAccelerationEnabled && accelerationWatermark !== null}
                             customData={dashboardData}
                             timeRange={timeRange}
                             setTimeRange={setTimeRange}
@@ -1133,7 +1161,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                     </div>
                 ) : activeDashboardTab === 'operational' ? (
                     <OperationalAnalyticsDashboard
-                        projectId={projectId}
+                        projectId={effectiveProjectId}
                         projectNumber={projectNumber}
                         datasetId={datasetId}
                         tables={tables}

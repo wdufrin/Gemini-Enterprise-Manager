@@ -631,5 +631,144 @@ describe('useOperationalDashboardState hook', () => {
         expect(allLogsDdl).toContain('PARTITION BY insert_id, timestamp');
         expect(allLogsDdl).toContain("WHERE log_name LIKE '%gemini_enterprise_user_activity%'");
     });
+
+    it('rejects failed DROP VIEW payloads with embedded BigQuery error and never aliases v_user_connector_usage_30d to drop v_user_connector_usage', async () => {
+        const connectorTables = [
+            { tableReference: { datasetId: 'test_dataset', tableId: 'v_user_connector_usage' } },
+        ];
+        vi.mocked(apiService.runBigQueryQuery).mockImplementation(async (_proj: string, sql: string) => {
+            if (sql.includes('DROP VIEW')) {
+                return { error: { code: 403, message: 'Access Denied: bigquery.tables.delete required' } };
+            }
+            return { jobComplete: true, rows: [] };
+        });
+
+        const { result } = renderHook(() =>
+            useOperationalDashboardState({
+                projectId: 'test-project',
+                projectNumber: '123456',
+                datasetId: 'test_dataset',
+                tables: connectorTables,
+            })
+        );
+
+        await waitFor(() => {
+            expect(result.current.liveDataLoading).toBe(false);
+        });
+
+        // v_user_connector_usage_30d must NOT be treated as installed via v_user_connector_usage alias
+        expect(result.current.installedViews.has('v_user_connector_usage')).toBe(true);
+        expect(result.current.installedViews.has('v_user_connector_usage_30d')).toBe(false);
+
+        // Attempting to drop must fail cleanly when BigQuery returns an embedded error payload
+        await act(async () => {
+            await result.current.handleDropView('v_user_connector_usage');
+        });
+
+        expect(result.current.installedViews.has('v_user_connector_usage')).toBe(true);
+        expect(result.current.actionMessage?.type).toBe('error');
+        expect(result.current.actionMessage?.text).toContain('bigquery.tables.delete required');
+    });
+
+    it('preserves ?tab=operational when returning to overview via handleViewChange', async () => {
+        window.location.hash = '#/observability?tab=operational&view=v_admin_feedback_review';
+        const { result } = renderHook(() =>
+            useOperationalDashboardState({
+                projectId: 'test-project',
+                projectNumber: '123456',
+                datasetId: 'test_dataset',
+                tables: MOCK_TABLES,
+            })
+        );
+
+        expect(result.current.activeViewId).toBe('v_admin_feedback_review');
+
+        act(() => {
+            result.current.handleViewChange('overview');
+        });
+
+        expect(result.current.activeViewId).toBe('overview');
+        expect(window.location.hash).toBe('#/observability?tab=operational');
+
+        await waitFor(() => {
+            expect(result.current.liveDataLoading).toBe(false);
+        });
+    });
+
+    it('computes fleet-level APPROX_QUANTILES, uncapped totals, multi-tool UNNEST counts, and case-insensitive feedback COUNTIF', async () => {
+        const allViewTables = [
+            'v_gemini_genai_telemetry',
+            'v_user_connector_usage_30d',
+            'v_agent_feedback',
+        ].map((tableId) => ({ tableReference: { datasetId: 'test_dataset', tableId } }));
+
+        const executedSqls: string[] = [];
+        vi.mocked(apiService.runBigQueryQuery).mockImplementation(async (_proj: string, sql: string) => {
+            executedSqls.push(sql);
+            if (sql.includes('v_gemini_genai_telemetry') && sql.includes('__FLEET__')) {
+                return {
+                    jobComplete: true,
+                    rows: [
+                        { f: [{ v: 'agent' }, { v: 'AgentA' }, { v: '1000' }, { v: '200' }, { v: '10' }, { v: '300' }, { v: '1200' }, { v: '2400' }, { v: '10' }] },
+                        { f: [{ v: 'fleet' }, { v: '__FLEET__' }, { v: '50000' }, { v: '10000' }, { v: '500' }, { v: '410' }, { v: '1850' }, { v: '4900' }, { v: '480' }] },
+                    ],
+                };
+            }
+            if (sql.includes('UNNEST(SPLIT(tool_calls')) {
+                return {
+                    jobComplete: true,
+                    rows: [
+                        { f: [{ v: 'tool' }, { v: 'sharepoint_search' }, { v: '120' }] },
+                        { f: [{ v: 'total' }, { v: '__TOTAL__' }, { v: '345' }] },
+                    ],
+                };
+            }
+            if (sql.includes('v_user_connector_usage_30d') && sql.includes('__SUMMARY__')) {
+                return {
+                    jobComplete: true,
+                    rows: [
+                        { f: [{ v: 'connector' }, { v: 'SharePoint' }, { v: '200' }, { v: '0' }] },
+                        { f: [{ v: 'summary' }, { v: '__SUMMARY__' }, { v: '1500' }, { v: '62' }] },
+                    ],
+                };
+            }
+            if (sql.includes('v_user_connector_usage_30d') && sql.includes('__USERS__')) {
+                return {
+                    jobComplete: true,
+                    rows: [
+                        { f: [{ v: 'user' }, { v: 'alice@example.com' }, { v: '200' }] },
+                        { f: [{ v: 'summary' }, { v: '__USERS__' }, { v: '27' }] },
+                    ],
+                };
+            }
+            return { jobComplete: true, rows: [] };
+        });
+
+        const { result } = renderHook(() =>
+            useOperationalDashboardState({
+                projectId: 'test-project',
+                projectNumber: '123456',
+                datasetId: 'test_dataset',
+                tables: allViewTables,
+            })
+        );
+
+        await waitFor(() => {
+            expect(result.current.liveDataLoading).toBe(false);
+        });
+
+        // Uncapped fleet telemetry KPIs override LIMIT 50 / LIMIT 6 sums
+        expect(result.current.totalTelemetry).toBe(500);
+        expect(result.current.tokensTrackedStr).toBe('60.0K');
+        expect(result.current.liveData.telemetrySummary?.p50LatencyMs).toBe(1850);
+        expect(result.current.liveData.telemetrySummary?.p95LatencyMs).toBe(4900);
+        expect(result.current.liveData.telemetrySummary?.totalToolCalls).toBe(345);
+        expect(result.current.activeConnectorsCount).toBe(62);
+        expect(result.current.liveData.connectorSummary?.uniqueUsers).toBe(27);
+
+        // Verify case-insensitive feedback COUNTIF SQL
+        const feedbackSql = executedSqls.find((s) => s.includes('v_agent_feedback'));
+        expect(feedbackSql).toContain("UPPER(CAST(feedback AS STRING)) IN ('LIKE', 'THUMBS_UP', 'POSITIVE', 'UP')");
+    });
 });
 

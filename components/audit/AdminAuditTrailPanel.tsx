@@ -29,6 +29,15 @@ export interface AdminAuditTrailPanelProps {
   projectId: string;
 }
 
+export function formatAuditTimestampUtc(raw?: string): string {
+  if (!raw) return 'N/A';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return raw;
+  }
+  return parsed.toISOString().replace('T', ' ').slice(0, 19);
+}
+
 export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ projectId }) => {
   const [targetProject, setTargetProject] = useState<string>(projectId || '');
   const [timeWindow, setTimeWindow] = useState<AuditTimeWindow>('7d');
@@ -48,6 +57,7 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
   const [showFilterPreview, setShowFilterPreview] = useState<boolean>(false);
   const [syncedGlobalProject, setSyncedGlobalProject] = useState<string>(projectId || '');
   const prevProjectIdRef = useRef<string>(projectId || '');
+  const requestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     const nextProj = projectId || '';
@@ -74,6 +84,8 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
         return;
       }
 
+      const seq = ++requestSeqRef.current;
+
       if (pageToken) {
         setIsLoadingMore(true);
       } else {
@@ -93,6 +105,8 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
           pageToken,
         });
 
+        if (requestSeqRef.current !== seq) return;
+
         setExecutedFilter(result.executedFilter);
         setNextPageToken(result.nextPageToken);
         if (pageToken) {
@@ -101,14 +115,17 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
           setEntries(result.entries);
         }
       } catch (err: unknown) {
+        if (requestSeqRef.current !== seq) return;
         setError(err);
         if (!pageToken) {
           setEntries([]);
           setNextPageToken(undefined);
         }
       } finally {
-        setIsLoading(false);
-        setIsLoadingMore(false);
+        if (requestSeqRef.current === seq) {
+          setIsLoading(false);
+          setIsLoadingMore(false);
+        }
       }
     },
     [targetProject, timeWindow, serviceFilter, principalFilter, methodFilter, searchQuery]
@@ -144,8 +161,8 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
       setCopiedId(id);
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
-    } catch {
-      // Ignore clipboard permission failure
+    } catch (err: unknown) {
+      console.warn('Could not copy audit entry protoPayload JSON to clipboard:', err);
     }
   };
 
@@ -435,9 +452,7 @@ export const AdminAuditTrailPanel: React.FC<AdminAuditTrailPanelProps> = ({ proj
                         className="hover:bg-gray-700/40 transition-colors cursor-pointer"
                       >
                         <td className="py-3 px-4 font-mono text-[11px] text-gray-300 whitespace-nowrap">
-                          {entry.timestamp
-                            ? new Date(entry.timestamp).toISOString().replace('T', ' ').slice(0, 19)
-                            : 'N/A'}
+                          {formatAuditTimestampUtc(entry.timestamp)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span

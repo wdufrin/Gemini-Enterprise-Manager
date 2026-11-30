@@ -71,6 +71,7 @@ export const AgentObservabilityPolicyModal: React.FC<Props> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<TabType>('coverage');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   // Option 2 Sweep state
   const [engines, setEngines] = useState<AppEngine[]>([]);
@@ -93,10 +94,18 @@ export const AgentObservabilityPolicyModal: React.FC<Props> = ({
     preventClose: isSweeping,
   });
 
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
+  const handleCopy = async (text: string, key: string) => {
+    setCopyError(null);
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        throw new Error('Clipboard API is unavailable in this browser context.');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch (err: unknown) {
+      setCopyError(`Could not copy to clipboard: ${toErrorMessage(err)}`);
+    }
   };
 
   // Fetch engines when Option 2 is opened or location changes
@@ -234,25 +243,32 @@ export const AgentObservabilityPolicyModal: React.FC<Props> = ({
       const result = await api.bulkEnforceAgentsObservability(agents, config, targetObsConfig);
       setSweepResult(result);
 
-      // Refresh agents to reflect changes
-      const res = await api.listResources('agents', config);
-      const baseAgents = res.agents || [];
-      let enrichFailureCount = 0;
-      const enriched = await Promise.all(
-        baseAgents.map(async (a) => {
-          try {
-            return await api.getAgent(a.name, config);
-          } catch (enrichErr) {
-            enrichFailureCount++;
-            console.warn(`Failed to refresh agent ${a.name} after sweep:`, enrichErr);
-            return a;
-          }
-        }),
-      );
-      setAgents(enriched);
-      if (enrichFailureCount > 0) {
+      // Refresh agents to reflect changes; isolate refresh errors from sweep execution outcome
+      try {
+        const res = await api.listResources('agents', config);
+        const baseAgents = res.agents || [];
+        let enrichFailureCount = 0;
+        const enriched = await Promise.all(
+          baseAgents.map(async (a) => {
+            try {
+              return await api.getAgent(a.name, config);
+            } catch (enrichErr) {
+              enrichFailureCount++;
+              console.warn(`Failed to refresh agent ${a.name} after sweep:`, enrichErr);
+              return a;
+            }
+          }),
+        );
+        setAgents(enriched);
+        if (enrichFailureCount > 0) {
+          setErrorMessage(
+            `Warning: Sweep completed, but could not refresh observability details for ${enrichFailureCount} agent(s).`,
+          );
+        }
+      } catch (refreshErr: unknown) {
+        console.warn('Failed to refresh agent list after observability sweep:', refreshErr);
         setErrorMessage(
-          `Warning: Could not refresh observability details for ${enrichFailureCount} agent(s) after sweep.`,
+          `Sweep completed, but refreshing the agent list failed: ${toErrorMessage(refreshErr)}`,
         );
       }
     } catch (err) {
@@ -407,11 +423,22 @@ google-auth==2.*
 requests==2.*
 `;
 
+  const pythonMergedFields = [
+    `        **existing_obs,`,
+    `        "observabilityEnabled": True,`,
+    `        "sensitiveLoggingEnabled": ${includeSensitive ? 'True' : 'False'},`,
+    ...(userPrincipalLoggingEnabled ? [`        "userPrincipalLoggingEnabled": True,`] : []),
+    ...(trimmedArtifactBucket && !validateArtifactGcsBucket(trimmedArtifactBucket)
+      ? [`        "artifactGcsBucket": ${JSON.stringify(trimmedArtifactBucket)},`]
+      : []),
+  ].join('\n');
+
   // Python Cloud Function Snippet
   const pythonSnippet = `"""
 main.py - Cloud Function (Gen 2, Python 3.12)
 Listens for Eventarc Cloud Audit Log CreateAgent events and immediately PATCHes
-the agent's observabilityConfig to enable OpenTelemetry and prompt logging.
+the agent's observabilityConfig to enable OpenTelemetry and prompt logging
+without clobbering existing observability fields.
 """
 import functions_framework
 import logging
@@ -424,9 +451,13 @@ REQUEST_TIMEOUT_SECONDS = 30
 
 @functions_framework.cloud_event
 def on_agent_created(cloud_event):
-    data = cloud_event.data
-    proto_payload = data.get("protoPayload", {})
-    resource_name = proto_payload.get("resourceName", "")
+    data = cloud_event.data or {}
+    proto_payload = data.get("protoPayload", {}) or {}
+    response_payload = proto_payload.get("response") or {}
+    resource_name = (
+        (response_payload.get("name") if isinstance(response_payload, dict) else "")
+        or proto_payload.get("resourceName", "")
+    )
 
     logging.info(f"Received CreateAgent event for resource: {resource_name}")
     if not resource_name or "/agents/" not in resource_name:
@@ -443,7 +474,8 @@ def on_agent_created(cloud_event):
             location = parts[idx + 1]
 
     base_url = "https://discoveryengine.googleapis.com" if location == "global" else f"https://{location}-discoveryengine.googleapis.com"
-    url = f"{base_url}/v1alpha/{resource_name}?updateMask=observabilityConfig"
+    get_url = f"{base_url}/v1alpha/{resource_name}"
+    patch_url = f"{get_url}?updateMask=observabilityConfig"
 
     # Acquire GCP OAuth2 credentials
     credentials, _ = google.auth.default(
@@ -452,28 +484,46 @@ def on_agent_created(cloud_event):
     auth_req = google.auth.transport.requests.Request()
     credentials.refresh(auth_req)
     token = credentials.token
-
-    payload = {
-        "observabilityConfig": {
-            "observabilityEnabled": True,
-            "sensitiveLoggingEnabled": ${includeSensitive ? 'True' : 'False'}${userPrincipalLoggingEnabled ? ',\n            "userPrincipalLoggingEnabled": True' : ''}${trimmedArtifactBucket && !validateArtifactGcsBucket(trimmedArtifactBucket) ? `,\n            "artifactGcsBucket": ${JSON.stringify(trimmedArtifactBucket)}` : ''}
-        }
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
     }
 
+    # GET existing observabilityConfig before PATCH so fields like artifactGcsBucket
+    # and userPrincipalLoggingEnabled are preserved rather than clobbered.
+    existing_obs = {}
+    get_resp = requests.get(get_url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+    if 400 <= get_resp.status_code < 500:
+        logging.error(
+            f"Permanent client error ({get_resp.status_code}) reading {resource_name}; skipping retry: {get_resp.text}"
+        )
+        return
+    get_resp.raise_for_status()
+    existing_agent = get_resp.json() or {}
+    if isinstance(existing_agent.get("observabilityConfig"), dict):
+        existing_obs = dict(existing_agent["observabilityConfig"])
+
+    merged_obs = {
+${pythonMergedFields}
+    }
+    payload = {"observabilityConfig": merged_obs}
+
     resp = requests.patch(
-        url,
+        patch_url,
         json=payload,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
+        headers=headers,
         timeout=REQUEST_TIMEOUT_SECONDS,
     )
+    if 400 <= resp.status_code < 500:
+        logging.error(
+            f"Permanent client error ({resp.status_code}) patching {resource_name}; skipping retry: {resp.text}"
+        )
+        return
     try:
         resp.raise_for_status()
         logging.info(f"Successfully enabled observability on {resource_name}: {resp.status_code}")
     except requests.HTTPError:
-        logging.error(f"Failed to patch observability on {resource_name}: {resp.status_code} - {resp.text}")
+        logging.error(f"Transient error patching observability on {resource_name}: {resp.status_code} - {resp.text}")
         raise
 `;
 
@@ -739,6 +789,11 @@ def on_agent_created(cloud_event):
             </div>
 
             {/* Copyable Terraform Code */}
+            {copyError && (
+              <div role="alert" className="p-3 bg-red-950/40 border border-red-800/80 rounded-lg text-xs text-red-300">
+                {copyError}
+              </div>
+            )}
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2">

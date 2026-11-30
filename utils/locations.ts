@@ -25,6 +25,10 @@ export interface GeminiEnterpriseLocationSpec {
   supportsNotebook: boolean;
   /** Whether allowlist enrollment is required for in-country DRZ provisioning. */
   requiresAllowlist: boolean;
+  /** Canonical BigQuery dataset location preserving Data Residency (DRZ) boundaries. */
+  bigqueryLocation: string;
+  /** Canonical Cloud Functions / Cloud Run region preserving Data Residency (DRZ) boundaries. */
+  cloudFunctionsRegion: string;
   /** Recommended Cloud Agent Gateway regional location when binding egress gateways. */
   agentGatewayRegion?: string;
 }
@@ -41,6 +45,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'MULTI_REGION',
     supportsNotebook: true,
     requiresAllowlist: false,
+    bigqueryLocation: 'US',
+    cloudFunctionsRegion: 'us-central1',
     agentGatewayRegion: 'us-central1',
   },
   {
@@ -50,6 +56,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'MULTI_REGION',
     supportsNotebook: true,
     requiresAllowlist: false,
+    bigqueryLocation: 'US',
+    cloudFunctionsRegion: 'us-central1',
     agentGatewayRegion: 'us-central1',
   },
   {
@@ -59,6 +67,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'MULTI_REGION',
     supportsNotebook: true,
     requiresAllowlist: false,
+    bigqueryLocation: 'EU',
+    cloudFunctionsRegion: 'europe-west1',
     agentGatewayRegion: 'europe-west1',
   },
   {
@@ -68,6 +78,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'northamerica-northeast1',
+    cloudFunctionsRegion: 'northamerica-northeast1',
   },
   {
     id: 'br',
@@ -76,6 +88,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: false,
     requiresAllowlist: true,
+    bigqueryLocation: 'southamerica-east1',
+    cloudFunctionsRegion: 'southamerica-east1',
   },
   {
     id: 'europe-west2',
@@ -84,6 +98,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'europe-west2',
+    cloudFunctionsRegion: 'europe-west2',
   },
   {
     id: 'asia-northeast1',
@@ -92,6 +108,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'asia-northeast1',
+    cloudFunctionsRegion: 'asia-northeast1',
     agentGatewayRegion: 'asia-northeast1',
   },
   {
@@ -101,6 +119,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'asia-southeast1',
+    cloudFunctionsRegion: 'asia-southeast1',
   },
   {
     id: 'in',
@@ -109,6 +129,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'asia-south1',
+    cloudFunctionsRegion: 'asia-south1',
   },
   {
     id: 'au',
@@ -117,6 +139,8 @@ export const GEMINI_ENTERPRISE_LOCATIONS: readonly GeminiEnterpriseLocationSpec[
     tier: 'IN_COUNTRY_DRZ',
     supportsNotebook: true,
     requiresAllowlist: true,
+    bigqueryLocation: 'australia-southeast1',
+    cloudFunctionsRegion: 'australia-southeast1',
   },
 ] as const;
 
@@ -124,9 +148,39 @@ export const GEMINI_ENTERPRISE_LOCATION_IDS: string[] = GEMINI_ENTERPRISE_LOCATI
   (loc) => loc.id,
 );
 
+const EXPLICIT_GCP_REGION_REGEX = /^[a-z]+-[a-z]+\d+$/;
+
 export function getLocationSpec(locationId: string): GeminiEnterpriseLocationSpec | undefined {
   const normalized = (locationId || '').trim().toLowerCase();
   return GEMINI_ENTERPRISE_LOCATIONS.find((loc) => loc.id === normalized);
+}
+
+/**
+ * Resolves a Gemini Enterprise app/engine location to its canonical DRZ-compliant BigQuery
+ * dataset location (e.g. `europe-west2` -> `europe-west2`, `ca` -> `northamerica-northeast1`,
+ * `eu` -> `EU`, `global`/`us` -> `US`).
+ */
+export function resolveBigQueryLocation(appLocation?: string): string {
+  const normalized = (appLocation || '').trim().toLowerCase();
+  if (!normalized) return 'US';
+  const spec = getLocationSpec(normalized);
+  if (spec) return spec.bigqueryLocation;
+  if (EXPLICIT_GCP_REGION_REGEX.test(normalized)) return normalized;
+  return 'US';
+}
+
+/**
+ * Resolves a Gemini Enterprise app/engine location to its canonical DRZ-compliant Cloud Functions
+ * / Cloud Run region (e.g. `europe-west2` -> `europe-west2`, `ca` -> `northamerica-northeast1`,
+ * `eu` -> `europe-west1`, `global`/`us` -> `us-central1`).
+ */
+export function resolveCloudFunctionsRegion(appLocation?: string): string {
+  const normalized = (appLocation || '').trim().toLowerCase();
+  if (!normalized) return 'us-central1';
+  const spec = getLocationSpec(normalized);
+  if (spec) return spec.cloudFunctionsRegion;
+  if (EXPLICIT_GCP_REGION_REGEX.test(normalized)) return normalized;
+  return 'us-central1';
 }
 
 /**
@@ -142,7 +196,6 @@ export const MODEL_SUPPORTED_REGIONS: Record<string, readonly string[]> = {
   'gemini-4-argon': ['global', 'us', 'eu'],
   'gemini-3.8-flash': ['global', 'us', 'eu', 'ca', 'asia-northeast1', 'europe-west2', 'sg'],
   'gemini-3.7-flash': ['global', 'us', 'eu'],
-  'gemini-3.6-flash': ['global', 'us', 'eu'],
   'gemini-3.5-flash': ['global', 'us', 'eu', 'br', 'ca', 'in', 'sg', 'asia-northeast1', 'europe-west2'],
   'gemini-3.1-pro-preview': ['global', 'us'],
   'gemini-2.5-pro': ['global', 'us', 'eu'],

@@ -3,8 +3,24 @@ import { AppEngine, Config } from '../../types';
 import * as api from '../../services/apiService';
 import { BigQueryDataset, BigQueryAccessEntry } from '../../services/api/bigquery';
 import { toErrorMessage } from '../../utils/errors';
+import { resolveBigQueryLocation } from '../../utils/locations';
 import { useModalA11y } from '../../hooks/useModalA11y';
 import InfoTooltip from '../InfoTooltip';
+
+/**
+ * Project-number-safe Cloud Logging sink filter matching both Discovery Engine user activity
+ * logs and GenAI OpenTelemetry log streams (works identically whether the project identifier
+ * is a project ID or numeric project number).
+ */
+export const AUDIT_LOG_SINK_FILTER = String.raw`log_id("discoveryengine.googleapis.com/gemini_enterprise_user_activity") OR logName=~"/logs/discoveryengine\\.googleapis\\.com%2Fgen_ai\\."`;
+
+const BIGQUERY_WRITER_ROLES = new Set([
+    'WRITER',
+    'OWNER',
+    'roles/bigquery.dataEditor',
+    'roles/bigquery.dataOwner',
+    'roles/bigquery.admin',
+]);
 
 interface AuditLoggingModalProps {
     isOpen: boolean;
@@ -86,10 +102,13 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
 
     useEffect(() => {
         if (isOpen && step === 4) {
+            let cancelled = false;
             const fetchDatasets = async () => {
                 setIsLoadingDatasets(true);
+                setError(null);
                 try {
                     const res = await api.listBigQueryDatasets(config.projectId);
+                    if (cancelled) return;
                     const items = res.datasets || [];
                     setAvailableDatasets(items);
                     if (items.length > 0) {
@@ -99,12 +118,20 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
                         setIsCreatingNewDataset(true);
                     }
                 } catch (e) {
-                    console.error("Failed to fetch BigQuery datasets", e);
+                    if (cancelled) return;
+                    setAvailableDatasets([]);
+                    setIsCreatingNewDataset(true);
+                    setError(`Failed to fetch BigQuery datasets: ${toErrorMessage(e)}`);
                 } finally {
-                    setIsLoadingDatasets(false);
+                    if (!cancelled) {
+                        setIsLoadingDatasets(false);
+                    }
                 }
             };
             fetchDatasets();
+            return () => {
+                cancelled = true;
+            };
         }
     }, [isOpen, step, config.projectId]);
 
@@ -125,6 +152,7 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
             const hadBucket = Boolean(engine.observabilityConfig?.artifactGcsBucket);
 
             const observabilityConfig: NonNullable<AppEngine['observabilityConfig']> = {
+                ...(engine.observabilityConfig || {}),
                 observabilityEnabled,
                 sensitiveLoggingEnabled,
                 ...(userPrincipalLoggingEnabled || hadPrincipalFlag
@@ -145,20 +173,47 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
             if (observabilityEnabled && enforceOnAgents) {
                 try {
                     const res = await api.listResources('agents', config);
-                    const agentList = res.agents || [];
-                    if (agentList.length > 0) {
+                    const baseAgents = res.agents || [];
+                    if (baseAgents.length > 0) {
+                        let hydrateFailures = 0;
+                        const hydratedAgents = await Promise.all(
+                            baseAgents.map(async (agent) => {
+                                if (typeof api.getAgent !== 'function') return agent;
+                                try {
+                                    return await api.getAgent(agent.name, config);
+                                } catch (hydrateErr) {
+                                    hydrateFailures++;
+                                    console.warn(`Failed to hydrate agent ${agent.name}:`, hydrateErr);
+                                    return agent;
+                                }
+                            }),
+                        );
                         const childObsConfig: NonNullable<AppEngine['observabilityConfig']> = {
                             observabilityEnabled: true,
                             sensitiveLoggingEnabled,
                             ...(userPrincipalLoggingEnabled ? { userPrincipalLoggingEnabled: true } : {}),
                             ...(trimmedBucket ? { artifactGcsBucket: trimmedBucket } : {}),
                         };
-                        const bulkRes = await api.bulkEnforceAgentsObservability(agentList, config, childObsConfig);
+                        const bulkRes = await api.bulkEnforceAgentsObservability(hydratedAgents, config, childObsConfig);
                         agentFeedback = ` Also enforced telemetry on ${bulkRes.updated} child agent(s) (${bulkRes.alreadyCompliant} already compliant).`;
+                        if (hydrateFailures > 0) {
+                            agentFeedback += ` (${hydrateFailures} agent(s) could not be hydrated before enforcement.)`;
+                        }
+                        if (bulkRes.failed > 0) {
+                            const detailLines =
+                                bulkRes.errors && bulkRes.errors.length > 0
+                                    ? `\n${bulkRes.errors.join('\n')}`
+                                    : '';
+                            setError(
+                                `App Engine updated, but telemetry enforcement failed for ${bulkRes.failed} of ${bulkRes.total} child agent(s).${detailLines}`,
+                            );
+                        }
                     }
                 } catch (agentErr) {
                     console.warn("Child agent telemetry enforcement note:", agentErr);
-                    agentFeedback = " (Note: App Engine updated, but could not enforce on child agents.)";
+                    setError(
+                        `App Engine updated, but could not enforce telemetry on child agents: ${toErrorMessage(agentErr)}`,
+                    );
                 }
             }
 
@@ -175,16 +230,10 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
         setError(null);
         setStatus(null);
         try {
-            // Parse location from engine.name
+            // Resolve canonical DRZ-compliant BigQuery dataset location from engine path (or config fallback)
             const locationMatch = engine.name.match(/locations\/([^/]+)/);
-            let location = 'US';
-            if (locationMatch && locationMatch[1]) {
-                const match = locationMatch[1].toLowerCase();
-                if (match.startsWith('us')) location = 'US';
-                else if (match.startsWith('eu')) location = 'EU';
-                else if (match === 'global') location = 'US'; // BigQuery doesn't support global datasets
-                else location = locationMatch[1]; 
-            }
+            const rawLocation = locationMatch?.[1] || config.appLocation || 'global';
+            const location = resolveBigQueryLocation(rawLocation);
 
             // 1. Create BigQuery dataset
             if (isCreatingNewDataset) {
@@ -192,47 +241,81 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
                 try {
                     await api.createBigQueryDataset(config.projectId, datasetId, location);
                 } catch (datasetErr: unknown) {
-                    const dErr = datasetErr as { status?: number; body?: string };
-                    if (dErr.status !== 409 && !(dErr.body && dErr.body.includes("Already Exists"))) {
+                    const dErr = datasetErr as { status?: number; body?: string; message?: string };
+                    if (
+                        dErr.status !== 409 &&
+                        !(dErr.body && dErr.body.includes("Already Exists")) &&
+                        !(dErr.message && dErr.message.includes("Already Exists"))
+                    ) {
                         throw datasetErr;
                     }
-                    console.log("Dataset already exists, proceeding...");
                 }
             }
 
-            // 2. Create Logging Sink
+            // 2. Create or update Logging Sink
             setStatus("Creating Logging Sink...");
             const sinkName = `gemini_enterprise_user_audit_logs`;
             const destination = `bigquery.googleapis.com/projects/${config.projectId}/datasets/${datasetId}`;
-            const filter = `logName="projects/${config.projectId}/logs/discoveryengine.googleapis.com%2Fgemini_enterprise_user_activity" OR logName=~"projects/${config.projectId}/logs/discoveryengine.googleapis.com%2Fgen_ai.*"`;
-            
+            const filter = AUDIT_LOG_SINK_FILTER;
+
             let writerIdentity = '';
             try {
                 const sinkRes = await api.createLoggingSink(config.projectId, sinkName, destination, filter);
                 writerIdentity = sinkRes.writerIdentity || '';
                 setStatus("Log sink created successfully!");
             } catch (sinkErr: unknown) {
-                const sErr = sinkErr as { status?: number; body?: string };
-                if (sErr.status === 409 || (sErr.body && sErr.body.includes("already exists"))) {
-                    console.log("Sink already exists. Fetching existing sink identity...");
+                const sErr = sinkErr as { status?: number; body?: string; message?: string };
+                const isAlreadyExists =
+                    sErr.status === 409 ||
+                    Boolean(sErr.body && /already exists/i.test(sErr.body)) ||
+                    Boolean(sErr.message && /already exists/i.test(sErr.message));
+                if (isAlreadyExists) {
                     const existingSink = await api.getLoggingSink(config.projectId, sinkName);
-                    writerIdentity = existingSink.writerIdentity || '';
+                    const needsUpdate =
+                        existingSink.destination !== destination ||
+                        (existingSink.filter || '').trim() !== filter.trim();
+                    if (needsUpdate) {
+                        setStatus("Updating existing Logging Sink destination and filter...");
+                        const updatedSink = await api.updateLoggingSink(
+                            config.projectId,
+                            sinkName,
+                            destination,
+                            filter,
+                        );
+                        writerIdentity = updatedSink.writerIdentity || existingSink.writerIdentity || '';
+                        setStatus("Existing log sink updated successfully!");
+                    } else {
+                        writerIdentity = existingSink.writerIdentity || '';
+                    }
                 } else {
                     throw sinkErr;
                 }
+            }
+
+            const writerEmail = writerIdentity.replace(/^serviceAccount:/, '').trim();
+            if (!writerEmail) {
+                setError(
+                    "Log sink did not return a writerIdentity service account. Please grant roles/bigquery.dataEditor to the sink's writer identity on the dataset manually.",
+                );
+                return;
             }
 
             // 3. Attempt dataset access update automatically
             try {
                 setStatus("Configuring dataset permissions...");
                 const dataset = await api.getDataset(config.projectId, datasetId);
-                const currentAccess = dataset.access || [];
-                
-                const hasAccess = currentAccess.some((a: BigQueryAccessEntry) => a.userByEmail === writerIdentity.replace('serviceAccount:', ''));
+                const currentAccess = [...(dataset.access || [])];
+
+                const hasAccess = currentAccess.some(
+                    (a: BigQueryAccessEntry) =>
+                        a.userByEmail?.toLowerCase() === writerEmail.toLowerCase() &&
+                        typeof a.role === 'string' &&
+                        BIGQUERY_WRITER_ROLES.has(a.role),
+                );
                 if (!hasAccess) {
                     currentAccess.push({
                         role: "WRITER",
-                        userByEmail: writerIdentity.replace('serviceAccount:', '')
+                        userByEmail: writerEmail,
                     });
                     await api.updateDatasetAccess(config.projectId, datasetId, currentAccess);
                     setStatus("Log Sync setup fully automated successfully!");
@@ -241,7 +324,9 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
                 }
             } catch (iamErr: unknown) {
                 console.warn("Failed to update dataset permissions automatically:", iamErr);
-                setStatus("Log sink created, but automatic IAM permission configuration failed. Please grant permissions manually.");
+                setError(
+                    `Log sink is configured, but automatic dataset IAM configuration failed (${toErrorMessage(iamErr)}). Please grant roles/bigquery.dataEditor to ${writerEmail} manually.`,
+                );
             }
         } catch (err: unknown) {
             setError(toErrorMessage(err, "Failed to setup BigQuery log sync."));
@@ -250,7 +335,7 @@ const AuditLoggingModal: React.FC<AuditLoggingModalProps> = ({ isOpen, onClose, 
         }
     };
 
-    const logsUrl = `https://console.cloud.google.com/logs/query;query=logName%3D%22projects%2F${config.projectId}%2Flogs%2Fdiscoveryengine.googleapis.com%252Fgemini_enterprise_user_activity%22%20OR%20logName%3D~%22projects%2F${config.projectId}%2Flogs%2Fdiscoveryengine.googleapis.com%252Fgen_ai.*%22?project=${config.projectId}`;
+    const logsUrl = `https://console.cloud.google.com/logs/query;query=${encodeURIComponent(AUDIT_LOG_SINK_FILTER)}?project=${encodeURIComponent(config.projectId)}`;
 
     if (!isOpen) return null;
 

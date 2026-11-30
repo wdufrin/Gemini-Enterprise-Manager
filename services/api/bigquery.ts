@@ -81,6 +81,7 @@ export interface BigQueryQueryResponse<T = Record<string, unknown>> {
   };
   totalRows?: string;
   pageToken?: string;
+  truncated?: boolean;
   rows?: Array<{ f: Array<{ v: unknown }> }>;
   parsedRows?: T[];
   totalBytesProcessed?: string;
@@ -90,11 +91,13 @@ export interface BigQueryQueryResponse<T = Record<string, unknown>> {
   [key: string]: unknown;
 }
 
+export const BIGQUERY_MAX_LIST_PAGES = 50;
+
 export const getDataset = async (
   projectId: string,
   datasetId: string,
 ): Promise<BigQueryDataset> => {
-  const url = `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}`;
+  const url = `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}`;
   return gapiRequest<BigQueryDataset>(url, "GET", projectId);
 };
 
@@ -103,7 +106,7 @@ export const updateDatasetAccess = async (
   datasetId: string,
   access: BigQueryAccessEntry[],
 ): Promise<BigQueryDataset> => {
-  const url = `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}`;
+  const url = `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}`;
   const body = { access };
   return gapiRequest<BigQueryDataset>(url, "PATCH", projectId, undefined, body);
 };
@@ -113,10 +116,12 @@ export const listBigQueryDatasets = async (
 ): Promise<{ datasets?: BigQueryDataset[]; nextPageToken?: string }> => {
   const allDatasets: BigQueryDataset[] = [];
   let pageToken: string | undefined;
+  let pagesFetched = 0;
+  const encodedProject = encodeURIComponent(projectId);
   do {
     const tokenParam = pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : "";
     const res = await gapiRequest<{ datasets?: BigQueryDataset[]; nextPageToken?: string }>(
-      `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets${tokenParam}`,
+      `https://bigquery.googleapis.com/bigquery/v2/projects/${encodedProject}/datasets${tokenParam}`,
       "GET",
       projectId,
     );
@@ -124,8 +129,9 @@ export const listBigQueryDatasets = async (
       allDatasets.push(...res.datasets);
     }
     pageToken = res?.nextPageToken;
-  } while (pageToken);
-  return { datasets: allDatasets };
+    pagesFetched++;
+  } while (pageToken && pagesFetched < BIGQUERY_MAX_LIST_PAGES);
+  return { datasets: allDatasets, nextPageToken: pageToken || undefined };
 };
 
 export const createBigQueryDataset = async (
@@ -138,7 +144,7 @@ export const createBigQueryDataset = async (
     location,
   };
   return gapiRequest<BigQueryDataset>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets`,
     "POST",
     projectId,
     undefined,
@@ -152,10 +158,13 @@ export const listBigQueryTables = async (
 ): Promise<{ tables?: BigQueryTable[]; nextPageToken?: string }> => {
   const allTables: BigQueryTable[] = [];
   let pageToken: string | undefined;
+  let pagesFetched = 0;
+  const encodedProject = encodeURIComponent(projectId);
+  const encodedDataset = encodeURIComponent(datasetId);
   do {
     const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
     const res = await gapiRequest<{ tables?: BigQueryTable[]; nextPageToken?: string }>(
-      `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}/tables?maxResults=1000${tokenParam}`,
+      `https://bigquery.googleapis.com/bigquery/v2/projects/${encodedProject}/datasets/${encodedDataset}/tables?maxResults=1000${tokenParam}`,
       "GET",
       projectId,
     );
@@ -163,8 +172,9 @@ export const listBigQueryTables = async (
       allTables.push(...res.tables);
     }
     pageToken = res?.nextPageToken;
-  } while (pageToken);
-  return { tables: allTables };
+    pagesFetched++;
+  } while (pageToken && pagesFetched < BIGQUERY_MAX_LIST_PAGES);
+  return { tables: allTables, nextPageToken: pageToken || undefined };
 };
 
 export const createBigQueryTable = async (
@@ -176,7 +186,7 @@ export const createBigQueryTable = async (
     tableReference: { tableId, datasetId, projectId },
   };
   return gapiRequest<BigQueryTable>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}/tables`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}/tables`,
     "POST",
     projectId,
     undefined,
@@ -195,7 +205,7 @@ export const createBigQueryTableWithSchema = async (
     schema,
   };
   return gapiRequest<BigQueryTable>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}/tables`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}/tables`,
     "POST",
     projectId,
     undefined,
@@ -216,7 +226,7 @@ export const insertBigQueryRows = async (
     })),
   };
   return gapiRequest<{ insertErrors?: unknown[] }>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/datasets/${datasetId}/tables/${tableId}/insertAll`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}/tables/${encodeURIComponent(tableId)}/insertAll`,
     "POST",
     projectId,
     undefined,
@@ -246,9 +256,19 @@ const throwIfBigQueryError = (result: BigQueryQueryResponse<unknown> | undefined
   }
 };
 
+const throwIfAborted = (signal?: AbortSignal): void => {
+  if (signal?.aborted) {
+    const err = new Error("BigQuery query aborted");
+    err.name = "AbortError";
+    throw err;
+  }
+};
+
 export interface RunBigQueryQueryOptions {
   suppressErrorLog?: boolean;
   maximumBytesBilled?: string;
+  location?: string;
+  signal?: AbortSignal;
 }
 
 export const BIGQUERY_MAX_PAGES = 10;
@@ -258,17 +278,23 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
   projectId: string,
   query: string,
   suppressErrorLogOrOptions: boolean | RunBigQueryQueryOptions = false,
-  extraOptions?: { maximumBytesBilled?: string },
+  extraOptions?: { maximumBytesBilled?: string; location?: string; signal?: AbortSignal },
 ): Promise<BigQueryQueryResponse<T>> => {
+  const opts =
+    typeof suppressErrorLogOrOptions === "object" && suppressErrorLogOrOptions !== null
+      ? suppressErrorLogOrOptions
+      : undefined;
   const suppressErrorLog =
     typeof suppressErrorLogOrOptions === "boolean"
       ? suppressErrorLogOrOptions
-      : Boolean(suppressErrorLogOrOptions?.suppressErrorLog);
-  const maximumBytesBilled =
-    typeof suppressErrorLogOrOptions === "object" && suppressErrorLogOrOptions !== null
-      ? suppressErrorLogOrOptions.maximumBytesBilled
-      : extraOptions?.maximumBytesBilled;
+      : Boolean(opts?.suppressErrorLog);
+  const maximumBytesBilled = opts?.maximumBytesBilled ?? extraOptions?.maximumBytesBilled;
+  const requestedLocation = opts?.location ?? extraOptions?.location;
+  const signal = opts?.signal ?? extraOptions?.signal;
 
+  throwIfAborted(signal);
+
+  const encodedProject = encodeURIComponent(projectId);
   const requestBody: Record<string, unknown> = {
     query,
     useLegacySql: false,
@@ -277,9 +303,12 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
   if (maximumBytesBilled !== undefined && maximumBytesBilled !== "") {
     requestBody.maximumBytesBilled = maximumBytesBilled;
   }
+  if (requestedLocation !== undefined && requestedLocation !== "") {
+    requestBody.location = requestedLocation;
+  }
 
   let result = await gapiRequest<BigQueryQueryResponse<T>>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/queries`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodedProject}/queries`,
     "POST",
     projectId,
     undefined,
@@ -288,6 +317,8 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
     suppressErrorLog,
   );
 
+  throwIfAborted(signal);
+
   // Embedded errors are returned to the caller unchanged (callers already surface them).
   if (result?.error || (result?.errors && result.errors.length > 0)) {
     return result;
@@ -295,6 +326,7 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
 
   let polls = 0;
   while (result?.jobComplete === false) {
+    throwIfAborted(signal);
     const jobId = result.jobReference?.jobId;
     if (!jobId) {
       throw new Error("BigQuery reported the query as incomplete but returned no job reference to poll.");
@@ -303,10 +335,10 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
       throw new Error(`BigQuery job ${jobId} did not complete after ${polls} polling attempts.`);
     }
     const params = new URLSearchParams({ timeoutMs: String(BIGQUERY_POLL_TIMEOUT_MS) });
-    const location = result.jobReference?.location;
+    const location = result.jobReference?.location || requestedLocation;
     if (location) params.set("location", location);
     result = await gapiRequest<BigQueryQueryResponse<T>>(
-      `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/queries/${encodeURIComponent(jobId)}?${params.toString()}`,
+      `https://bigquery.googleapis.com/bigquery/v2/projects/${encodedProject}/queries/${encodeURIComponent(jobId)}?${params.toString()}`,
       "GET",
       projectId,
       undefined,
@@ -314,16 +346,22 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
       undefined,
       suppressErrorLog,
     );
+    throwIfAborted(signal);
     throwIfBigQueryError(result, "BigQuery polling failed");
     polls++;
   }
 
   // Follow pageToken pagination safely up to BIGQUERY_MAX_PAGES / BIGQUERY_MAX_ROWS so large
-  // result sets are not silently truncated at page 1.
+  // result sets are not silently truncated at page 1, and surface an explicit `truncated` flag.
   if (result?.pageToken && result?.jobReference?.jobId) {
     const jobId = result.jobReference.jobId;
-    const location = result.jobReference.location;
+    const location = result.jobReference.location || requestedLocation;
     const accumulatedRows = Array.isArray(result.rows) ? [...result.rows] : [];
+    let hitRowCap = false;
+    if (accumulatedRows.length > BIGQUERY_MAX_ROWS) {
+      accumulatedRows.length = BIGQUERY_MAX_ROWS;
+      hitRowCap = true;
+    }
     let nextToken: string | undefined = result.pageToken;
     let pagesFetched = 1;
 
@@ -332,13 +370,14 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
       pagesFetched < BIGQUERY_MAX_PAGES &&
       accumulatedRows.length < BIGQUERY_MAX_ROWS
     ) {
+      throwIfAborted(signal);
       const params = new URLSearchParams({
         timeoutMs: String(BIGQUERY_POLL_TIMEOUT_MS),
         pageToken: nextToken,
       });
       if (location) params.set("location", location);
       const pageResult = await gapiRequest<BigQueryQueryResponse<T>>(
-        `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/queries/${encodeURIComponent(jobId)}?${params.toString()}`,
+        `https://bigquery.googleapis.com/bigquery/v2/projects/${encodedProject}/queries/${encodeURIComponent(jobId)}?${params.toString()}`,
         "GET",
         projectId,
         undefined,
@@ -346,6 +385,7 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
         undefined,
         suppressErrorLog,
       );
+      throwIfAborted(signal);
       throwIfBigQueryError(pageResult, "BigQuery pagination failed");
       if (Array.isArray(pageResult?.rows) && pageResult.rows.length > 0) {
         const remainingCapacity = BIGQUERY_MAX_ROWS - accumulatedRows.length;
@@ -353,16 +393,25 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
           accumulatedRows.push(...pageResult.rows);
         } else {
           accumulatedRows.push(...pageResult.rows.slice(0, remainingCapacity));
+          hitRowCap = true;
         }
       }
       nextToken = pageResult?.pageToken;
       pagesFetched++;
     }
 
+    const truncated = Boolean(nextToken) || hitRowCap;
     result = {
       ...result,
       rows: accumulatedRows,
       pageToken: nextToken || undefined,
+      truncated,
+    };
+  } else if (result) {
+    const truncated = Boolean(result.pageToken) || (Array.isArray(result.rows) && result.rows.length > BIGQUERY_MAX_ROWS);
+    result = {
+      ...result,
+      truncated,
     };
   }
 
@@ -376,13 +425,18 @@ export const runBigQueryQuery = async <T = Record<string, unknown>>(
 export const dryRunBigQueryQuery = async (
   projectId: string,
   query: string,
+  location?: string,
 ): Promise<{ totalBytesProcessed: number }> => {
+  const requestBody: Record<string, unknown> = { query, useLegacySql: false, dryRun: true };
+  if (location !== undefined && location !== "") {
+    requestBody.location = location;
+  }
   const result = await gapiRequest<BigQueryQueryResponse>(
-    `https://bigquery.googleapis.com/bigquery/v2/projects/${projectId}/queries`,
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(projectId)}/queries`,
     "POST",
     projectId,
     undefined,
-    { query, useLegacySql: false, dryRun: true },
+    requestBody,
     undefined,
     true,
   );

@@ -1,7 +1,12 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import InfoTooltip from '../InfoTooltip';
 import * as api from '../../services/apiService';
-import { dryRunBigQueryQuery, runBigQueryQuery } from '../../services/api/bigquery';
+import {
+    dryRunBigQueryQuery,
+    listBigQueryDatasets,
+    listBigQueryTables,
+    runBigQueryQuery,
+} from '../../services/api/bigquery';
 import { Config, BillingAccount, BillingAccountLicenseConfig, LicenseConfig, TimeSeries } from '../../types';
 import { toErrorMessage } from '../../utils/errors';
 import { GEMINI_ENTERPRISE_LOCATIONS, GEMINI_ENTERPRISE_LOCATION_IDS } from '../../utils/locations';
@@ -16,6 +21,85 @@ export const BILLING_EXPORT_TABLE_REGEX = /^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_]+\.[a-zA
 
 /** 5 GiB query scan safety cap (`5 * 1024 * 1024 * 1024` bytes) for FinOps billing queries. */
 export const FINOPS_MAX_BYTES_BILLED = '5368709120';
+
+/** Sentinel dropdown value that switches the FinOps table selector to manual entry mode. */
+export const MANUAL_BILLING_TABLE_OPTION = '__manual__';
+
+/** localStorage key storing recently used/saved valid BigQuery Cloud Billing Export table refs. */
+export const FINOPS_SAVED_TABLES_STORAGE_KEY = 'gem_finops_saved_billing_tables_v1';
+
+/** Cap on datasets inspected during auto-discovery to avoid excessive BigQuery metadata calls. */
+const MAX_BILLING_DISCOVERY_DATASETS = 20;
+const MAX_SAVED_BILLING_TABLES = 10;
+
+export interface DiscoveredBillingTable {
+    tableRef: string;
+    datasetId: string;
+    tableId: string;
+    exportType: 'detailed' | 'standard' | 'custom';
+}
+
+/**
+ * Classifies a BigQuery table ID as a GCP Cloud Billing Export table, or returns null
+ * if it does not match standard, detailed, or custom billing export naming patterns.
+ */
+export const classifyBillingExportTable = (
+    tableId: string
+): 'detailed' | 'standard' | 'custom' | null => {
+    const lower = (tableId || '').toLowerCase().trim();
+    if (!lower || lower.includes('cloud_pricing_export')) return null;
+    if (lower.startsWith('gcp_billing_export_resource_v1_')) return 'detailed';
+    if (lower.startsWith('gcp_billing_export_v1_')) return 'standard';
+    if (lower.includes('billing_export')) return 'custom';
+    return null;
+};
+
+/** Heuristic to prioritize likely billing/FinOps datasets first when scanning BigQuery metadata. */
+export const isLikelyBillingDataset = (datasetId: string): boolean =>
+    /billing|finops|cost|spend/i.test(datasetId || '');
+
+export const loadSavedBillingTables = (): string[] => {
+    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') return [];
+    try {
+        const raw = window.localStorage.getItem(FINOPS_SAVED_TABLES_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const seen = new Set<string>();
+        const validTables: string[] = [];
+        for (const item of parsed) {
+            if (typeof item !== 'string') continue;
+            const check = validateBillingExportTable(item);
+            if (check.valid && !seen.has(check.normalized)) {
+                seen.add(check.normalized);
+                validTables.push(check.normalized);
+                if (validTables.length >= MAX_SAVED_BILLING_TABLES) break;
+            }
+        }
+        return validTables;
+    } catch (err: unknown) {
+        console.warn('Could not read saved FinOps billing tables from localStorage:', err);
+        return [];
+    }
+};
+
+export const saveBillingTableToHistory = (tableRef: string): string[] => {
+    const check = validateBillingExportTable(tableRef);
+    const existing = loadSavedBillingTables();
+    if (!check.valid) return existing;
+    const updated = [check.normalized, ...existing.filter((t) => t !== check.normalized)].slice(
+        0,
+        MAX_SAVED_BILLING_TABLES
+    );
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+        try {
+            window.localStorage.setItem(FINOPS_SAVED_TABLES_STORAGE_KEY, JSON.stringify(updated));
+        } catch (err: unknown) {
+            console.warn('Could not save FinOps billing table to localStorage:', err);
+        }
+    }
+    return updated;
+};
 
 export interface FinOpsCostRow {
     serviceDescription: string;
@@ -74,6 +158,47 @@ export const getPacificMidnightStartIso = (now: Date = new Date()): string => {
     // Ensure interval.startTime is strictly before interval.endTime even at 00:00:00.000 PT
     const clampedMs = Math.min(utcCandidateMs, now.getTime() - 1000);
     return new Date(clampedMs).toISOString();
+};
+
+/**
+ * Sums Cloud Monitoring time series usage values strictly within `[windowStartIso, windowEndIso]`.
+ * Cloud Monitoring anchors alignment windows to `endTime`, so points whose `interval.startTime`
+ * precedes Pacific midnight or whose `interval.endTime` falls outside the requested window are excluded.
+ */
+export const sumTimeSeriesUsageInWindow = (
+    timeSeries: TimeSeries[] | undefined,
+    windowStartIso: string,
+    windowEndIso: string
+): number => {
+    if (!Array.isArray(timeSeries) || timeSeries.length === 0) return 0;
+    const windowStartMs = Date.parse(windowStartIso);
+    const windowEndMs = Date.parse(windowEndIso);
+    const hasValidWindow = Number.isFinite(windowStartMs) && Number.isFinite(windowEndMs);
+
+    let total = 0;
+    for (const series of timeSeries) {
+        const points = series?.points;
+        if (!Array.isArray(points) || points.length === 0) continue;
+        for (const point of points) {
+            if (hasValidWindow && point.interval) {
+                const ptStartMs = point.interval.startTime ? Date.parse(point.interval.startTime) : NaN;
+                const ptEndMs = point.interval.endTime ? Date.parse(point.interval.endTime) : NaN;
+                if (Number.isFinite(ptEndMs) && (ptEndMs <= windowStartMs || ptEndMs > windowEndMs)) {
+                    continue;
+                }
+                if (Number.isFinite(ptStartMs) && ptStartMs < windowStartMs) {
+                    continue;
+                }
+            }
+            const valObj = point.value;
+            const rawVal = valObj?.int64Value ?? valObj?.doubleValue ?? 0;
+            const val = Number(rawVal);
+            if (Number.isFinite(val)) {
+                total += val;
+            }
+        }
+    }
+    return total;
 };
 
 export const validateBillingExportTable = (
@@ -539,13 +664,27 @@ const CostsUI: React.FC<Props> = ({
     const [metricsError, setMetricsError] = useState<string | null>(null);
 
     // Real FinOps BigQuery Billing Export State
-    const [billingExportTable, setBillingExportTable] = useState<string>('');
+    const [savedBillingTables, setSavedBillingTables] = useState<string[]>(() => loadSavedBillingTables());
+    const [discoveredBillingTables, setDiscoveredBillingTables] = useState<DiscoveredBillingTable[]>([]);
+    const [isDiscoveringBillingTables, setIsDiscoveringBillingTables] = useState<boolean>(false);
+    const [billingDiscoveryNote, setBillingDiscoveryNote] = useState<string | null>(null);
+    const [billingTableInputMode, setBillingTableInputMode] = useState<'select' | 'manual'>(() =>
+        loadSavedBillingTables().length > 0 ? 'select' : 'manual'
+    );
+    const [billingExportTable, setBillingExportTable] = useState<string>(() => loadSavedBillingTables()[0] || '');
     const [finOpsDryRunBytes, setFinOpsDryRunBytes] = useState<number | null>(null);
     const [isDryRunningFinOps, setIsDryRunningFinOps] = useState<boolean>(false);
     const [isQueryingFinOps, setIsQueryingFinOps] = useState<boolean>(false);
     const [finOpsRows, setFinOpsRows] = useState<FinOpsCostRow[] | null>(null);
     const [finOpsBytesProcessed, setFinOpsBytesProcessed] = useState<number | null>(null);
     const [finOpsError, setFinOpsError] = useState<string | null>(null);
+    const hasUserEditedBillingTableRef = useRef<boolean>(false);
+    const billingExportTableRef = useRef<string>(billingExportTable);
+    const billingDiscoveryRequestRef = useRef<number>(0);
+
+    useEffect(() => {
+        billingExportTableRef.current = billingExportTable;
+    }, [billingExportTable]);
 
     // Fetch Billing Accounts
     useEffect(() => {
@@ -801,6 +940,8 @@ const CostsUI: React.FC<Props> = ({
                         videoGen: 'video_gen_numbers_tier_enterprise_plus_regional',
                         grounding: 'grounding_with_search_tier_enterprise_plus_regional',
                         webGrounding: 'web_grounding_for_enterprise_tier_enterprise_plus_regional',
+                        // Intentionally `_enterprise_regional`: GCP Discovery Engine publishes Plus Deep Research quota
+                        // under `tier_enterprise_regional` (while Standard uses `tier_enterprise_standard_regional`).
                         deepResearch: 'deep_research_query_total_tier_enterprise_regional'
                     }
                 };
@@ -808,13 +949,17 @@ const CostsUI: React.FC<Props> = ({
                 const monitoringTier = EDITION_QUOTA_SPECS[edition]?.monitoringTier || 'Standard';
                 const currentMap = monitoringTier === 'Plus' ? metricMap.Plus : metricMap.Standard;
                 
-                // Fetch all discovery engine usage metrics individually using Promise.allSettled
+                // Fetch all discovery engine usage metrics individually using Promise.allSettled.
                 // Note: The monitoring API strictly limits TimeSeries queries to a single metric.type per request.
+                // Use 3600s alignment (NOT 86400s) because Cloud Monitoring anchors alignment windows to `endTime`;
+                // an 86400s period pulls yesterday's traffic into today's Pacific-midnight usage count.
                 const metricEntries = Object.entries(currentMap);
                 const locationFilter = selectedLocation ? ` AND resource.labels.location="${selectedLocation}"` : '';
                 const promises = metricEntries.map(([key, suffix]) => {
                     const filter = `metric.type="discoveryengine.googleapis.com/quota/${suffix}/usage" AND resource.type="discoveryengine.googleapis.com/Location"${locationFilter}`;
-                    return api.getCloudMonitoringMetrics(projectNumber, filter, startTime, endTime).then(res => ({ key, res: res || {} }));
+                    return api
+                        .getCloudMonitoringMetrics(projectNumber, filter, startTime, endTime, 'ALIGN_SUM', '3600s')
+                        .then(res => ({ key, res: res || {} }));
                 });
                 
                 const results = await Promise.allSettled(promises);
@@ -826,22 +971,7 @@ const CostsUI: React.FC<Props> = ({
                 results.forEach(result => {
                     if (result.status === 'fulfilled') {
                         const { key, res } = result.value;
-                        let total = 0;
-                        if (res.timeSeries && res.timeSeries.length > 0) {
-                            res.timeSeries.forEach((series: TimeSeries) => {
-                                const points = series.points;
-                                if (points && points.length > 0) {
-                                    points.forEach((point) => {
-                                        const valObj = point.value;
-                                        const val = parseInt(String(valObj?.int64Value ?? valObj?.doubleValue ?? "0"), 10);
-                                        if (Number.isFinite(val)) {
-                                            total += val;
-                                        }
-                                    });
-                                }
-                            });
-                        }
-                        usages[key] = total;
+                        usages[key] = sumTimeSeriesUsageInWindow(res.timeSeries, startTime, endTime);
                     } else {
                         // Keep key undefined so QuotaCard displays "Unavailable" rather than 0
                         const err = result.reason as { status?: number; code?: number; message?: string } | undefined;
@@ -963,6 +1093,146 @@ const CostsUI: React.FC<Props> = ({
         return filter.projectId || filter.projectNumber ? filter : undefined;
     }, [projectId, projectNumber]);
 
+    const showQuotaSection = !activeSection || activeSection === 'quota';
+    const showFinOpsSection = !activeSection || activeSection === 'finops';
+
+    const discoveryProject = (projectId || projectNumber || '').trim();
+
+    const discoverProjectBillingTables = useCallback(async () => {
+        if (!discoveryProject) {
+            setDiscoveredBillingTables([]);
+            setBillingDiscoveryNote(null);
+            return;
+        }
+        const requestId = ++billingDiscoveryRequestRef.current;
+        setIsDiscoveringBillingTables(true);
+        setBillingDiscoveryNote(null);
+
+        try {
+            const dsRes = await listBigQueryDatasets(discoveryProject);
+            if (billingDiscoveryRequestRef.current !== requestId) return;
+
+            const datasets = (dsRes?.datasets || [])
+                .filter((ds) => Boolean(ds?.datasetReference?.datasetId))
+                .sort((a, b) => {
+                    const aLikely = isLikelyBillingDataset(a.datasetReference.datasetId) ? 0 : 1;
+                    const bLikely = isLikelyBillingDataset(b.datasetReference.datasetId) ? 0 : 1;
+                    if (aLikely !== bLikely) return aLikely - bLikely;
+                    return a.datasetReference.datasetId.localeCompare(b.datasetReference.datasetId);
+                })
+                .slice(0, MAX_BILLING_DISCOVERY_DATASETS);
+
+            if (datasets.length === 0) {
+                setDiscoveredBillingTables([]);
+                setBillingDiscoveryNote(
+                    `No BigQuery datasets found in ${discoveryProject}. Select a saved table or enter a cross-project billing export table manually.`
+                );
+                return;
+            }
+
+            const tableResults = await Promise.allSettled(
+                datasets.map(async (ds) => {
+                    const dsProject = ds.datasetReference.projectId || discoveryProject;
+                    const dsId = ds.datasetReference.datasetId;
+                    const res = await listBigQueryTables(dsProject, dsId);
+                    return { dsProject, dsId, tables: res?.tables || [] };
+                })
+            );
+            if (billingDiscoveryRequestRef.current !== requestId) return;
+
+            const exportPriority: Record<DiscoveredBillingTable['exportType'], number> = {
+                detailed: 0,
+                standard: 1,
+                custom: 2,
+            };
+            const foundMap = new Map<string, DiscoveredBillingTable>();
+
+            for (const settled of tableResults) {
+                if (settled.status !== 'fulfilled') continue;
+                const { dsProject, dsId, tables } = settled.value;
+                for (const tbl of tables) {
+                    const tableId = tbl?.tableReference?.tableId;
+                    if (!tableId) continue;
+                    const exportType = classifyBillingExportTable(tableId);
+                    if (!exportType) continue;
+                    const tableProject = tbl.tableReference.projectId || dsProject;
+                    const tableRef = `${tableProject}.${dsId}.${tableId}`;
+                    if (!validateBillingExportTable(tableRef).valid || foundMap.has(tableRef)) continue;
+                    foundMap.set(tableRef, {
+                        tableRef,
+                        datasetId: dsId,
+                        tableId,
+                        exportType,
+                    });
+                }
+            }
+
+            const discovered = Array.from(foundMap.values()).sort((a, b) => {
+                if (exportPriority[a.exportType] !== exportPriority[b.exportType]) {
+                    return exportPriority[a.exportType] - exportPriority[b.exportType];
+                }
+                return a.tableRef.localeCompare(b.tableRef);
+            });
+
+            setDiscoveredBillingTables(discovered);
+            if (discovered.length === 0) {
+                setBillingDiscoveryNote(
+                    `No Cloud Billing export tables found in ${discoveryProject}. Choose a saved table or enter a cross-project export table manually.`
+                );
+            } else {
+                setBillingDiscoveryNote(null);
+                // Auto-select the highest-priority discovered table only if the user hasn't manually typed/chosen one.
+                if (!hasUserEditedBillingTableRef.current && !billingExportTableRef.current.trim()) {
+                    setBillingExportTable(discovered[0].tableRef);
+                    setBillingTableInputMode('select');
+                }
+            }
+        } catch (err: unknown) {
+            if (billingDiscoveryRequestRef.current !== requestId) return;
+            console.warn('Could not auto-discover BigQuery Cloud Billing Export tables:', err);
+            setDiscoveredBillingTables([]);
+            setBillingDiscoveryNote(
+                `Could not scan BigQuery datasets in ${discoveryProject} (${toErrorMessage(err, 'access denied')}). Enter the billing export table manually.`
+            );
+        } finally {
+            if (billingDiscoveryRequestRef.current === requestId) {
+                setIsDiscoveringBillingTables(false);
+            }
+        }
+    }, [discoveryProject]);
+
+    useEffect(() => {
+        if (!showFinOpsSection) return;
+        void discoverProjectBillingTables();
+    }, [showFinOpsSection, discoverProjectBillingTables, refreshTrigger]);
+
+    const uniqueSavedBillingTables = useMemo(() => {
+        const discoveredSet = new Set(discoveredBillingTables.map((t) => t.tableRef));
+        return savedBillingTables.filter((t) => !discoveredSet.has(t));
+    }, [discoveredBillingTables, savedBillingTables]);
+
+    const dropdownKnownTables = useMemo(
+        () => new Set([...discoveredBillingTables.map((t) => t.tableRef), ...uniqueSavedBillingTables]),
+        [discoveredBillingTables, uniqueSavedBillingTables]
+    );
+
+    const effectiveDropdownValue =
+        billingTableInputMode === 'select' && dropdownKnownTables.has(billingExportTable)
+            ? billingExportTable
+            : MANUAL_BILLING_TABLE_OPTION;
+
+    const handleBillingTableSelectChange = (nextValue: string) => {
+        hasUserEditedBillingTableRef.current = true;
+        setFinOpsDryRunBytes(null);
+        setFinOpsError(null);
+        if (nextValue === MANUAL_BILLING_TABLE_OPTION) {
+            setBillingTableInputMode('manual');
+            return;
+        }
+        setBillingTableInputMode('select');
+        setBillingExportTable(nextValue);
+    };
+
     const handleFinOpsDryRun = async (): Promise<number | null> => {
         if (!billingTableCheck.valid) {
             setFinOpsError(billingTableCheck.error || 'Invalid BigQuery Billing Export table.');
@@ -979,6 +1249,7 @@ const CostsUI: React.FC<Props> = ({
             const sql = buildFinOpsBillingExportQuery(billingTableCheck.normalized, activeProjectFilter);
             const { totalBytesProcessed } = await dryRunBigQueryQuery(queryProject, sql);
             setFinOpsDryRunBytes(totalBytesProcessed);
+            setSavedBillingTables(saveBillingTableToHistory(billingTableCheck.normalized));
             return totalBytesProcessed;
         } catch (err: unknown) {
             setFinOpsDryRunBytes(null);
@@ -1033,6 +1304,7 @@ const CostsUI: React.FC<Props> = ({
                 netSpend: Number(row.f?.[5]?.v ?? 0) || 0,
             }));
             setFinOpsRows(parsed);
+            setSavedBillingTables(saveBillingTableToHistory(billingTableCheck.normalized));
             const billedBytes = Number(res?.totalBytesProcessed);
             setFinOpsBytesProcessed(Number.isFinite(billedBytes) ? billedBytes : estimatedBytes);
         } catch (err: unknown) {
@@ -1055,9 +1327,6 @@ const CostsUI: React.FC<Props> = ({
             { currency: 'USD', gross: 0, credits: 0, net: 0 }
         );
     }, [finOpsRows]);
-
-    const showQuotaSection = !activeSection || activeSection === 'quota';
-    const showFinOpsSection = !activeSection || activeSection === 'finops';
 
     return (
         <div className="space-y-6">
@@ -1537,59 +1806,122 @@ const CostsUI: React.FC<Props> = ({
                     </div>
                 </div>
 
-                <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-end">
-                    <div className="flex-1">
-                        <label
-                            htmlFor="finops-billing-table-input"
-                            className="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-1.5"
-                        >
-                            BigQuery Billing Export Table
-                        </label>
-                        <input
-                            id="finops-billing-table-input"
-                            data-testid="finops-billing-table-input"
-                            aria-label="BigQuery Billing Export Table"
-                            type="text"
-                            value={billingExportTable}
-                            onChange={(e) => {
-                                setBillingExportTable(e.target.value);
-                                setFinOpsDryRunBytes(null);
-                                setFinOpsError(null);
-                            }}
-                            placeholder="my-billing-proj.billing_export.gcp_billing_export_v1_*"
-                            className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm text-white font-mono placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 h-[38px]"
-                        />
+                <div className="space-y-3">
+                    <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-end">
+                        <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <label
+                                    htmlFor="finops-billing-table-select"
+                                    className="block text-xs font-semibold uppercase tracking-wider text-gray-300"
+                                >
+                                    BigQuery Billing Export Table
+                                </label>
+                                {discoveryProject && (
+                                    <button
+                                        type="button"
+                                        data-testid="finops-rescan-tables-button"
+                                        onClick={() => void discoverProjectBillingTables()}
+                                        disabled={isDiscoveringBillingTables}
+                                        className="text-xs text-blue-400 hover:text-blue-300 disabled:text-gray-500 font-medium transition-colors"
+                                    >
+                                        {isDiscoveringBillingTables ? 'Scanning datasets...' : 'Re-scan Project Datasets'}
+                                    </button>
+                                )}
+                            </div>
+                            <select
+                                id="finops-billing-table-select"
+                                data-testid="finops-billing-table-select"
+                                aria-label="Select BigQuery Billing Export Table"
+                                value={effectiveDropdownValue}
+                                onChange={(e) => handleBillingTableSelectChange(e.target.value)}
+                                className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 h-[38px]"
+                            >
+                                {discoveredBillingTables.length > 0 && (
+                                    <optgroup label={`Discovered in ${discoveryProject || 'Project'}`}>
+                                        {discoveredBillingTables.map((tbl) => (
+                                            <option key={tbl.tableRef} value={tbl.tableRef}>
+                                                {tbl.tableRef} ({tbl.exportType === 'detailed' ? 'Detailed' : tbl.exportType === 'standard' ? 'Standard' : 'Export'})
+                                            </option>
+                                        ))}
+                                    </optgroup>
+                                )}
+                                {uniqueSavedBillingTables.length > 0 && (
+                                    <optgroup label="Saved / Recent Tables">
+                                        {uniqueSavedBillingTables.map((savedRef) => (
+                                            <option key={savedRef} value={savedRef}>
+                                                {savedRef}
+                                            </option>
+                                        ))}
+                                    </optgroup>
+                                )}
+                                <option value={MANUAL_BILLING_TABLE_OPTION}>
+                                    Enter table manually...
+                                </option>
+                            </select>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                data-testid="finops-dry-run-button"
+                                onClick={() => void handleFinOpsDryRun()}
+                                disabled={
+                                    !billingExportTable.trim() ||
+                                    !billingTableCheck.valid ||
+                                    isDryRunningFinOps ||
+                                    isQueryingFinOps
+                                }
+                                className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-semibold rounded border border-gray-600 transition-colors h-[38px] whitespace-nowrap"
+                            >
+                                {isDryRunningFinOps ? 'Estimating...' : 'Estimate Scan (Dry Run)'}
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="finops-run-query-button"
+                                onClick={() => void handleRunFinOpsBillingQuery()}
+                                disabled={
+                                    !billingExportTable.trim() ||
+                                    !billingTableCheck.valid ||
+                                    isDryRunningFinOps ||
+                                    isQueryingFinOps
+                                }
+                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-500 text-white text-sm font-semibold rounded transition-colors h-[38px] whitespace-nowrap"
+                            >
+                                {isQueryingFinOps ? 'Querying MTD Spend...' : 'Query MTD Net Spend'}
+                            </button>
+                        </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                        <button
-                            type="button"
-                            data-testid="finops-dry-run-button"
-                            onClick={() => void handleFinOpsDryRun()}
-                            disabled={
-                                !billingExportTable.trim() ||
-                                !billingTableCheck.valid ||
-                                isDryRunningFinOps ||
-                                isQueryingFinOps
-                            }
-                            className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-semibold rounded border border-gray-600 transition-colors h-[38px] whitespace-nowrap"
-                        >
-                            {isDryRunningFinOps ? 'Estimating...' : 'Estimate Scan (Dry Run)'}
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="finops-run-query-button"
-                            onClick={() => void handleRunFinOpsBillingQuery()}
-                            disabled={
-                                !billingExportTable.trim() ||
-                                !billingTableCheck.valid ||
-                                isDryRunningFinOps ||
-                                isQueryingFinOps
-                            }
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-500 text-white text-sm font-semibold rounded transition-colors h-[38px] whitespace-nowrap"
-                        >
-                            {isQueryingFinOps ? 'Querying MTD Spend...' : 'Query MTD Net Spend'}
-                        </button>
-                    </div>
+
+                    {effectiveDropdownValue === MANUAL_BILLING_TABLE_OPTION && (
+                        <div>
+                            <label
+                                htmlFor="finops-billing-table-input"
+                                className="block text-xs font-medium text-gray-400 mb-1"
+                            >
+                                Manual Table Identifier (<code className="text-gray-300">project.dataset.table</code> — cross-project tables supported)
+                            </label>
+                            <input
+                                id="finops-billing-table-input"
+                                data-testid="finops-billing-table-input"
+                                aria-label="BigQuery Billing Export Table"
+                                type="text"
+                                value={billingExportTable}
+                                onChange={(e) => {
+                                    hasUserEditedBillingTableRef.current = true;
+                                    setBillingExportTable(e.target.value);
+                                    setFinOpsDryRunBytes(null);
+                                    setFinOpsError(null);
+                                }}
+                                placeholder="my-billing-proj.billing_export.gcp_billing_export_v1_*"
+                                className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm text-white font-mono placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 h-[38px]"
+                            />
+                        </div>
+                    )}
+
+                    {billingDiscoveryNote && (
+                        <p data-testid="finops-discovery-note" className="text-xs text-gray-400">
+                            {billingDiscoveryNote}
+                        </p>
+                    )}
                 </div>
 
                 {billingExportTable.trim() !== '' && !billingTableCheck.valid && (

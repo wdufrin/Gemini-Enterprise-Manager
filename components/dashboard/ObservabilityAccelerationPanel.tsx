@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     ACCELERATION_TABLE_ID,
     ACCELERATION_BACKFILL_DAYS,
@@ -50,6 +50,11 @@ export const ObservabilityAccelerationPanel: React.FC<Props> = ({
     onDisable,
 }) => {
     const [confirmDisable, setConfirmDisable] = useState(false);
+    useEffect(() => {
+        if (!enabled) {
+            setConfirmDisable(false);
+        }
+    }, [enabled]);
     const isBusy = busy !== null;
     const windowAfterWatermark = Boolean(enabled && watermark && windowStart && watermark.getTime() < windowStart.getTime());
 

@@ -130,6 +130,48 @@ export function estimateDistributionPercentile(
     return null;
 }
 
+/**
+ * Checks whether two Cloud Monitoring Distribution `bucketOptions` definitions share
+ * identical bucket boundaries so their `bucketCounts` arrays can be safely summed.
+ */
+export function areBucketOptionsCompatible(
+    a: CloudMonitoringDistribution['bucketOptions'] | undefined,
+    b: CloudMonitoringDistribution['bucketOptions'] | undefined
+): boolean {
+    if (!a || !b) return false;
+    if (a.explicitBuckets || b.explicitBuckets) {
+        const boundsA = a.explicitBuckets?.bounds;
+        const boundsB = b.explicitBuckets?.bounds;
+        if (!Array.isArray(boundsA) || !Array.isArray(boundsB) || boundsA.length !== boundsB.length) {
+            return false;
+        }
+        return boundsA.every((val, idx) => Number(val) === Number(boundsB[idx]));
+    }
+    if (a.linearBuckets || b.linearBuckets) {
+        if (!a.linearBuckets || !b.linearBuckets) return false;
+        return (
+            Number(a.linearBuckets.numFiniteBuckets) === Number(b.linearBuckets.numFiniteBuckets) &&
+            Number(a.linearBuckets.width) === Number(b.linearBuckets.width) &&
+            Number(a.linearBuckets.offset ?? 0) === Number(b.linearBuckets.offset ?? 0)
+        );
+    }
+    if (a.exponentialBuckets || b.exponentialBuckets) {
+        if (!a.exponentialBuckets || !b.exponentialBuckets) return false;
+        return (
+            Number(a.exponentialBuckets.numFiniteBuckets) === Number(b.exponentialBuckets.numFiniteBuckets) &&
+            Number(a.exponentialBuckets.growthFactor) === Number(b.exponentialBuckets.growthFactor) &&
+            Number(a.exponentialBuckets.scale) === Number(b.exponentialBuckets.scale)
+        );
+    }
+    return false;
+}
+
+export function formatLatencyMs(value: number): string {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return '0 ms';
+    return num > 0 && num < 1 ? `${num.toFixed(2)} ms` : `${Math.round(num)} ms`;
+}
+
 const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ config, engineId, filterBy = 'engine_id' }) => {
     const [timeSeries, setTimeSeries] = useState<TimeSeriesItem[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -139,6 +181,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
     const [daysAgoToFetch, setDaysAgoToFetch] = useState(7);
 
     useEffect(() => {
+        let cancelled = false;
         const fetchMetrics = async () => {
             if (!config.projectId || !engineId) return;
             setIsLoading(true);
@@ -157,21 +200,30 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                     filterBy
                 );
                 
-                setTimeSeries((response.timeSeries as TimeSeriesItem[]) || []);
+                if (!cancelled) {
+                    setTimeSeries((response.timeSeries as TimeSeriesItem[]) || []);
+                }
             } catch (err: unknown) {
-                console.error("Failed to load tool latencies", err);
-                const errMsg = err instanceof Error ? err.message : String(err);
-                if (errMsg.includes('403')) {
-                    setError("You don't have permission to view Cloud Monitoring metrics for this project.");
-                } else {
-                    setError(errMsg || "Failed to load tool metrics.");
+                if (!cancelled) {
+                    console.error("Failed to load tool latencies", err);
+                    const errMsg = err instanceof Error ? err.message : String(err);
+                    if (errMsg.includes('403')) {
+                        setError("You don't have permission to view Cloud Monitoring metrics for this project.");
+                    } else {
+                        setError(errMsg || "Failed to load tool metrics.");
+                    }
                 }
             } finally {
-                setIsLoading(false);
+                if (!cancelled) {
+                    setIsLoading(false);
+                }
             }
         };
 
         fetchMetrics();
+        return () => {
+            cancelled = true;
+        };
     }, [config, engineId, daysAgoToFetch, filterBy]);
 
     // Parse the TimeSeries data into the chart forms
@@ -180,6 +232,10 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
 
         let totalToolCalls = 0;
         let totalErrors = 0;
+        let overallBucketOptions: CloudMonitoringDistribution['bucketOptions'] | undefined;
+        let overallBucketsCompatible = true;
+        const overallCombinedBucketCounts: number[] = [];
+
         const toolStats = new Map<
             string,
             {
@@ -191,6 +247,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                 p50s: Array<{ val: number; weight: number }>;
                 p95s: Array<{ val: number; weight: number }>;
                 bucketOptions?: CloudMonitoringDistribution['bucketOptions'];
+                bucketsCompatible: boolean;
                 combinedBucketCounts: number[];
             }
         >();
@@ -198,7 +255,10 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
         // Each timeSeries represents a unique combination of labels (e.g., tool_id + status)
         timeSeries.forEach(series => {
             const toolId = series.resource?.labels?.tool_id || 'Unknown';
-            const status = series.metric?.labels?.status || 'UNKNOWN';
+            const rawStatus = series.metric?.labels?.status;
+            const status = typeof rawStatus === 'string' ? rawStatus.trim() : '';
+            // Treat missing `status` label as non-error; only count explicit non-OK statuses as errors.
+            const isErrorSeries = Boolean(status && status.toUpperCase() !== 'OK');
             
             if (!toolStats.has(toolId)) {
                 toolStats.set(toolId, {
@@ -209,6 +269,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                     means: [],
                     p50s: [],
                     p95s: [],
+                    bucketsCompatible: true,
                     combinedBucketCounts: [],
                 });
             }
@@ -218,17 +279,18 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                 const dist = point.value?.distributionValue;
                 if (!dist) return;
 
-                const count = parseInt(String(dist.count || '0'), 10);
+                const count = Number(dist.count ?? 0);
+                if (!Number.isFinite(count) || count < 0) return;
                 const weight = Math.max(1, count);
                 totalToolCalls += count;
                 stats.calls += count;
 
-                if (status !== 'OK') {
+                if (isErrorSeries) {
                     totalErrors += count;
                     stats.errors += count;
                 }
 
-                if (dist.mean) {
+                if (typeof dist.mean === 'number' && Number.isFinite(dist.mean) && dist.mean > 0) {
                     stats.weightedMeanSum += dist.mean * weight;
                     stats.meanCallCount += weight;
                     stats.means.push(dist.mean);
@@ -237,11 +299,27 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                 if (dist.bucketOptions && Array.isArray(dist.bucketCounts) && dist.bucketCounts.length > 0) {
                     if (!stats.bucketOptions) {
                         stats.bucketOptions = dist.bucketOptions;
+                    } else if (!areBucketOptionsCompatible(stats.bucketOptions, dist.bucketOptions)) {
+                        stats.bucketsCompatible = false;
                     }
-                    dist.bucketCounts.forEach((rawC, idx) => {
-                        const c = Math.max(0, Number(rawC) || 0);
-                        stats.combinedBucketCounts[idx] = (stats.combinedBucketCounts[idx] || 0) + c;
-                    });
+                    if (stats.bucketsCompatible) {
+                        dist.bucketCounts.forEach((rawC, idx) => {
+                            const c = Math.max(0, Number(rawC) || 0);
+                            stats.combinedBucketCounts[idx] = (stats.combinedBucketCounts[idx] || 0) + c;
+                        });
+                    }
+
+                    if (!overallBucketOptions) {
+                        overallBucketOptions = dist.bucketOptions;
+                    } else if (!areBucketOptionsCompatible(overallBucketOptions, dist.bucketOptions)) {
+                        overallBucketsCompatible = false;
+                    }
+                    if (overallBucketsCompatible) {
+                        dist.bucketCounts.forEach((rawC, idx) => {
+                            const c = Math.max(0, Number(rawC) || 0);
+                            overallCombinedBucketCounts[idx] = (overallCombinedBucketCounts[idx] || 0) + c;
+                        });
+                    }
                 }
 
                 const p50 = estimateDistributionPercentile(dist, 0.5);
@@ -254,6 +332,9 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                 }
             });
         });
+
+        const roundMetric = (val: number) =>
+            val > 0 && val < 1 ? Number(val.toFixed(2)) : Math.round(val);
 
         // Format for Recharts
         const chartData = Array.from(toolStats.entries()).map(([toolId, stats]) => {
@@ -268,7 +349,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
             const fallbackP95 = sortedMeans.length > 0 ? sortedMeans[Math.min(sortedMeans.length - 1, Math.floor(sortedMeans.length * 0.95))] : avgMean;
 
             const combinedDist: CloudMonitoringDistribution | undefined =
-                stats.bucketOptions && stats.combinedBucketCounts.length > 0
+                stats.bucketsCompatible && stats.bucketOptions && stats.combinedBucketCounts.length > 0
                     ? {
                           count: stats.calls,
                           mean: avgMean,
@@ -296,9 +377,6 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                         ? stats.p95s.reduce((acc, item) => acc + item.val * item.weight, 0) / totalP95Weight
                         : fallbackP95;
 
-            const roundMetric = (val: number) =>
-                val > 0 && val < 1 ? Number(val.toFixed(2)) : Math.round(val);
-
             return {
                 toolId: toolId.length > 20 ? toolId.substring(0, 20) + '...' : toolId, // Truncate long names
                 fullToolId: toolId,
@@ -306,7 +384,9 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                 errorRate: stats.calls > 0 ? (stats.errors / stats.calls) * 100 : 0,
                 avgLatency: roundMetric(avgMean),
                 p50Latency: roundMetric(p50Latency),
-                p95Latency: roundMetric(p95Latency)
+                p95Latency: roundMetric(p95Latency),
+                rawAvgLatency: avgMean,
+                rawP95Latency: p95Latency,
             };
         });
 
@@ -316,15 +396,32 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
         const totalWeight = chartData.reduce((acc, d) => acc + Math.max(1, d.calls), 0);
         const overallMeanRaw =
             chartData.length > 0
-                ? chartData.reduce((acc, d) => acc + d.avgLatency * Math.max(1, d.calls), 0) / totalWeight
+                ? chartData.reduce((acc, d) => acc + d.rawAvgLatency * Math.max(1, d.calls), 0) / totalWeight
                 : 0;
-        const overallMeanLatency =
-            overallMeanRaw > 0 && overallMeanRaw < 1
-                ? Number(overallMeanRaw.toFixed(2))
-                : Math.round(overallMeanRaw);
-        const overallP95Latency = chartData.length > 0
-            ? Math.max(...chartData.map((d) => d.p95Latency))
-            : 0;
+        const overallMeanLatency = roundMetric(overallMeanRaw);
+
+        // Compute true aggregate P95 from combined compatible histogram buckets across all tools.
+        const overallCombinedDist: CloudMonitoringDistribution | undefined =
+            overallBucketsCompatible && overallBucketOptions && overallCombinedBucketCounts.length > 0
+                ? {
+                      count: totalToolCalls,
+                      mean: overallMeanRaw,
+                      bucketOptions: overallBucketOptions,
+                      bucketCounts: overallCombinedBucketCounts,
+                  }
+                : undefined;
+        const combinedOverallP95 = overallCombinedDist
+            ? estimateDistributionPercentile(overallCombinedDist, 0.95)
+            : null;
+        const fallbackOverallP95 =
+            chartData.length > 0
+                ? chartData.reduce((acc, d) => acc + d.rawP95Latency * Math.max(1, d.calls), 0) / totalWeight
+                : 0;
+        const overallP95Latency = roundMetric(
+            combinedOverallP95 !== null && combinedOverallP95 > 0
+                ? combinedOverallP95
+                : fallbackOverallP95
+        );
 
         return {
             totalToolCalls,
@@ -339,7 +436,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
     return (
         <div className="bg-gray-800 shadow-xl rounded-lg border border-gray-700 mt-6 flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/50">
-                <h3 className="text-lg font-semibold text-white">Agent Engine Tool Metrics</h3>
+                <h3 className="text-lg font-semibold text-white">Discovery Engine Tool Latencies</h3>
                 <div className="flex items-center gap-4">
                     <span className="text-sm text-gray-400">Date Range:</span>
                     <select 
@@ -373,7 +470,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                         <svg className="w-12 h-12 mb-4 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                         </svg>
-                        <p>No tool metrics found for this Agent Engine in the selected timeframe.</p>
+                        <p>No Discovery Engine tool latency metrics found for this engine in the selected timeframe.</p>
                         <p className="text-xs mt-2 text-gray-500">Ensure tools are assigned and being invoked during chat sessions.</p>
                     </div>
                 )}
@@ -509,7 +606,7 @@ const AgentEngineMetricsViewer: React.FC<AgentEngineMetricsViewerProps> = ({ con
                                             <Tooltip 
                                                 cursor={{ fill: '#374151' }}
                                                 contentStyle={{ backgroundColor: '#1F2937', borderColor: '#4B5563', borderRadius: '0.375rem', color: '#F3F4F6', fontSize: '13px' }}
-                                                formatter={(value: number, name: string) => [`${Number(value).toFixed(0)} ms`, name]}
+                                                formatter={(value: number, name: string) => [formatLatencyMs(value), name]}
                                             />
                                             <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                                             <Bar dataKey="p50Latency" name="Median (P50 ms)" fill="#06b6d4" radius={[4, 4, 0, 0]} maxBarSize={40} />

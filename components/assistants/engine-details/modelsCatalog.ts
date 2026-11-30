@@ -65,6 +65,13 @@ export const inferModelVisibility = (
 ): { visibility: ModelVisibility; visibilityNote?: string; isPartner?: boolean } => {
     const isPartner = isPartnerModelId(id);
 
+    if (id === 'gemini-4-neon-cyber-permissive') {
+        return {
+            visibility: 'GA',
+            visibilityNote: 'GA via Fairwind Program allowlist — defensive cybersecurity workloads (global, us, eu)',
+            isPartner: false,
+        };
+    }
     if (KNOWN_INTERNAL_MODEL_IDS.has(id) || id.includes('early-exp')) {
         return {
             visibility: 'INTERNAL',
@@ -90,6 +97,7 @@ export const inferModelVisibility = (
 
 export const formatModelDisplayName = (id: string): string => {
     if (id === 'gemini-4-neon') return 'Gemini 4 Neon';
+    if (id === 'gemini-4-neon-cyber-permissive') return 'Gemini 4 Neon for Cyber';
     if (id === 'gemini-4-argon') return 'Gemini 4 Argon';
     if (id === 'gemini-4-argon-fast') return 'Gemini 4 Argon Fast';
     if (id === 'gemini-4-carbon') return 'Gemini 4 Carbon';
@@ -134,6 +142,9 @@ export const getModelDefaultDescription = (id: string): string => {
     if (id === 'gemini-4-neon') {
         return 'Frontier Gemini 4 Pro reasoning model for complex analysis, coding, and agentic workflows.';
     }
+    if (id === 'gemini-4-neon-cyber-permissive') {
+        return 'Defensive cybersecurity-tuned Gemini 4 Neon model available via the Fairwind Program allowlist.';
+    }
     if (id === 'gemini-4-argon' || id === 'gemini-4-argon-fast') {
         return 'Next-generation frontier reasoning model for complex analysis, coding, and agentic workflows.';
     }
@@ -162,16 +173,19 @@ export const getModelDefaultDescription = (id: string): string => {
         return 'Our most intelligent Flash model.';
     }
     if (id === 'gemini-2.5-pro') {
-        return 'More powerful model for complex tasks.';
+        return 'Legacy / retired model — migrate to Gemini 4 (gemini-4-neon / gemini-4-argon) or Gemini 3.8 Flash (gemini-3.8-flash).';
     }
     if (id === 'gemini-3.1-pro-preview' || id === 'gemini-3.1-pro') {
         return 'State-of-the-art reasoning and deep multi-step thinking.';
     }
-    if (id === 'gemini-3.5-flash' || id === 'gemini-3.6-flash' || id === 'gemini-3.7-flash') {
+    if (id === 'gemini-3.6-flash') {
+        return 'Retired Nov 17, 2026 — migrate to Gemini 3.8 Flash.';
+    }
+    if (id === 'gemini-3.5-flash' || id === 'gemini-3.7-flash') {
         return 'Frontier intelligence built for speed.';
     }
     if (id === 'gemini-2.5-flash') {
-        return 'Fast, balanced intelligence built for speed.';
+        return 'Legacy / retired model — migrate to Gemini 3.8 Flash (gemini-3.8-flash) or Gemini 4 models.';
     }
     if (id === 'claude-opus-5-5' || id.startsWith('claude-opus')) {
         return 'Anthropic Claude frontier intelligence for complex tasks (3P partner model).';
@@ -246,14 +260,6 @@ export const STANDARD_ENTERPRISE_MODELS: EnterpriseModel[] = [
         visibility: 'GA',
     },
     {
-        id: 'gemini-3.6-flash',
-        displayName: 'Gemini 3.6 Flash',
-        description: 'Frontier intelligence built for speed.',
-        isPreview: false,
-        category: 'Flash / Speed',
-        visibility: 'GA',
-    },
-    {
         id: 'gemini-3.5-flash',
         displayName: 'Gemini 3.5 Flash',
         description: 'Frontier intelligence built for speed.',
@@ -269,24 +275,6 @@ export const STANDARD_ENTERPRISE_MODELS: EnterpriseModel[] = [
         category: 'Pro / Reasoning',
         visibility: 'PREVIEW',
         visibilityNote: 'Limited Availability / Preview (_TAG_PREVIEW in ModelRegistry)',
-    },
-    {
-        id: 'gemini-2.5-pro',
-        displayName: 'Gemini 2.5 Pro',
-        description: 'More powerful model for complex tasks.',
-        isPreview: false,
-        category: 'Pro / Reasoning',
-        visibility: 'GA',
-        visibilityNote: 'GA in global, us, and eu (discontinued Oct 20, 2026 in ca and asia-northeast1)',
-    },
-    {
-        id: 'gemini-2.5-flash',
-        displayName: 'Gemini 2.5 Flash',
-        description: 'Fast, balanced intelligence built for speed.',
-        isPreview: false,
-        category: 'Flash / Speed',
-        visibility: 'GA',
-        visibilityNote: 'GA regional fallback (au, kr, and non-3.5 Flash regions)',
     },
     {
         id: 'claude-opus-5-5',

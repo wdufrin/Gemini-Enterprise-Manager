@@ -1,5 +1,6 @@
 import {
     ViewDefinition,
+    assertSafeIdentifier,
     hasTable,
     getLogsSource,
     resolveSinkTable,
@@ -14,11 +15,24 @@ const buildConnectorUsageViewDdl = (
     viewName: string,
     lookbackDays?: number
 ): string => {
+    assertSafeIdentifier(projectId, 'project');
+    assertSafeIdentifier(dataset, 'dataset');
+    assertSafeIdentifier(viewName, 'view');
+
     const lookbackExpr = lookbackDays
         ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${lookbackDays} DAY)`
         : null;
 
-    if (hasTable(tables, '_AllLogs')) {
+    const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables, {
+        requiredColumns: ['timestamp', 'insertId', 'trace', 'spanId'],
+        lookbackDays,
+    });
+    const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables, {
+        requiredColumns: ['timestamp', 'insertId', 'trace'],
+        lookbackDays,
+    });
+
+    if (!sinkInference.hasAnyTable && !sinkActivity.hasAnyTable && hasTable(tables, '_AllLogs')) {
         const logsSource = getLogsSource(projectId, dataset, tables);
         const aliasedTimeFilter = lookbackExpr ? `\n    AND t.timestamp >= ${lookbackExpr}` : '';
         const unaliasedTimeFilter = lookbackExpr ? `\n    AND timestamp >= ${lookbackExpr}` : '';
@@ -98,8 +112,6 @@ WHERE NOT REGEXP_CONTAINS(c.tool_name, r"^(selfawareness|generate_memories|trans
 GROUP BY user_email, connector_name, connector_type;`;
     }
 
-    const sinkInference = resolveSinkTable(projectId, dataset, INFERENCE_DETAILS_TABLE, tables);
-    const sinkActivity = resolveSinkTable(projectId, dataset, USER_ACTIVITY_TABLE, tables);
     const includeInference = sinkInference.hasAnyTable || !sinkActivity.hasAnyTable;
     const includeActivity = sinkActivity.hasAnyTable || !sinkInference.hasAnyTable;
     const sinkWhereClause = lookbackExpr ? `\n    WHERE timestamp >= ${lookbackExpr}` : '';
