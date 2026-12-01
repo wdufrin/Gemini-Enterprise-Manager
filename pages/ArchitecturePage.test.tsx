@@ -23,15 +23,41 @@ import { GraphEdge, GraphNode } from '../types';
 vi.mock('../components/architecture/ArchitectureGraph', () => ({
   default: ({
     nodes,
+    highlightedNodeIds,
+    onNodeHover,
+    onNodeClick,
+    onDrillDomain,
     onToggleCluster,
   }: {
     nodes: GraphNode[];
+    highlightedNodeIds?: Set<string> | null;
+    onNodeHover?: (nodeId: string | null) => void;
+    onNodeClick?: (nodeId: string) => void;
+    onDrillDomain?: (domainKey: string) => void;
     onToggleCluster?: (clusterId: string) => void;
   }) => (
-    <div data-testid="mock-architecture-graph">
+    <div
+      data-testid="mock-architecture-graph"
+      data-has-highlight={highlightedNodeIds ? 'true' : 'false'}
+    >
       {nodes.map((n) => (
-        <div key={n.id} data-testid={`graph-node-${n.id}`}>
+        <div
+          key={n.id}
+          data-testid={`graph-node-${n.id}`}
+          data-dimmed={highlightedNodeIds && !highlightedNodeIds.has(n.id) ? 'true' : 'false'}
+          onMouseEnter={() => onNodeHover?.(n.id)}
+          onClick={() => onNodeClick?.(n.id)}
+        >
           <span>{n.label}</span>
+          {n.type === 'DomainBox' && onDrillDomain && (
+            <button
+              type="button"
+              data-testid={`mock-drill-${n.id}`}
+              onClick={() => onDrillDomain(n.id.replace(/^domain:/, ''))}
+            >
+              Drill
+            </button>
+          )}
           {n.type === 'Cluster' && onToggleCluster && (
             <button
               type="button"
@@ -147,5 +173,49 @@ describe('ArchitecturePage Component Key & Selective Collapse', () => {
     expect(screen.getByTestId('graph-node-vpc-1')).toBeInTheDocument();
     expect(screen.queryByTestId('collapse-section-domain-apps')).not.toBeInTheDocument();
     expect(screen.getByTestId('collapse-section-domain-networking')).toBeInTheDocument();
+  });
+
+  it('never leaves tiles dimmed after hovering and expanding, drilling in, or jumping to an app', () => {
+    render(
+      <ArchitecturePage
+        projectNumber="123"
+        setProjectNumber={vi.fn()}
+        onNavigate={vi.fn()}
+        onDirectQuery={vi.fn()}
+        nodes={sampleNodes}
+        edges={sampleEdges}
+        logs={['Scan complete']}
+        isLoading={false}
+        error={null}
+        onScan={vi.fn()}
+      />,
+    );
+
+    // Hover over Networking DomainBox (sets hoveredNodeId = 'domain:networking')
+    fireEvent.mouseEnter(screen.getByTestId('graph-node-domain:networking'));
+    expect(screen.getByTestId('mock-architecture-graph')).toHaveAttribute(
+      'data-has-highlight',
+      'true',
+    );
+
+    // Click Drill In WITHOUT mouseLeave firing (exact ReactFlow unmount behavior)
+    fireEvent.click(screen.getByTestId('mock-drill-domain:networking'));
+    // Stale hover must be cleared — NO visible tile should be dimmed!
+    expect(screen.getByTestId('mock-architecture-graph')).toHaveAttribute(
+      'data-has-highlight',
+      'false',
+    );
+    expect(screen.getByTestId('graph-node-vpc-1')).toHaveAttribute('data-dimmed', 'false');
+
+    // Select a node, then Jump to App where that selected node is no longer on canvas
+    fireEvent.click(screen.getByTestId('graph-node-vpc-1'));
+    fireEvent.change(screen.getByTestId('architecture-app-scope-select'), {
+      target: { value: 'eng-1' },
+    });
+    expect(screen.getByTestId('mock-architecture-graph')).toHaveAttribute(
+      'data-has-highlight',
+      'false',
+    );
+    expect(screen.getByTestId('graph-node-eng-1')).toHaveAttribute('data-dimmed', 'false');
   });
 });

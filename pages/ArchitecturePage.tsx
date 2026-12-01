@@ -283,11 +283,13 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     setDensityMode('overview');
     setActiveFindingId(null);
     setSelectedNodeId(null);
+    setHoveredNodeId(null);
   }, []);
 
   const handleToggleDomainExpand = useCallback(
     (domKey: ArchitectureDomainKey) => {
       setDensityMode('overview');
+      setHoveredNodeId(null);
       const isCurrentlyDrilled = drilledDomain === domKey;
       const isCurrentlyExpanded = expandedDomains.has(domKey) || isCurrentlyDrilled;
 
@@ -326,10 +328,12 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     setFocusedEngineId(null);
     setDrilledDomain(domKey);
     setSelectedNodeId(null);
+    setHoveredNodeId(null);
   }, []);
 
   const handleToggleCluster = useCallback(
     (clusterId: string) => {
+      setHoveredNodeId(null);
       const existingNode = nodes.find((n) => n.id === clusterId);
       if (existingNode?.label) {
         const cleanLabel = existingNode.label.replace(/\s*\(\d+\)$/, '');
@@ -355,12 +359,14 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     setFocusedEngineId(engineId);
     setSelectedNodeId(null);
     setActiveFindingId(null);
+    setHoveredNodeId(null);
   }, []);
 
   const handleExpandAllDomains = useCallback(() => {
     setDensityMode('overview');
     setExpandedDomains(new Set(availableDomains));
     setSelectedNodeId(null);
+    setHoveredNodeId(null);
   }, [availableDomains]);
 
   const handleContractAllDomains = useCallback(() => {
@@ -371,6 +377,7 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     setExpandedClusterIds(new Set());
     setExpandedClusterLabels({});
     setSelectedNodeId(null);
+    setHoveredNodeId(null);
   }, []);
 
   const handleNodeClick = useCallback((nodeId: string) => {
@@ -397,8 +404,24 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     return { edgesByTarget: byTarget, edgesBySource: bySource };
   }, [edges]);
 
+  const renderedNodeIds = useMemo(
+    () => new Set(nodes.map((n) => n.id)),
+    [nodes],
+  );
+
+  // Clear stale hover state if the hovered node was unmounted (e.g. after Expand / Drill In / Jump to App)
+  useEffect(() => {
+    if (hoveredNodeId && !renderedNodeIds.has(hoveredNodeId)) {
+      setHoveredNodeId(null);
+    }
+  }, [hoveredNodeId, renderedNodeIds]);
+
   const highlightedGraphElements = useMemo(() => {
-    const targetId = hoveredNodeId || selectedNodeId;
+    const activeHovered =
+      hoveredNodeId && renderedNodeIds.has(hoveredNodeId) ? hoveredNodeId : null;
+    const activeSelected =
+      selectedNodeId && renderedNodeIds.has(selectedNodeId) ? selectedNodeId : null;
+    const targetId = activeHovered || activeSelected;
     if (!targetId) return { nodeIds: null, edgeIds: null };
 
     const nodeIds = new Set<string>([targetId]);
@@ -446,7 +469,7 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
     }
 
     return { nodeIds, edgeIds };
-  }, [hoveredNodeId, selectedNodeId, isHighLevelLandscape, edgesBySource, edgesByTarget]);
+  }, [hoveredNodeId, selectedNodeId, renderedNodeIds, isHighLevelLandscape, edgesBySource, edgesByTarget]);
 
   const visibleNodeIds = useMemo(() => {
     if (activeFinding) {
@@ -1019,6 +1042,7 @@ const ArchitecturePage: React.FC<ArchitecturePageProps> = ({
                     setFocusedEngineId(e.target.value || null);
                     setDrilledDomain(null);
                     setSelectedNodeId(null);
+                    setHoveredNodeId(null);
                   }}
                   className="h-8 bg-gray-900/95 border border-gray-700 rounded-lg px-2.5 text-xs font-medium text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-lg max-w-[200px]"
                 >

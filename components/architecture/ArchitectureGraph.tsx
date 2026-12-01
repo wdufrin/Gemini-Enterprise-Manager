@@ -221,13 +221,18 @@ const ArchitectureGraphContent: React.FC<ArchitectureGraphProps> = ({
   const [rfEdges, setEdges, onEdgesChange] = useEdgesState([]);
 
   useEffect(() => {
+    const hasVisibleHighlight = Boolean(
+      highlightedNodeIds &&
+        highlightedNodeIds.size > 0 &&
+        structuralNodes.some((n) => highlightedNodeIds.has(n.id)),
+    );
     setNodes(
       structuralNodes.map((n) => ({
         ...n,
         selected: n.id === selectedNodeId,
         data: {
           ...n.data,
-          isDimmed: highlightedNodeIds ? !highlightedNodeIds.has(n.id) : false,
+          isDimmed: hasVisibleHighlight ? !highlightedNodeIds!.has(n.id) : false,
         },
       })),
     );
@@ -235,10 +240,15 @@ const ArchitectureGraphContent: React.FC<ArchitectureGraphProps> = ({
   }, [structuralNodes, setNodes]);
 
   useEffect(() => {
-    setNodes((prev) =>
-      prev.map((n) => {
-        const nextDimmed = highlightedNodeIds
-          ? !highlightedNodeIds.has(n.id)
+    setNodes((prev) => {
+      const hasVisibleHighlight = Boolean(
+        highlightedNodeIds &&
+          highlightedNodeIds.size > 0 &&
+          prev.some((n) => highlightedNodeIds.has(n.id)),
+      );
+      return prev.map((n) => {
+        const nextDimmed = hasVisibleHighlight
+          ? !highlightedNodeIds!.has(n.id)
           : false;
         const nextSelected = n.id === selectedNodeId;
         if (n.data.isDimmed === nextDimmed && n.selected === nextSelected) {
@@ -252,8 +262,8 @@ const ArchitectureGraphContent: React.FC<ArchitectureGraphProps> = ({
             isDimmed: nextDimmed,
           },
         };
-      }),
-    );
+      });
+    });
   }, [highlightedNodeIds, selectedNodeId, setNodes]);
 
   useEffect(() => {
