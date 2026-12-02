@@ -17,7 +17,10 @@
 import {
   Config,
   CustomRole,
+  IamDenyPolicy,
   IamPolicy,
+  Operation,
+  OrganizationMetadata,
   ServiceAccount,
   WorkloadIdentityPool,
   WorkloadIdentityProvider,
@@ -267,22 +270,116 @@ export const listWorkloadIdentityPools = async (
   return allPools;
 };
 
-export const listWorkforcePools = async (
+export const getProjectOrganizationId = async (
   projectId: string,
-): Promise<WorkloadIdentityPool[]> => {
+): Promise<string | null> => {
   const ancestry = await gapiRequest<{
     ancestor?: Array<{ resourceId?: { type?: string; id?: string } }>;
   }>(
-    `https://cloudresourcemanager.googleapis.com/v1/projects/${projectId}:getAncestry`,
+    `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(projectId)}:getAncestry`,
     "POST",
     projectId,
     undefined,
     {},
+    undefined,
+    true,
   );
   const orgEntry = (ancestry.ancestor || []).find(
     (a) => a.resourceId?.type === "organization" && a.resourceId?.id,
   );
-  const orgId = orgEntry?.resourceId?.id;
+  return orgEntry?.resourceId?.id || null;
+};
+
+export const getOrganizationMetadata = async (
+  organizationId: string,
+  quotaProjectId?: string,
+): Promise<OrganizationMetadata> => {
+  const trimmedOrgId = organizationId.trim().replace(/^organizations\//, "");
+  if (!trimmedOrgId) {
+    throw new Error("Organization ID is required to fetch organization metadata.");
+  }
+  const response = await gapiRequest<{
+    name?: string;
+    displayName?: string;
+    directoryCustomerId?: string;
+    owner?: { directoryCustomerId?: string };
+  }>(
+    `https://cloudresourcemanager.googleapis.com/v3/organizations/${encodeURIComponent(trimmedOrgId)}`,
+    "GET",
+    quotaProjectId,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  return {
+    organizationId: trimmedOrgId,
+    displayName: response.displayName,
+    directoryCustomerId:
+      response.directoryCustomerId || response.owner?.directoryCustomerId,
+  };
+};
+
+export const testOrganizationIamPermissions = async (
+  organizationId: string,
+  permissions: string[],
+  quotaProjectId?: string,
+): Promise<string[]> => {
+  const trimmedOrgId = organizationId.trim().replace(/^organizations\//, "");
+  if (!trimmedOrgId) {
+    throw new Error("Organization ID is required to test organization IAM permissions.");
+  }
+  const response = await gapiRequest<{ permissions?: string[] }>(
+    `https://cloudresourcemanager.googleapis.com/v3/organizations/${encodeURIComponent(trimmedOrgId)}:testIamPermissions`,
+    "POST",
+    quotaProjectId,
+    undefined,
+    { permissions },
+    undefined,
+    true,
+  );
+  return response.permissions || [];
+};
+
+export const getOrganizationIamPolicy = async (
+  organizationId: string,
+  quotaProjectId?: string,
+): Promise<IamPolicy> => {
+  const trimmedOrgId = organizationId.trim().replace(/^organizations\//, "");
+  if (!trimmedOrgId) {
+    throw new Error("Organization ID is required to fetch organization IAM policy.");
+  }
+  return gapiRequest<IamPolicy>(
+    `https://cloudresourcemanager.googleapis.com/v3/organizations/${encodeURIComponent(trimmedOrgId)}:getIamPolicy`,
+    "POST",
+    quotaProjectId,
+    undefined,
+    { options: { requestedPolicyVersion: 3 } },
+  );
+};
+
+export const setOrganizationIamPolicy = async (
+  organizationId: string,
+  policy: IamPolicy,
+  quotaProjectId?: string,
+): Promise<IamPolicy> => {
+  const trimmedOrgId = organizationId.trim().replace(/^organizations\//, "");
+  if (!trimmedOrgId) {
+    throw new Error("Organization ID is required to update organization IAM policy.");
+  }
+  return gapiRequest<IamPolicy>(
+    `https://cloudresourcemanager.googleapis.com/v3/organizations/${encodeURIComponent(trimmedOrgId)}:setIamPolicy`,
+    "POST",
+    quotaProjectId,
+    undefined,
+    { policy },
+  );
+};
+
+export const listWorkforcePools = async (
+  projectId: string,
+): Promise<WorkloadIdentityPool[]> => {
+  const orgId = await getProjectOrganizationId(projectId);
   if (!orgId) {
     return [];
   }
@@ -469,4 +566,198 @@ export const setAgentIamPolicy = async (
   }
 
   return gapiRequest<IamPolicy>(url, "POST", config.projectId, undefined, { policy: finalPolicy });
+};
+
+const VALID_DENY_POLICY_ID_REGEX = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/**
+ * Builds the URL-encoded IAM v2 attachment point for a GCP project
+ * (`cloudresourcemanager.googleapis.com%2Fprojects%2F{projectIdOrNumber}`).
+ */
+export const buildProjectDenyPolicyAttachmentPoint = (
+  projectIdOrNumber: string,
+): string => {
+  const trimmed = (projectIdOrNumber || "").trim();
+  if (!trimmed) {
+    throw new Error("Project ID or number is required for IAM deny policy operations.");
+  }
+  return encodeURIComponent(`cloudresourcemanager.googleapis.com/projects/${trimmed}`);
+};
+
+/**
+ * Extracts the trailing `policyId` segment from an IAM v2 policy resource name
+ * (`policies/{attachmentPoint}/denypolicies/{policyId}`).
+ */
+export const extractDenyPolicyId = (policyName?: string): string => {
+  if (!policyName) return "";
+  const parts = policyName.split("/");
+  return parts[parts.length - 1] || "";
+};
+
+const validateDenyPolicyId = (policyId: string): string => {
+  const trimmed = (policyId || "").trim();
+  if (!VALID_DENY_POLICY_ID_REGEX.test(trimmed)) {
+    throw new Error(
+      `Invalid IAM deny policy ID "${policyId}". Policy IDs must be 1-63 lowercase letters, digits, or hyphens and start with a letter or digit.`,
+    );
+  }
+  return trimmed;
+};
+
+/**
+ * Polls an IAM v2 Long-Running Operation (`policies/.../operations/...`) until completion.
+ */
+export const pollIamV2Operation = async <T = IamDenyPolicy>(
+  operation: Operation<T>,
+  quotaProjectId: string,
+  maxAttempts: number = 25,
+  delayMs: number = 1000,
+): Promise<T | undefined> => {
+  let current = operation;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (current.done) {
+      if (current.error) {
+        throw new Error(
+          current.error.message ||
+            `IAM deny policy operation failed (code ${current.error.code ?? "unknown"}).`,
+        );
+      }
+      return current.response;
+    }
+    if (!current.name) {
+      throw new Error("IAM v2 operation response is missing an operation name.");
+    }
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    const opPath = current.name.replace(/^\/+/, "");
+    current = await gapiRequest<Operation<T>>(
+      `https://iam.googleapis.com/v2/${opPath}`,
+      "GET",
+      quotaProjectId,
+    );
+  }
+  if (current.done) {
+    if (current.error) {
+      throw new Error(
+        current.error.message ||
+          `IAM deny policy operation failed (code ${current.error.code ?? "unknown"}).`,
+      );
+    }
+    return current.response;
+  }
+  throw new Error(
+    `Timed out waiting for IAM deny policy operation "${current.name}" to complete.`,
+  );
+};
+
+/**
+ * Lists all IAM v2 Deny Policies attached to the specified GCP project.
+ */
+export const listProjectDenyPolicies = async (
+  projectIdOrNumber: string,
+): Promise<IamDenyPolicy[]> => {
+  const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  let allPolicies: IamDenyPolicy[] = [];
+  let pageToken = "";
+  do {
+    let url = `https://iam.googleapis.com/v2/policies/${attachmentPoint}/denypolicies?pageSize=50`;
+    if (pageToken) url += `&pageToken=${encodeURIComponent(pageToken)}`;
+    const response = await gapiRequest<{
+      policies?: IamDenyPolicy[];
+      nextPageToken?: string;
+    }>(url, "GET", projectIdOrNumber);
+    if (response.policies) {
+      allPolicies = allPolicies.concat(response.policies);
+    }
+    pageToken = response.nextPageToken || "";
+  } while (pageToken);
+  return allPolicies;
+};
+
+/**
+ * Fetches a single IAM v2 Deny Policy attached to the specified GCP project.
+ */
+export const getProjectDenyPolicy = async (
+  projectIdOrNumber: string,
+  policyId: string,
+): Promise<IamDenyPolicy> => {
+  const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  const validId = validateDenyPolicyId(policyId);
+  const url = `https://iam.googleapis.com/v2/policies/${attachmentPoint}/denypolicies/${encodeURIComponent(validId)}`;
+  return gapiRequest<IamDenyPolicy>(url, "GET", projectIdOrNumber);
+};
+
+/**
+ * Creates a new IAM v2 Deny Policy on the specified GCP project and waits for the LRO.
+ */
+export const createProjectDenyPolicy = async (
+  projectIdOrNumber: string,
+  policyId: string,
+  policy: IamDenyPolicy,
+): Promise<IamDenyPolicy> => {
+  const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  const validId = validateDenyPolicyId(policyId);
+  const url = `https://iam.googleapis.com/v2/policies/${attachmentPoint}/denypolicies?policyId=${encodeURIComponent(validId)}`;
+  const op = await gapiRequest<Operation<IamDenyPolicy>>(
+    url,
+    "POST",
+    projectIdOrNumber,
+    undefined,
+    policy,
+  );
+  const resolved = await pollIamV2Operation<IamDenyPolicy>(op, projectIdOrNumber);
+  return resolved || (await getProjectDenyPolicy(projectIdOrNumber, validId));
+};
+
+/**
+ * Updates an existing IAM v2 Deny Policy on the specified GCP project with etag protection
+ * and waits for the LRO.
+ */
+export const updateProjectDenyPolicy = async (
+  projectIdOrNumber: string,
+  policyId: string,
+  policy: IamDenyPolicy,
+): Promise<IamDenyPolicy> => {
+  const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  const validId = validateDenyPolicyId(policyId);
+  let payload: IamDenyPolicy = { ...policy };
+  if (!payload.etag) {
+    const existing = await getProjectDenyPolicy(projectIdOrNumber, validId);
+    if (existing?.etag) {
+      payload = { ...payload, etag: existing.etag };
+    }
+  }
+  const url = `https://iam.googleapis.com/v2/policies/${attachmentPoint}/denypolicies/${encodeURIComponent(validId)}`;
+  const op = await gapiRequest<Operation<IamDenyPolicy>>(
+    url,
+    "PUT",
+    projectIdOrNumber,
+    undefined,
+    payload,
+  );
+  const resolved = await pollIamV2Operation<IamDenyPolicy>(op, projectIdOrNumber);
+  return resolved || (await getProjectDenyPolicy(projectIdOrNumber, validId));
+};
+
+/**
+ * Deletes an IAM v2 Deny Policy attached to the specified GCP project and waits for the LRO.
+ */
+export const deleteProjectDenyPolicy = async (
+  projectIdOrNumber: string,
+  policyId: string,
+  etag?: string,
+): Promise<void> => {
+  const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  const validId = validateDenyPolicyId(policyId);
+  let url = `https://iam.googleapis.com/v2/policies/${attachmentPoint}/denypolicies/${encodeURIComponent(validId)}`;
+  if (etag) {
+    url += `?etag=${encodeURIComponent(etag)}`;
+  }
+  const op = await gapiRequest<Operation<Record<string, unknown>>>(
+    url,
+    "DELETE",
+    projectIdOrNumber,
+  );
+  await pollIamV2Operation(op, projectIdOrNumber);
 };

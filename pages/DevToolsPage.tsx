@@ -47,6 +47,7 @@ export interface DevToolsPageProps {
   projectNumber: string;
   projectId?: string;
   setProjectNumber?: (projectNumber: string) => void;
+  onNavigate?: (page: Page, context?: unknown) => void;
 }
 
 export const FIRST_PARTY_DEVTOOLS_MODELS = [
@@ -232,6 +233,7 @@ export function buildDevToolsCurlPreview(
 const DevToolsPage: React.FC<DevToolsPageProps> = ({
   projectNumber,
   projectId,
+  onNavigate,
 }) => {
   const effectiveProjectId = (projectId || projectNumber || '').trim();
   const {
@@ -623,13 +625,24 @@ const DevToolsPage: React.FC<DevToolsPageProps> = ({
         isRefreshing={isLoading}
         refreshDisabled={!effectiveProjectId}
         secondaryActions={
-          <button
-            type="button"
-            onClick={() => setShowCurlPreview((prev) => !prev)}
-            className="inline-flex items-center px-3 h-9 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs sm:text-sm font-medium text-gray-200 hover:text-white transition-colors"
-          >
-            {showCurlPreview ? 'Hide cURL' : 'Show cURL'}
-          </button>
+          <div className="flex items-center gap-2">
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate(Page.LICENSE, { tab: 'restrict_antigravity' })}
+                className="inline-flex items-center px-3 h-9 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs sm:text-sm font-medium text-blue-300 hover:text-blue-200 transition-colors"
+              >
+                Restrict to Developers
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCurlPreview((prev) => !prev)}
+              className="inline-flex items-center px-3 h-9 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs sm:text-sm font-medium text-gray-200 hover:text-white transition-colors"
+            >
+              {showCurlPreview ? 'Hide cURL' : 'Show cURL'}
+            </button>
+          </div>
         }
         primaryAction={{
           label: isSaving ? 'Saving...' : 'Save Policy',

@@ -43,7 +43,8 @@ export type LicenseTabId =
   | 'allocations'
   | 'user_store_policy'
   | 'group_assignments'
-  | 'automated_pruner';
+  | 'automated_pruner'
+  | 'restrict_antigravity';
 
 const VALID_LICENSE_TABS: readonly LicenseTabId[] = [
   'user_licenses',
@@ -51,9 +52,16 @@ const VALID_LICENSE_TABS: readonly LicenseTabId[] = [
   'user_store_policy',
   'group_assignments',
   'automated_pruner',
+  'restrict_antigravity',
 ];
 
-function getInitialLicenseTab(): LicenseTabId {
+function getInitialLicenseTab(preferredTab?: unknown): LicenseTabId {
+  if (
+    typeof preferredTab === 'string' &&
+    (VALID_LICENSE_TABS as readonly string[]).includes(preferredTab)
+  ) {
+    return preferredTab as LicenseTabId;
+  }
   if (typeof window === 'undefined') return 'user_licenses';
   const search = window.location.search || window.location.hash.split('?')[1] || '';
   const tabParam = new URLSearchParams(search).get('tab');
@@ -63,7 +71,7 @@ function getInitialLicenseTab(): LicenseTabId {
   return 'user_licenses';
 }
 
-export function useLicenseManagement(projectNumber: string) {
+export function useLicenseManagement(projectNumber: string, preferredTab?: LicenseTabId) {
   const { toast } = useToast();
   const { appLocation, userStoreId, setAppLocation, setUserStoreId } = useWorkspaceScope();
 
@@ -123,7 +131,15 @@ export function useLicenseManagement(projectNumber: string) {
   const [inputDateValue, setInputDateValue] = useState<string>('');
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<LicenseTabId>(getInitialLicenseTab);
+  const [activeTab, setActiveTab] = useState<LicenseTabId>(() =>
+    getInitialLicenseTab(preferredTab),
+  );
+
+  useEffect(() => {
+    if (preferredTab && (VALID_LICENSE_TABS as readonly string[]).includes(preferredTab)) {
+      setActiveTab(preferredTab);
+    }
+  }, [preferredTab]);
 
   // Billing Account State
   const [billingAccountId, setBillingAccountId] = useState('');

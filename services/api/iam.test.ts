@@ -28,7 +28,17 @@ vi.mock("./core", () => ({
   DISCOVERY_API_VERSION: "v1alpha",
 }));
 
-import { checkServiceAccountPermissions } from "./iam";
+import {
+  buildProjectDenyPolicyAttachmentPoint,
+  checkServiceAccountPermissions,
+  createProjectDenyPolicy,
+  deleteProjectDenyPolicy,
+  extractDenyPolicyId,
+  getOrganizationMetadata,
+  getProjectOrganizationId,
+  listProjectDenyPolicies,
+  updateProjectDenyPolicy,
+} from "./iam";
 
 describe("checkServiceAccountPermissions", () => {
   beforeEach(() => {
@@ -148,5 +158,158 @@ describe("checkServiceAccountPermissions", () => {
     expect(result.missing).toEqual(["discoveryengine.dataStores.create"]);
     expect(gapiRequestMock).toHaveBeenCalledTimes(1);
     expect(String(gapiRequestMock.mock.calls[0][0])).toContain(":testIamPermissions");
+  });
+});
+
+describe("IAM v2 Deny Policy & Organization metadata helpers", () => {
+  beforeEach(() => {
+    gapiRequestMock.mockReset();
+  });
+
+  it("encodes project attachment point and rejects empty project IDs", () => {
+    expect(buildProjectDenyPolicyAttachmentPoint("123456789")).toBe(
+      "cloudresourcemanager.googleapis.com%2Fprojects%2F123456789",
+    );
+    expect(() => buildProjectDenyPolicyAttachmentPoint("   ")).toThrow(
+      /Project ID or number is required/i,
+    );
+    expect(
+      extractDenyPolicyId(
+        "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/deny-agy",
+      ),
+    ).toBe("deny-agy");
+  });
+
+  it("resolves parent organization ID and extracts directoryCustomerId", async () => {
+    gapiRequestMock
+      .mockResolvedValueOnce({
+        ancestor: [
+          { resourceId: { type: "project", id: "my-proj" } },
+          { resourceId: { type: "organization", id: "987654321" } },
+        ],
+      })
+      .mockResolvedValueOnce({
+        displayName: "example.com",
+        owner: { directoryCustomerId: "C01Abc35" },
+      });
+
+    const orgId = await getProjectOrganizationId("my-proj");
+    expect(orgId).toBe("987654321");
+
+    const meta = await getOrganizationMetadata("987654321", "my-proj");
+    expect(meta).toEqual({
+      organizationId: "987654321",
+      displayName: "example.com",
+      directoryCustomerId: "C01Abc35",
+    });
+    expect(String(gapiRequestMock.mock.calls[1][0])).toBe(
+      "https://cloudresourcemanager.googleapis.com/v3/organizations/987654321",
+    );
+    expect(gapiRequestMock.mock.calls[1][1]).toBe("GET");
+  });
+
+  it("paginates listProjectDenyPolicies against the URL-encoded IAM v2 endpoint", async () => {
+    gapiRequestMock
+      .mockResolvedValueOnce({
+        policies: [{ name: "policies/.../denypolicies/p1", rules: [] }],
+        nextPageToken: "next-tok",
+      })
+      .mockResolvedValueOnce({
+        policies: [{ name: "policies/.../denypolicies/p2", rules: [] }],
+      });
+
+    const policies = await listProjectDenyPolicies("123456789");
+    expect(policies).toHaveLength(2);
+    expect(String(gapiRequestMock.mock.calls[0][0])).toBe(
+      "https://iam.googleapis.com/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies?pageSize=50",
+    );
+    expect(String(gapiRequestMock.mock.calls[1][0])).toContain("pageToken=next-tok");
+  });
+
+  it("creates a deny policy, polls the IAM v2 LRO, and throws explicitly if the LRO returns an error", async () => {
+    const policyPayload = {
+      displayName: "Deny Antigravity",
+      rules: [
+        {
+          denyRule: {
+            deniedPrincipals: ["principalSet://goog/cloudIdentityCustomerId/C01Abc35"],
+            deniedPermissions: ["businessaicode.googleapis.com/locations.*"],
+          },
+        },
+      ],
+    };
+
+    // Happy path: LRO already done
+    gapiRequestMock.mockResolvedValueOnce({
+      name: "policies/x/operations/op-1",
+      done: true,
+      response: { ...policyPayload, name: "policies/x/denypolicies/deny-agy", etag: "etag-1" },
+    });
+
+    const created = await createProjectDenyPolicy("123456", "deny-agy", policyPayload);
+    expect(created.etag).toBe("etag-1");
+    expect(String(gapiRequestMock.mock.calls[0][0])).toContain(
+      "/denypolicies?policyId=deny-agy",
+    );
+
+    // Negative path: LRO returns error
+    gapiRequestMock.mockResolvedValueOnce({
+      name: "policies/x/operations/op-2",
+      done: true,
+      error: { code: 7, message: "PERMISSION_DENIED: missing iam.denypolicies.create" },
+    });
+
+    await expect(
+      createProjectDenyPolicy("123456", "deny-agy", policyPayload),
+    ).rejects.toThrow(/missing iam\.denypolicies\.create/i);
+  });
+
+  it("rejects malformed deny policy IDs before issuing network calls", async () => {
+    const dummyPolicy = { displayName: "Bad", rules: [] };
+    await expect(
+      createProjectDenyPolicy("123456", "Invalid_Upper", dummyPolicy),
+    ).rejects.toThrow(/Invalid IAM deny policy ID/i);
+    await expect(
+      updateProjectDenyPolicy("123456", "../traversal", dummyPolicy),
+    ).rejects.toThrow(/Invalid IAM deny policy ID/i);
+    await expect(deleteProjectDenyPolicy("123456", "-leading-dash")).rejects.toThrow(
+      /Invalid IAM deny policy ID/i,
+    );
+    expect(gapiRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("fetches etag when missing on updateProjectDenyPolicy and passes etag on deleteProjectDenyPolicy", async () => {
+    gapiRequestMock
+      .mockResolvedValueOnce({
+        name: "policies/x/denypolicies/deny-agy",
+        etag: "server-etag-42",
+        rules: [],
+      })
+      .mockResolvedValueOnce({
+        name: "policies/x/operations/op-upd",
+        done: true,
+        response: {
+          name: "policies/x/denypolicies/deny-agy",
+          etag: "server-etag-43",
+          rules: [],
+        },
+      });
+
+    const updated = await updateProjectDenyPolicy("123456", "deny-agy", {
+      displayName: "Updated",
+      rules: [],
+    });
+    expect(updated.etag).toBe("server-etag-43");
+    expect(gapiRequestMock.mock.calls[1][1]).toBe("PUT");
+    expect((gapiRequestMock.mock.calls[1][4] as { etag?: string }).etag).toBe("server-etag-42");
+
+    gapiRequestMock.mockResolvedValueOnce({
+      name: "policies/x/operations/op-del",
+      done: true,
+      response: {},
+    });
+    await deleteProjectDenyPolicy("123456", "deny-agy", "server-etag-43");
+    expect(gapiRequestMock.mock.calls[2][1]).toBe("DELETE");
+    expect(String(gapiRequestMock.mock.calls[2][0])).toContain("etag=server-etag-43");
   });
 });

@@ -88,7 +88,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
     case Page.AGENT_BUILDER:
       return <AgentBuilderPage {...projectProps} context={pageContext} onBuildTriggered={onBuildTriggered} />;
     case Page.DEV_TOOLS:
-      return <DevToolsPage {...projectProps} />;
+      return <DevToolsPage {...projectProps} onNavigate={onNavigate} />;
     case Page.CHAT:
       return <AssistantPage {...projectProps} context={pageContext} accessToken={accessToken} userProfile={userProfile} onBuildTriggered={onBuildTriggered} onNavigate={onNavigate} />;
     case Page.DATA_STORES:
@@ -102,7 +102,15 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
     case Page.CONFIG_AUDIT:
       return <ConfigAuditPage projectNumber={projectNumber} projectId={projectId} accessToken={accessToken} />;
     case Page.LICENSE:
-      return <LicensePage {...projectProps} onBuildTriggered={onBuildTriggered} />;
+      return (
+        <LicensePage
+          {...projectProps}
+          onBuildTriggered={onBuildTriggered}
+          userProfile={userProfile}
+          context={pageContext}
+          onNavigate={onNavigate}
+        />
+      );
     case Page.GE_QUOTA_USAGE:
       return <GEQuotaUsagePage projectNumber={projectNumber} projectId={projectId} />;
     case Page.ARCHITECTURE:

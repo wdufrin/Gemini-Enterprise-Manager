@@ -770,6 +770,43 @@ export interface IamPolicy {
   auditConfigs?: unknown[];
 }
 
+export interface IamDenyRule {
+  deniedPrincipals?: string[];
+  exceptionPrincipals?: string[];
+  deniedPermissions?: string[];
+  exceptionPermissions?: string[];
+  denialCondition?: {
+    title?: string;
+    description?: string;
+    expression: string;
+    location?: string;
+  };
+}
+
+export interface IamDenyPolicyRule {
+  description?: string;
+  denyRule?: IamDenyRule;
+}
+
+export interface IamDenyPolicy {
+  name?: string;
+  uid?: string;
+  kind?: string;
+  displayName?: string;
+  annotations?: Record<string, string>;
+  etag?: string;
+  createTime?: string;
+  updateTime?: string;
+  deleteTime?: string;
+  rules: IamDenyPolicyRule[];
+}
+
+export interface OrganizationMetadata {
+  organizationId: string;
+  displayName?: string;
+  directoryCustomerId?: string;
+}
+
 export interface ServiceAccount {
   name: string;
   projectId?: string;

@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { Page } from '../types';
+import { Page, UserProfile } from '../types';
 import PageShell from '../components/layout/PageShell';
 import PageHeader from '../components/layout/PageHeader';
 import ScopeBar from '../components/layout/ScopeBar';
@@ -27,12 +27,16 @@ import { UserStoreConfigTab } from '../components/license/UserStoreConfigTab';
 import { GroupAssignmentsTab } from '../components/license/GroupAssignmentsTab';
 import { LicenseModals } from '../components/license/LicenseModals';
 import { PrunerDeploymentModal } from '../components/license/PrunerDeploymentModal';
+import { RestrictAntigravityTab } from '../components/license/RestrictAntigravityTab';
 
 export interface LicensePageProps {
   projectNumber: string;
   projectId?: string;
   setProjectNumber: (projectNumber: string) => void;
   onBuildTriggered?: (buildId: string, projectId?: string) => void;
+  userProfile?: UserProfile | null;
+  context?: { tab?: LicenseTabId } | null;
+  onNavigate?: (page: Page, context?: unknown) => void;
 }
 
 const LICENSE_TAB_ITEMS: readonly TabItem<LicenseTabId>[] = [
@@ -41,14 +45,18 @@ const LICENSE_TAB_ITEMS: readonly TabItem<LicenseTabId>[] = [
   { id: 'user_store_policy', label: 'Auto-Licensing & Overage Policy' },
   { id: 'group_assignments', label: 'Group License Assignments' },
   { id: 'automated_pruner', label: 'Automated License Pruner' },
+  { id: 'restrict_antigravity', label: 'Restrict Antigravity' },
 ];
 
 const LicensePage: React.FC<LicensePageProps> = ({
   projectNumber,
   projectId,
   onBuildTriggered,
+  userProfile,
+  context,
+  onNavigate,
 }) => {
-  const licenseState = useLicenseManagement(projectNumber);
+  const licenseState = useLicenseManagement(projectNumber, context?.tab);
 
   const handleBuildTriggered = (buildId: string, buildProjectId?: string) => {
     onBuildTriggered?.(buildId, buildProjectId);
@@ -264,6 +272,14 @@ const LicensePage: React.FC<LicensePageProps> = ({
           onCloseReport={() => licenseState.setActiveReport(null)}
           onEditService={licenseState.handleEditService}
           onDeleteService={(name) => licenseState.setServiceToDelete(name)}
+        />
+      ) : licenseState.activeTab === 'restrict_antigravity' ? (
+        <RestrictAntigravityTab
+          projectNumber={projectNumber}
+          projectId={projectId}
+          appLocation={licenseState.apiConfig.appLocation}
+          userProfile={userProfile}
+          onNavigate={onNavigate}
         />
       ) : (
         <PrunerDeploymentModal
