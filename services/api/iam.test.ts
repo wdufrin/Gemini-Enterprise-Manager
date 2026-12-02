@@ -208,22 +208,64 @@ describe("IAM v2 Deny Policy & Organization metadata helpers", () => {
     expect(gapiRequestMock.mock.calls[1][1]).toBe("GET");
   });
 
-  it("paginates listProjectDenyPolicies against the URL-encoded IAM v2 endpoint", async () => {
+  it("paginates listProjectDenyPolicies and hydrates rules + etag via GetPolicy (IAM v2 ListPolicies omits rules)", async () => {
     gapiRequestMock
+      // Page 1 of listPolicies (metadata only, matching real IAM v2 behavior)
       .mockResolvedValueOnce({
-        policies: [{ name: "policies/.../denypolicies/p1", rules: [] }],
+        policies: [
+          {
+            name: "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p1",
+            displayName: "Policy 1",
+          },
+        ],
         nextPageToken: "next-tok",
       })
+      // Page 2 of listPolicies (metadata only)
       .mockResolvedValueOnce({
-        policies: [{ name: "policies/.../denypolicies/p2", rules: [] }],
+        policies: [
+          {
+            name: "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p2",
+            displayName: "Policy 2",
+          },
+        ],
+      })
+      // Hydration GET for p1
+      .mockResolvedValueOnce({
+        name: "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p1",
+        displayName: "Policy 1",
+        etag: "etag-p1",
+        rules: [
+          {
+            denyRule: {
+              deniedPrincipals: ["principalSet://goog/cloudIdentityCustomerId/C02uo0u3u"],
+              deniedPermissions: ["businessaicode.googleapis.com/locations.*"],
+            },
+          },
+        ],
+      })
+      // Hydration GET for p2
+      .mockResolvedValueOnce({
+        name: "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p2",
+        displayName: "Policy 2",
+        etag: "etag-p2",
+        rules: [],
       });
 
     const policies = await listProjectDenyPolicies("123456789");
     expect(policies).toHaveLength(2);
+    expect(policies[0].etag).toBe("etag-p1");
+    expect(policies[0].rules).toHaveLength(1);
+    expect(policies[1].etag).toBe("etag-p2");
     expect(String(gapiRequestMock.mock.calls[0][0])).toBe(
       "https://iam.googleapis.com/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies?pageSize=50",
     );
     expect(String(gapiRequestMock.mock.calls[1][0])).toContain("pageToken=next-tok");
+    expect(String(gapiRequestMock.mock.calls[2][0])).toBe(
+      "https://iam.googleapis.com/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p1",
+    );
+    expect(String(gapiRequestMock.mock.calls[3][0])).toBe(
+      "https://iam.googleapis.com/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/p2",
+    );
   });
 
   it("creates a deny policy, polls the IAM v2 LRO, and throws explicitly if the LRO returns an error", async () => {

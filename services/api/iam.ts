@@ -653,11 +653,18 @@ export const pollIamV2Operation = async <T = IamDenyPolicy>(
 
 /**
  * Lists all IAM v2 Deny Policies attached to the specified GCP project.
+ *
+ * NOTE: IAM v2 `policies.listPolicies` only returns policy metadata (`name`, `uid`,
+ * `displayName`, timestamps) and omits `rules` and `etag`. When `hydrateRules` is
+ * `true` (default), each policy lacking `rules` is fetched via `getProjectDenyPolicy`
+ * so callers receive full `rules` and `etag` values (GCP limits projects to <=5 deny policies).
  */
 export const listProjectDenyPolicies = async (
   projectIdOrNumber: string,
+  options?: { hydrateRules?: boolean },
 ): Promise<IamDenyPolicy[]> => {
   const attachmentPoint = buildProjectDenyPolicyAttachmentPoint(projectIdOrNumber);
+  const hydrateRules = options?.hydrateRules !== false;
   let allPolicies: IamDenyPolicy[] = [];
   let pageToken = "";
   do {
@@ -672,7 +679,23 @@ export const listProjectDenyPolicies = async (
     }
     pageToken = response.nextPageToken || "";
   } while (pageToken);
-  return allPolicies;
+
+  if (!hydrateRules || allPolicies.length === 0) {
+    return allPolicies;
+  }
+
+  return Promise.all(
+    allPolicies.map(async (policy) => {
+      if (Array.isArray(policy.rules) && policy.etag) {
+        return policy;
+      }
+      const policyId = extractDenyPolicyId(policy.name);
+      if (!policyId) {
+        return policy;
+      }
+      return getProjectDenyPolicy(projectIdOrNumber, policyId);
+    }),
+  );
 };
 
 /**

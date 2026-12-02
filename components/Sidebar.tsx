@@ -434,7 +434,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   Gemini Enterprise
                 </span>
                 <span className="text-[10px] text-gray-400 font-mono mt-1">
-                  Control Plane · v0.1202.414
+                  Control Plane · v0.1202.415
                 </span>
               </div>
             )}
