@@ -343,7 +343,7 @@ describe('BulkAssignCsvModal & Regional License Cache / Pruner Fixes (Item #10a)
     // Clicking Setup Auto-Pruner switches directly to Tab 5 instead of opening a duplicate modal
     fireEvent.click(screen.getByRole('button', { name: /Setup Auto-Pruner/i }));
     expect(
-      screen.getByRole('tab', { name: /Automated License Pruner/i }),
+      screen.getByRole('tab', { name: /Automated Pruner/i }),
     ).toHaveAttribute('aria-selected', 'true');
   });
 });
