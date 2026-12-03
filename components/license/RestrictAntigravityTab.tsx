@@ -131,6 +131,7 @@ export const RestrictAntigravityTab: React.FC<RestrictAntigravityTabProps> = ({
   const [newExceptionInput, setNewExceptionInput] = useState('');
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('wildcard');
   const [isDeployingDeny, setIsDeployingDeny] = useState(false);
+  const [showDeployDenyConfirm, setShowDeployDenyConfirm] = useState(false);
   const [isDeletingDeny, setIsDeletingDeny] = useState(false);
   const [showDeleteDenyConfirm, setShowDeleteDenyConfirm] = useState(false);
   const [showCliPreview, setShowCliPreview] = useState(false);
@@ -753,6 +754,7 @@ export const RestrictAntigravityTab: React.FC<RestrictAntigravityTabProps> = ({
 
       setExistingDenyPolicy(saved);
       hydrateFromExistingDenyPolicy(saved);
+      setShowDeployDenyConfirm(false);
       toast.success(
         existingDenyPolicy
           ? `Updated IAM Deny Policy "${policyId.trim()}". Allow a few minutes for IAM propagation.`
@@ -983,6 +985,52 @@ export const RestrictAntigravityTab: React.FC<RestrictAntigravityTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Deploy / Update Deny Policy Confirmation Modal */}
+      <ConfirmationModal
+        isOpen={showDeployDenyConfirm}
+        onClose={() => setShowDeployDenyConfirm(false)}
+        onConfirm={() => void handleDeployOrUpdateDenyPolicy()}
+        title={
+          existingDenyPolicy
+            ? 'Update Antigravity IAM Deny Policy?'
+            : 'Deploy Antigravity IAM Deny Policy?'
+        }
+        confirmText={
+          isDeployingDeny
+            ? existingDenyPolicy
+              ? 'Updating...'
+              : 'Deploying...'
+            : existingDenyPolicy
+              ? 'Confirm & Update Policy'
+              : 'Confirm & Deploy Policy'
+        }
+        isConfirming={isDeployingDeny}
+      >
+        <div className="space-y-2 text-sm text-gray-300">
+          <p>
+            This will {existingDenyPolicy ? 'update' : 'attach'} IAM Deny Policy{' '}
+            <code className="px-1.5 py-0.5 bg-gray-900 rounded text-blue-300">
+              {policyId.trim()}
+            </code>{' '}
+            on project <strong>{effectiveProject}</strong>, blocking{' '}
+            <code className="break-all">{deniedPermissions.join(', ')}</code> for{' '}
+            <code className="break-all">{formattedDeniedPrincipal}</code> (overrides all allow
+            roles, including <code>roles/owner</code>).
+          </p>
+          {exceptionPrincipals.length > 0 ? (
+            <p className="text-xs text-gray-400">
+              Exempted principals ({exceptionPrincipals.length}):{' '}
+              <code className="break-all">{exceptionPrincipals.join(', ')}</code>
+            </p>
+          ) : (
+            <p className="text-xs text-amber-300">
+              Warning: No exception principals are configured — ALL domain users (including
+              developers and Project Owners) will be blocked from Antigravity.
+            </p>
+          )}
+        </div>
+      </ConfirmationModal>
 
       {/* Delete Deny Policy Confirmation Modal */}
       <ConfirmationModal
@@ -1663,7 +1711,7 @@ export const RestrictAntigravityTab: React.FC<RestrictAntigravityTabProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void handleDeployOrUpdateDenyPolicy()}
+                onClick={() => setShowDeployDenyConfirm(true)}
                 disabled={!canManageDenyPolicies || !denyValidation.valid || isDeployingDeny}
                 title={
                   !canManageDenyPolicies

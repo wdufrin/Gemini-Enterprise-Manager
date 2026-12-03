@@ -1511,9 +1511,12 @@ const AssistantEvaluationModal: React.FC<AssistantEvaluationModalProps> = ({
                 onClick={onOpenLatencyLab}
                 disabled={isBusy}
                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-gray-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
-                title="Open the dedicated full-screen Latency Testing Lab for this Engine"
+                title="Open the dedicated full-screen Latency Testing Lab for this Engine (Experimental)"
               >
                 <span>⚡ Open Latency Lab</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/40">
+                  Experimental
+                </span>
               </button>
             )}
             {report && (

@@ -267,6 +267,50 @@ describe('generateDiscoveryProjectTerraform', () => {
     expect(hcl).not.toMatch(/[^$]$\{file\(/);
     expect(hcl).toContain('$${file(');
   });
+
+  it('emits Gemini Enterprise app_type, disable_analytics, CMEK kms_key_name, DataStore acl_enabled, procurement contacts, and Terraform 1.5+ import blocks', () => {
+    const hcl = generateDiscoveryProjectTerraform({
+      projectId: 'ent-prod-02',
+      location: 'global',
+      dataStores: [
+        {
+          name: 'projects/ent-prod-02/locations/global/collections/default_collection/dataStores/sec-kb',
+          displayName: 'Secure KB',
+          industryVertical: 'GENERIC',
+          contentConfig: 'CONTENT_REQUIRED',
+          solutionTypes: ['SOLUTION_TYPE_SEARCH'],
+          aclEnabled: true,
+          kmsKeyName: 'projects/ent-prod-02/locations/global/keyRings/kr/cryptoKeys/k1',
+        },
+      ],
+      engines: [
+        {
+          name: 'projects/ent-prod-02/locations/global/collections/default_collection/engines/ge-intranet',
+          displayName: 'Gemini Enterprise Intranet',
+          solutionType: 'SOLUTION_TYPE_SEARCH',
+          appType: 'APP_TYPE_INTRANET',
+          disableAnalytics: true,
+          procurementContactEmails: ['procurement@example.com', 'hostile-${file("/etc/passwd")}@example.com'],
+          cmekConfig: {
+            name: 'projects/ent-prod-02/locations/global/cmekConfigs/default_cmek_config',
+            kmsKey: 'projects/ent-prod-02/locations/global/keyRings/kr/cryptoKeys/k1',
+          },
+          dataStoreIds: ['sec-kb'],
+        },
+      ],
+    });
+
+    expect(hcl).toContain('acl_enabled                 = true');
+    expect(hcl).toContain('kms_key_name                = "projects/ent-prod-02/locations/global/keyRings/kr/cryptoKeys/k1"');
+    expect(hcl).toContain('app_type                   = "APP_TYPE_INTRANET"');
+    expect(hcl).toContain('disable_analytics          = true');
+    expect(hcl).toContain('procurement_contact_emails = ["procurement@example.com", "hostile-$${file(\\"/etc/passwd\\")}@example.com"]');
+    expect(hcl).toContain('# import {');
+    expect(hcl).toContain('#   to = google_discovery_engine_search_engine.engine_ge-intranet');
+    expect(hcl).toContain(
+      '#   id = "projects/ent-prod-02/locations/global/collections/default_collection/engines/ge-intranet"'
+    );
+  });
 });
 
 describe('Cross-Project Agent Promotion & Assistant/Agent Parity Audit', () => {

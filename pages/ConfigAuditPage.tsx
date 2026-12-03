@@ -576,6 +576,7 @@ const ConfigAuditPage: React.FC<ConfigAuditPageProps> = ({
                 onClick={() => void handleExportProjectTerraform()}
                 disabled={isExportingTf || !sourceEnv.project.trim()}
                 data-testid="export-project-terraform-btn"
+                title="Generate starter Terraform HCL for discovered DataStores & Engines (Experimental)"
                 className="px-3.5 h-9 bg-indigo-950/80 hover:bg-indigo-900 disabled:opacity-50 text-indigo-200 text-xs font-semibold rounded-lg border border-indigo-700/70 flex items-center gap-1.5 transition-colors shadow-sm whitespace-nowrap shrink-0"
               >
                 <svg
@@ -592,7 +593,13 @@ const ConfigAuditPage: React.FC<ConfigAuditPageProps> = ({
                     d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"
                   />
                 </svg>
-                {isExportingTf ? 'Exporting HCL...' : 'Export Project as Terraform (.tf)'}
+                <span>{isExportingTf ? 'Exporting HCL...' : 'Export Project as Terraform (.tf)'}</span>
+                <span
+                  data-testid="terraform-export-experimental-badge"
+                  className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/40"
+                >
+                  Experimental
+                </span>
               </button>
             )}
 
@@ -664,11 +671,16 @@ const ConfigAuditPage: React.FC<ConfigAuditPageProps> = ({
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-white">
-                Exported Source Project Infrastructure (<code className="font-mono text-indigo-300">main.tf</code>)
-              </h3>
-              <p className="text-xs text-gray-400">
-                Includes discovered Discovery Engine Apps, Grounding DataStores, Custom IAM Roles, and sanitized declarative JSON bundle for Assistants, Agents, and OAuth Authorizations.
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Exported Source Project Infrastructure (<code className="font-mono text-indigo-300">main.tf</code>)
+                </h3>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-950/90 text-amber-300 border border-amber-700/70">
+                  Experimental
+                </span>
+              </div>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Starter HCL for discovered Discovery Engine Apps, Grounding DataStores, and Custom IAM Roles (with optional commented Terraform 1.5+ <code className="font-mono text-gray-300">import</code> blocks for existing projects). Assistants, Agents, and OAuth Authorizations are exported to a sanitized local JSON bundle rather than provisioned natively.
               </p>
             </div>
             <div className="flex items-center gap-2">

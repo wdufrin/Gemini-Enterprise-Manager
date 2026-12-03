@@ -214,6 +214,9 @@ export const AssistantDetailView: React.FC<AssistantDetailViewProps> = ({
                 />
               </svg>
               <span>Latency Lab</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/40">
+                Experimental
+              </span>
             </button>
           )}
           <button

@@ -208,8 +208,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           'ab test',
           'skills',
           'fanout',
+          'experimental',
         ],
-        badge: currentPage === Page.LATENCY_LAB ? 'Current' : undefined,
+        badge: currentPage === Page.LATENCY_LAB ? 'Current' : 'Experimental',
         action: () => onNavigate(Page.LATENCY_LAB),
       },
       {
@@ -390,6 +391,24 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         keywords: ['pruner', 'reclaim seats', 'inactive users', 'auto pruner'],
         badge: 'Sub-Tab',
         action: () => goSubRoute('/licenses?tab=automated_pruner', Page.LICENSE),
+      },
+      {
+        id: 'sub-restrict-antigravity',
+        label: 'Restrict Antigravity',
+        category: 'Operations & FinOps',
+        description:
+          'Restrict Google Antigravity (businessaicode.googleapis.com) to developers via IAM Deny Policy or Restricted User',
+        keywords: [
+          'antigravity',
+          'restrict',
+          'deny policy',
+          'businessaicode',
+          'developers',
+          'restricted user',
+          'iam deny',
+        ],
+        badge: 'Sub-Tab',
+        action: () => goSubRoute('/licenses?tab=restrict_antigravity', Page.LICENSE),
       },
       {
         id: 'sub-vanity-urls',

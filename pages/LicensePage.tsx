@@ -41,10 +41,10 @@ export interface LicensePageProps {
 
 const LICENSE_TAB_ITEMS: readonly TabItem<LicenseTabId>[] = [
   { id: 'user_licenses', label: 'User Assignments' },
-  { id: 'allocations', label: 'Allocation Management (Billing Account)' },
-  { id: 'user_store_policy', label: 'Auto-Licensing & Overage Policy' },
-  { id: 'group_assignments', label: 'Group License Assignments' },
-  { id: 'automated_pruner', label: 'Automated License Pruner' },
+  { id: 'allocations', label: 'Allocations (Billing)' },
+  { id: 'user_store_policy', label: 'Auto-Licensing & Overage' },
+  { id: 'group_assignments', label: 'Group Assignments' },
+  { id: 'automated_pruner', label: 'Automated Pruner' },
   { id: 'restrict_antigravity', label: 'Restrict Antigravity' },
 ];
 

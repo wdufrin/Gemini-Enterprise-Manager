@@ -228,6 +228,10 @@ describe('RestrictAntigravityTab UI & Permission Gating', () => {
     expect(deployBtn).not.toBeDisabled();
     fireEvent.click(deployBtn);
 
+    // Confirmation modal must appear before calling createProjectDenyPolicy
+    expect(api.createProjectDenyPolicy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Deploy Policy/i }));
+
     await waitFor(() => {
       expect(api.createProjectDenyPolicy).toHaveBeenCalledWith(
         '999888777',

@@ -224,6 +224,7 @@ describe('LatencyLabPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Latency Testing Lab' }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId('latency-lab-experimental-badge')).toHaveTextContent('Experimental');
     expect(await screen.findByText('Grade B')).toBeInTheDocument();
     expect(screen.getByText('MODERATE')).toBeInTheDocument();
 

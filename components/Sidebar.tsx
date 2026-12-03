@@ -54,6 +54,7 @@ const NavItem: React.FC<{
   onNavigateRoute?: (route: string) => void;
   activeSearch?: string;
   subLinks?: SubNavLink[];
+  badge?: string;
   isExpanded: boolean;
   onToggleExpand: (page: Page) => void;
   icon: React.ReactElement;
@@ -67,6 +68,7 @@ const NavItem: React.FC<{
   onNavigateRoute,
   activeSearch = '',
   subLinks,
+  badge,
   isExpanded,
   onToggleExpand,
   icon,
@@ -145,6 +147,18 @@ const NavItem: React.FC<{
             {icon}
           </span>
           <span className="ml-2.5 truncate">{page}</span>
+          {badge && (
+            <span
+              title={badge === 'Exp' ? 'Experimental' : badge}
+              className={`ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider shrink-0 ${
+                isCurrent
+                  ? 'bg-amber-400/25 text-amber-100 border border-amber-300/40'
+                  : 'bg-amber-950/80 text-amber-300 border border-amber-700/60'
+              }`}
+            >
+              {badge}
+            </span>
+          )}
         </button>
 
         <button
@@ -296,7 +310,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const navCategories: Array<{
     title: string;
-    items: Array<{ page: Page; icon: React.ReactElement; subLinks?: SubNavLink[] }>;
+    items: Array<{ page: Page; icon: React.ReactElement; subLinks?: SubNavLink[]; badge?: string }>;
   }> = [
     {
       title: 'Apps & Agents',
@@ -330,7 +344,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           { label: 'ADK Agent (Engine)', route: '/builder?tab=adk', isDefault: true },
           { label: 'A2A Function (Cloud Run)', route: '/builder?tab=a2a' },
         ] },
-        { page: Page.LATENCY_LAB, icon: <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" /></svg>, subLinks: [
+        { page: Page.LATENCY_LAB, badge: 'Exp', icon: <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" /></svg>, subLinks: [
           { label: 'Latency Benchmark', route: '/latency-lab?tab=benchmark', isDefault: true },
           { label: 'Skill A/B Lab', route: '/latency-lab?tab=skill-ab' },
           { label: 'Fan-Out Inspector', route: '/latency-lab?tab=fan-out' },
@@ -383,6 +397,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           { label: 'Auto-Licensing & Overage', route: '/licenses?tab=user_store_policy' },
           { label: 'Group Assignments', route: '/licenses?tab=group_assignments' },
           { label: 'Automated Pruner', route: '/licenses?tab=automated_pruner' },
+          { label: 'Restrict Antigravity', route: '/licenses?tab=restrict_antigravity' },
         ] },
         { page: Page.BACKUP_RECOVERY, icon: <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M4 3a2 2 0 100 4h12a2 2 0 100-4H4z" /><path fillRule="evenodd" d="M3 8h14v7a2 2 0 01-2 2H5a2 2 0 01-2-2V8zm5 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z" clipRule="evenodd" /></svg> },
       ],
@@ -434,7 +449,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   Gemini Enterprise
                 </span>
                 <span className="text-[10px] text-gray-400 font-mono mt-1">
-                  Control Plane · v0.1202.415
+                  Control Plane · v0.1203.416
                 </span>
               </div>
             )}
@@ -478,6 +493,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                       onNavigateRoute={onNavigateRoute}
                       activeSearch={activeSearch}
                       subLinks={item.subLinks}
+                      badge={item.badge}
                       isExpanded={expandedPages.has(item.page)}
                       onToggleExpand={handleToggleExpand}
                       icon={item.icon}

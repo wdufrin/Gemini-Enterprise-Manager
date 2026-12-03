@@ -658,6 +658,21 @@ function extractLocation(resourceName: string | undefined, fallbackLocation: str
   return match?.[1] || fallbackLocation;
 }
 
+function extractCollectionId(resourceName: string | undefined, fallbackCollection: string): string {
+  if (!resourceName) return fallbackCollection;
+  const match = resourceName.match(/collections\/([^/]+)\//);
+  return match?.[1] || fallbackCollection;
+}
+
+/**
+ * Formats an HCL block's top-level attribute list with canonical `terraform fmt`
+ * `=` alignment so generated files pass `terraform fmt -check` cleanly.
+ */
+function formatHclAttributes(entries: Array<[string, string]>, indent: string = '  '): string[] {
+  const maxKeyLen = entries.reduce((max, [k]) => Math.max(max, k.length), 0);
+  return entries.map(([key, value]) => `${indent}${key.padEnd(maxKeyLen, ' ')} = ${value}`);
+}
+
 /**
  * Redacts OAuth client secrets before exporting declarative JSON bundles so `.tf`
  * files can be committed safely into version control.
@@ -691,7 +706,6 @@ export function generateDiscoveryProjectTerraform(
   const defaultLoc = params.location || 'global';
   const safeLocation = escapeHclString(defaultLoc);
   const collectionId = params.collectionId || 'default_collection';
-  const safeCollection = escapeHclString(collectionId);
 
   const engines = params.engines || [];
   const dataStores = params.dataStores || [];
@@ -754,6 +768,9 @@ export function generateDiscoveryProjectTerraform(
     '',
   ];
 
+  // Track optional Terraform 1.5+ import blocks for adopting existing resources without 409 ALREADY_EXISTS
+  const importBlocks: Array<{ to: string; id: string }> = [];
+
   // 1. DataStores (`google_discovery_engine_data_store`)
   const dsIdToResourceRef = new Map<string, string>();
   if (dataStores.length > 0) {
@@ -766,6 +783,7 @@ export function generateDiscoveryProjectTerraform(
       const ds = dataStores[i];
       const dsId = extractTrailingId(ds.name, `datastore_${i + 1}`);
       const dsLoc = extractLocation(ds.name, defaultLoc);
+      const dsCol = extractCollectionId(ds.name, collectionId);
       const localName = uniqueHclName('ds', dsId);
       dsIdToResourceRef.set(dsId, `google_discovery_engine_data_store.${localName}.data_store_id`);
 
@@ -774,20 +792,39 @@ export function generateDiscoveryProjectTerraform(
           ? ds.solutionTypes
           : ['SOLUTION_TYPE_SEARCH'];
       const solutionHcl = solutions.map((s) => `"${escapeHclString(s)}"`).join(', ');
+      const dsKmsKey =
+        (typeof ds.kmsKeyName === 'string' && ds.kmsKeyName.trim()) ||
+        (typeof (ds.cmekConfig as { kmsKey?: unknown } | undefined)?.kmsKey === 'string'
+          ? String((ds.cmekConfig as { kmsKey?: string }).kmsKey).trim()
+          : '');
+
+      const dsAttrs: Array<[string, string]> = [
+        ['project', 'var.project_id'],
+        ['location', `"${escapeHclString(dsLoc)}"`],
+        ['data_store_id', `"${escapeHclString(dsId)}"`],
+        ['display_name', `"${escapeHclString(ds.displayName || dsId)}"`],
+        ['industry_vertical', `"${escapeHclString(ds.industryVertical || 'GENERIC')}"`],
+        ['content_config', `"${escapeHclString(ds.contentConfig || 'NO_CONTENT')}"`],
+        ['solution_types', `[${solutionHcl}]`],
+        ['create_advanced_site_search', 'false'],
+      ];
+      if (ds.aclEnabled === true) {
+        dsAttrs.push(['acl_enabled', 'true']);
+      }
+      if (dsKmsKey) {
+        dsAttrs.push(['kms_key_name', `"${escapeHclString(dsKmsKey)}"`]);
+      }
 
       lines.push(
         `resource "google_discovery_engine_data_store" "${localName}" {`,
-        '  project                     = var.project_id',
-        `  location                    = "${escapeHclString(dsLoc)}"`,
-        `  data_store_id               = "${escapeHclString(dsId)}"`,
-        `  display_name                = "${escapeHclString(ds.displayName || dsId)}"`,
-        `  industry_vertical           = "${escapeHclString(ds.industryVertical || 'GENERIC')}"`,
-        `  content_config              = "${escapeHclString(ds.contentConfig || 'NO_CONTENT')}"`,
-        `  solution_types              = [${solutionHcl}]`,
-        '  create_advanced_site_search = false',
+        ...formatHclAttributes(dsAttrs),
         '}',
         ''
       );
+      importBlocks.push({
+        to: `google_discovery_engine_data_store.${localName}`,
+        id: `projects/${safeProject}/locations/${escapeHclString(dsLoc)}/collections/${escapeHclString(dsCol)}/dataStores/${escapeHclString(dsId)}`,
+      });
     }
   }
 
@@ -802,6 +839,7 @@ export function generateDiscoveryProjectTerraform(
       const eng = engines[i];
       const engId = extractTrailingId(eng.name, `engine_${i + 1}`);
       const engLoc = extractLocation(eng.name, defaultLoc);
+      const engCol = extractCollectionId(eng.name, collectionId);
       const localName = uniqueHclName('engine', engId);
       const linkedDsRefs = (eng.dataStoreIds || []).map((id) => {
         const ref = dsIdToResourceRef.get(id);
@@ -837,15 +875,19 @@ export function generateDiscoveryProjectTerraform(
             : 'America/Los_Angeles'
         );
 
+        const chatAttrs: Array<[string, string]> = [
+          ['project', 'var.project_id'],
+          ['engine_id', `"${escapeHclString(engId)}"`],
+          ['collection_id', `"${escapeHclString(engCol)}"`],
+          ['location', `"${escapeHclString(engLoc)}"`],
+          ['display_name', `"${escapeHclString(eng.displayName || engId)}"`],
+          ['industry_vertical', `"${escapeHclString(eng.industryVertical || 'GENERIC')}"`],
+          ['data_store_ids', `[${dsListHcl}]`],
+        ];
+
         lines.push(
           `resource "google_discovery_engine_chat_engine" "${localName}" {`,
-          '  project           = var.project_id',
-          `  engine_id         = "${escapeHclString(engId)}"`,
-          `  collection_id     = "${safeCollection}"`,
-          `  location          = "${escapeHclString(engLoc)}"`,
-          `  display_name      = "${escapeHclString(eng.displayName || engId)}"`,
-          `  industry_vertical = "${escapeHclString(eng.industryVertical || 'GENERIC')}"`,
-          `  data_store_ids    = [${dsListHcl}]`,
+          ...formatHclAttributes(chatAttrs),
           '',
           '  common_config {',
           `    company_name = "${companyName}"`,
@@ -861,6 +903,10 @@ export function generateDiscoveryProjectTerraform(
           '}',
           ''
         );
+        importBlocks.push({
+          to: `google_discovery_engine_chat_engine.${localName}`,
+          id: `projects/${safeProject}/locations/${escapeHclString(engLoc)}/collections/${escapeHclString(engCol)}/engines/${escapeHclString(engId)}`,
+        });
       } else {
         const searchTier = escapeHclString(
           eng.searchEngineConfig?.searchTier || 'SEARCH_TIER_ENTERPRISE'
@@ -871,16 +917,40 @@ export function generateDiscoveryProjectTerraform(
             ? eng.searchEngineConfig!.searchAddOns!
             : ['SEARCH_ADD_ON_LLM'];
         const addOnsHcl = addOns.map((a) => `"${escapeHclString(a)}"`).join(', ');
+        const engKmsKey =
+          typeof eng.cmekConfig?.kmsKey === 'string' ? eng.cmekConfig.kmsKey.trim() : '';
+
+        const searchAttrs: Array<[string, string]> = [
+          ['project', 'var.project_id'],
+          ['engine_id', `"${escapeHclString(engId)}"`],
+          ['collection_id', `"${escapeHclString(engCol)}"`],
+          ['location', `"${escapeHclString(engLoc)}"`],
+          ['display_name', `"${escapeHclString(eng.displayName || engId)}"`],
+          ['industry_vertical', `"${escapeHclString(eng.industryVertical || 'GENERIC')}"`],
+          ['data_store_ids', `[${dsListHcl}]`],
+        ];
+        if (eng.appType && eng.appType.trim()) {
+          searchAttrs.push(['app_type', `"${escapeHclString(eng.appType.trim())}"`]);
+        }
+        if (eng.disableAnalytics === true) {
+          searchAttrs.push(['disable_analytics', 'true']);
+        }
+        if (engKmsKey) {
+          searchAttrs.push(['kms_key_name', `"${escapeHclString(engKmsKey)}"`]);
+        }
+        if (
+          Array.isArray(eng.procurementContactEmails) &&
+          eng.procurementContactEmails.length > 0
+        ) {
+          const emailsHcl = eng.procurementContactEmails
+            .map((e) => `"${escapeHclString(e)}"`)
+            .join(', ');
+          searchAttrs.push(['procurement_contact_emails', `[${emailsHcl}]`]);
+        }
 
         lines.push(
           `resource "google_discovery_engine_search_engine" "${localName}" {`,
-          '  project           = var.project_id',
-          `  engine_id         = "${escapeHclString(engId)}"`,
-          `  collection_id     = "${safeCollection}"`,
-          `  location          = "${escapeHclString(engLoc)}"`,
-          `  display_name      = "${escapeHclString(eng.displayName || engId)}"`,
-          `  industry_vertical = "${escapeHclString(eng.industryVertical || 'GENERIC')}"`,
-          `  data_store_ids    = [${dsListHcl}]`,
+          ...formatHclAttributes(searchAttrs),
           '',
           '  common_config {',
           `    company_name = "${companyName}"`,
@@ -893,6 +963,10 @@ export function generateDiscoveryProjectTerraform(
           '}',
           ''
         );
+        importBlocks.push({
+          to: `google_discovery_engine_search_engine.${localName}`,
+          id: `projects/${safeProject}/locations/${escapeHclString(engLoc)}/collections/${escapeHclString(engCol)}/engines/${escapeHclString(engId)}`,
+        });
       }
     }
   }
@@ -928,6 +1002,10 @@ export function generateDiscoveryProjectTerraform(
         '}',
         ''
       );
+      importBlocks.push({
+        to: `google_project_iam_custom_role.${localName}`,
+        id: `projects/${safeProject}/roles/${escapeHclString(roleId)}`,
+      });
     }
   }
 
@@ -970,6 +1048,21 @@ export function generateDiscoveryProjectTerraform(
     );
     lines.push('  value       = local_file.gemini_enterprise_declarative_bundle.filename');
     lines.push('}');
+    lines.push('');
+  }
+
+  // 5. Optional Terraform 1.5+ Import Blocks (commented by default so fresh target applies work cleanly)
+  if (importBlocks.length > 0) {
+    lines.push('# ------------------------------------------------------------------------------');
+    lines.push('# Optional: Terraform 1.5+ Import Blocks (uncomment when adopting existing resources)');
+    lines.push('# Prevents 409 ALREADY_EXISTS when applying against the source project.');
+    lines.push('# ------------------------------------------------------------------------------');
+    for (const blk of importBlocks) {
+      lines.push('# import {');
+      lines.push(`#   to = ${blk.to}`);
+      lines.push(`#   id = "${blk.id}"`);
+      lines.push('# }');
+    }
     lines.push('');
   }
 

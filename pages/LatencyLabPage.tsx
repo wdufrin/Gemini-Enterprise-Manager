@@ -1253,9 +1253,18 @@ const LatencyLabPage: React.FC<LatencyLabPageProps> = ({
           </svg>
         }
         badges={
-          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-950/90 text-indigo-300 border border-indigo-700/70">
-            :streamAssist Telemetry &bull; Skill A/B Lab &bull; Fan-Out Diagnostics
-          </span>
+          <>
+            <span
+              data-testid="latency-lab-experimental-badge"
+              className="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-950/90 text-amber-300 border border-amber-700/70"
+              title="Experimental feature for interactive testing and troubleshooting"
+            >
+              Experimental
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-950/90 text-indigo-300 border border-indigo-700/70">
+              :streamAssist Telemetry &bull; Skill A/B Lab &bull; Fan-Out Diagnostics
+            </span>
+          </>
         }
         consolePage={Page.LATENCY_LAB}
         projectId={projectId}
