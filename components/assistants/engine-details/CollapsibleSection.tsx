@@ -16,8 +16,9 @@
 
 import React, { useState } from 'react';
 
-export const CollapsibleSection: React.FC<React.PropsWithChildren<{ title: string }>> = ({
+export const CollapsibleSection: React.FC<React.PropsWithChildren<{ title: string; badge?: React.ReactNode }>> = ({
   title,
+  badge,
   children,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -26,9 +27,12 @@ export const CollapsibleSection: React.FC<React.PropsWithChildren<{ title: strin
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex justify-between items-center text-left"
+        className="w-full flex justify-between items-center text-left gap-2"
       >
-        <h3 className="text-md font-semibold text-white">{title}</h3>
+        <div className="flex items-center gap-2 min-w-0">
+          <h3 className="text-md font-semibold text-white">{title}</h3>
+          {badge}
+        </div>
         <svg
           xmlns="http://www.w3.org/2000/svg"
           className={`h-5 w-5 text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`}

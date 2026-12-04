@@ -24,63 +24,121 @@ interface ModelConfigurationSectionProps {
     modelConfigs: Record<string, boolean>;
     onModelChange: (modelId: string) => void;
     onAddCustomModel: (modelId: string) => void;
+    onRemoveModel?: (modelId: string) => void;
+    onRestoreModel?: (modelId: string) => void;
+    onRemoveAllRestrictedModels?: () => void;
+    onRestoreAllRestrictedModels?: () => void;
+    configuredModelKeys?: ReadonlySet<string>;
+    removedModelKeys?: ReadonlySet<string>;
     dynamicModels: EnterpriseModel[];
     legacyModels: EnterpriseModel[];
     showLegacyModels: boolean;
     onToggleShowLegacyModels: () => void;
     appLocation?: string;
     googleInternalEnrollment?: boolean | null;
+    trustedTesterEnrollment?: boolean | null;
 }
 
+const EMPTY_MODEL_KEY_SET: ReadonlySet<string> = new Set();
 const MODEL_CATEGORIES = ['All', 'Pro / Reasoning', 'Flash / Speed', 'Vision & Image', 'Partner (3P)', 'Preview Models'];
 
 export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps> = ({
     modelConfigs,
     onModelChange,
     onAddCustomModel,
+    onRemoveModel,
+    onRestoreModel,
+    onRemoveAllRestrictedModels,
+    onRestoreAllRestrictedModels,
+    configuredModelKeys = EMPTY_MODEL_KEY_SET,
+    removedModelKeys = EMPTY_MODEL_KEY_SET,
     dynamicModels,
     legacyModels,
     showLegacyModels,
     onToggleShowLegacyModels,
     appLocation = 'global',
     googleInternalEnrollment,
+    trustedTesterEnrollment,
 }) => {
-    const { enrollment: ctxEnrollment, isGoogleInternal: ctxIsGoogleInternal } = useProjectEnrollment();
+    const {
+        enrollment: ctxEnrollment,
+        isGoogleInternal: ctxIsGoogleInternal,
+        isTrustedTester: ctxIsTrustedTester,
+    } = useProjectEnrollment();
     const allowInternalModels =
         googleInternalEnrollment !== undefined
             ? googleInternalEnrollment === true
             : Boolean(ctxEnrollment?.googleInternal || ctxIsGoogleInternal);
+    const allowPreviewModels =
+        allowInternalModels ||
+        (trustedTesterEnrollment !== undefined
+            ? trustedTesterEnrollment === true
+            : Boolean(ctxEnrollment?.trustedTester || ctxIsTrustedTester));
+
+    const isModelRestricted = React.useCallback(
+        (m: EnterpriseModel): boolean => {
+            const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
+            if (eff === 'INTERNAL') return !allowInternalModels;
+            if (eff === 'PREVIEW') return !allowPreviewModels;
+            return false;
+        },
+        [allowInternalModels, allowPreviewModels],
+    );
 
     const [modelSearchQuery, setModelSearchQuery] = useState('');
     const [modelCategory, setModelCategory] = useState('All');
+    const [showOnlyRestricted, setShowOnlyRestricted] = useState(false);
     const [customModelInput, setCustomModelInput] = useState('');
 
+    const restrictedConfiguredModels = useMemo(() => {
+        return dynamicModels.filter(m => isModelRestricted(m) && configuredModelKeys.has(m.id));
+    }, [dynamicModels, isModelRestricted, configuredModelKeys]);
+
+    const restrictedConfiguredIdSet = useMemo(
+        () => new Set(restrictedConfiguredModels.map(m => m.id)),
+        [restrictedConfiguredModels],
+    );
+
+    const stagedRestrictedRemovalCount = useMemo(
+        () => restrictedConfiguredModels.filter(m => removedModelKeys.has(m.id)).length,
+        [restrictedConfiguredModels, removedModelKeys],
+    );
+
     const visibleDynamicModels = useMemo(() => {
-        if (allowInternalModels) return dynamicModels;
-        return dynamicModels.filter(m => {
-            const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
-            return eff !== 'INTERNAL';
-        });
-    }, [dynamicModels, allowInternalModels]);
+        return dynamicModels.filter(m => !isModelRestricted(m) || configuredModelKeys.has(m.id));
+    }, [dynamicModels, isModelRestricted, configuredModelKeys]);
+
+    const availableModelCategories = useMemo(() => {
+        const hasVisiblePreview = visibleDynamicModels.some(m => m.isPreview || m.visibility === 'PREVIEW');
+        if (allowPreviewModels || hasVisiblePreview) return MODEL_CATEGORIES;
+        return MODEL_CATEGORIES.filter(cat => cat !== 'Preview Models');
+    }, [allowPreviewModels, visibleDynamicModels]);
+
+    const effectiveModelCategory = availableModelCategories.includes(modelCategory) ? modelCategory : 'All';
 
     const activeModelCount = useMemo(() => {
-        return visibleDynamicModels.filter(m => modelConfigs[m.id] === true).length;
-    }, [visibleDynamicModels, modelConfigs]);
+        return visibleDynamicModels.filter(m => modelConfigs[m.id] === true && !removedModelKeys.has(m.id)).length;
+    }, [visibleDynamicModels, modelConfigs, removedModelKeys]);
+
+    const effectiveShowOnlyRestricted = showOnlyRestricted && restrictedConfiguredModels.length > 0;
 
     const filteredModels = useMemo(() => {
         return visibleDynamicModels.filter(m => {
+            if (effectiveShowOnlyRestricted && !restrictedConfiguredIdSet.has(m.id)) {
+                return false;
+            }
             const matchesCategory =
-                modelCategory === 'All' ||
-                (modelCategory === 'Preview Models' && (m.isPreview || m.visibility === 'PREVIEW')) ||
-                (modelCategory === 'Partner (3P)' && Boolean(m.isPartner)) ||
-                m.category === modelCategory;
+                effectiveModelCategory === 'All' ||
+                (effectiveModelCategory === 'Preview Models' && (m.isPreview || m.visibility === 'PREVIEW')) ||
+                (effectiveModelCategory === 'Partner (3P)' && Boolean(m.isPartner)) ||
+                m.category === effectiveModelCategory;
             const matchesSearch = !modelSearchQuery.trim() ||
                 m.displayName.toLowerCase().includes(modelSearchQuery.toLowerCase()) ||
                 m.id.toLowerCase().includes(modelSearchQuery.toLowerCase()) ||
                 m.description.toLowerCase().includes(modelSearchQuery.toLowerCase());
             return matchesCategory && matchesSearch;
         });
-    }, [visibleDynamicModels, modelCategory, modelSearchQuery]);
+    }, [visibleDynamicModels, effectiveShowOnlyRestricted, restrictedConfiguredIdSet, effectiveModelCategory, modelSearchQuery]);
 
     const handleAddCustom = () => {
         const id = customModelInput.trim();
@@ -88,13 +146,80 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
             onAddCustomModel(id);
             setCustomModelInput('');
             setModelCategory('All');
+            setShowOnlyRestricted(false);
             setModelSearchQuery('');
         }
     };
 
+    const sectionBadge = restrictedConfiguredModels.length > 0 ? (
+        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-950/80 text-amber-300 border border-amber-700/70">
+            {restrictedConfiguredModels.length} restricted set on engine
+        </span>
+    ) : undefined;
+
     return (
-        <CollapsibleSection title="Model Configuration">
+        <CollapsibleSection title="Model Configuration" badge={sectionBadge}>
             <div className="space-y-4 p-4 bg-gray-900/40 rounded-md border border-gray-700/80">
+                {restrictedConfiguredModels.length > 0 && (
+                    <div
+                        role="status"
+                        className="p-3 rounded-lg bg-amber-950/40 border border-amber-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div className="space-y-1">
+                            <p className="text-xs font-bold text-amber-300">
+                                {restrictedConfiguredModels.length} restricted / allowlisted model{' '}
+                                {restrictedConfiguredModels.length === 1 ? 'override is' : 'overrides are'} currently set on this engine
+                            </p>
+                            <p className="text-[11px] text-amber-200/80">
+                                These models require internal or EAP / allowlist enrollment and are normally hidden. Because they are already present in{' '}
+                                <code className="font-mono">engine.modelConfigs</code>, you can <span className="font-semibold">uncheck</span> or{' '}
+                                <span className="font-semibold">remove</span> them below (re-enabling is disabled), then click{' '}
+                                <span className="font-semibold">Save Engine Changes</span>.
+                                {stagedRestrictedRemovalCount > 0 && (
+                                    <span className="ml-1 font-semibold text-red-300">
+                                        ({stagedRestrictedRemovalCount} staged for removal)
+                                    </span>
+                                )}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowOnlyRestricted(prev => !prev);
+                                    setModelCategory('All');
+                                }}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
+                                    effectiveShowOnlyRestricted
+                                        ? 'bg-amber-600 text-white border-amber-500'
+                                        : 'bg-gray-900 text-amber-300 border-amber-700/70 hover:bg-amber-950/80'
+                                }`}
+                            >
+                                {effectiveShowOnlyRestricted
+                                    ? 'Show All Models'
+                                    : `Show Only Restricted (${restrictedConfiguredModels.length})`}
+                            </button>
+                            {stagedRestrictedRemovalCount === restrictedConfiguredModels.length && onRestoreAllRestrictedModels ? (
+                                <button
+                                    type="button"
+                                    onClick={onRestoreAllRestrictedModels}
+                                    className="px-2.5 py-1 text-xs font-semibold rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 transition-colors"
+                                >
+                                    Undo All Removals
+                                </button>
+                            ) : onRemoveAllRestrictedModels ? (
+                                <button
+                                    type="button"
+                                    onClick={onRemoveAllRestrictedModels}
+                                    className="px-2.5 py-1 text-xs font-semibold rounded bg-red-900/70 hover:bg-red-800 text-red-100 border border-red-700/80 transition-colors"
+                                >
+                                    Remove All Restricted ({restrictedConfiguredModels.length})
+                                </button>
+                            ) : null}
+                        </div>
+                    </div>
+                )}
+
                 {/* Summary Header */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-700/60">
                     <div className="flex flex-wrap items-center gap-2">
@@ -119,7 +244,7 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                 {/* Category Filter Pills & Search */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div className="flex flex-wrap gap-1.5">
-                        {MODEL_CATEGORIES.map(cat => {
+                        {availableModelCategories.map(cat => {
                             const count = cat === 'All'
                                 ? visibleDynamicModels.length
                                 : cat === 'Preview Models'
@@ -133,14 +258,14 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                                     type="button"
                                     onClick={() => setModelCategory(cat)}
                                     className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
-                                        modelCategory === cat
+                                        effectiveModelCategory === cat
                                             ? 'bg-purple-600 text-white shadow-sm'
                                             : 'bg-gray-800 text-gray-400 hover:text-gray-200 hover:bg-gray-700'
                                     }`}
                                 >
                                     <span>{cat}</span>
                                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                                        modelCategory === cat ? 'bg-purple-800 text-purple-200' : 'bg-gray-900 text-gray-400'
+                                        effectiveModelCategory === cat ? 'bg-purple-800 text-purple-200' : 'bg-gray-900 text-gray-400'
                                     }`}>
                                         {count}
                                     </span>
@@ -188,13 +313,24 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                             );
                             const isNotOverridable = model.adminOverridable === false;
                             const isImageModel = model.category === 'Vision & Image';
+                            const isRestrictedOnEngine = restrictedConfiguredIdSet.has(model.id);
+                            const isConfiguredUnsupported = !isSupportedInRegion && configuredModelKeys.has(model.id);
+                            const canRemoveModel = isRestrictedOnEngine || isConfiguredUnsupported;
+                            const isStagedForRemoval = removedModelKeys.has(model.id);
+                            const isChecked = !isStagedForRemoval && Boolean(modelConfigs[model.id]);
+                            const isUncheckOnlyDisabled = isRestrictedOnEngine && !isChecked;
+                            const isCheckboxDisabled = isNotOverridable || isStagedForRemoval || isUncheckOnlyDisabled;
 
                             return (
                                 <label
                                     key={model.id}
                                     className={`flex items-start space-x-2.5 p-3 rounded-lg border transition-all ${
-                                        isNotOverridable
+                                        isStagedForRemoval
+                                            ? 'bg-red-950/25 border-red-700/60 opacity-80 cursor-default'
+                                            : isNotOverridable
                                             ? 'bg-gray-900/40 border-gray-800/80 opacity-75 cursor-not-allowed'
+                                            : isRestrictedOnEngine
+                                            ? `bg-amber-950/20 border-amber-600/60 shadow-sm ${isUncheckOnlyDisabled ? 'cursor-default' : 'cursor-pointer'}`
                                             : modelConfigs[model.id]
                                             ? 'bg-gray-800/90 border-purple-600/40 shadow-sm cursor-pointer'
                                             : 'bg-gray-900/60 border-gray-800 hover:border-gray-700 cursor-pointer'
@@ -202,14 +338,21 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                                 >
                                     <input
                                         type="checkbox"
-                                        checked={modelConfigs[model.id] || false}
-                                        disabled={isNotOverridable}
+                                        checked={isChecked}
+                                        disabled={isCheckboxDisabled}
+                                        title={
+                                            isUncheckOnlyDisabled
+                                                ? 'Restricted model: cannot be enabled for this project. Use Remove to unset it from engine.modelConfigs.'
+                                                : undefined
+                                        }
                                         onChange={() => onModelChange(model.id)}
                                         className="h-4 w-4 bg-gray-700 border-gray-600 rounded text-purple-600 focus:ring-purple-500 flex-shrink-0 mt-0.5 disabled:opacity-50"
                                     />
                                     <div className="flex-grow min-w-0">
                                         <div className="flex items-center justify-between gap-1">
-                                            <span className="text-xs font-bold text-gray-200 truncate">{model.displayName}</span>
+                                            <span className={`text-xs font-bold truncate ${isStagedForRemoval ? 'text-gray-400 line-through' : 'text-gray-200'}`}>
+                                                {model.displayName}
+                                            </span>
                                             <div className="flex items-center gap-1 flex-shrink-0">
                                                 {effectiveVisibility === 'GA' && (
                                                     <span
@@ -235,6 +378,36 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                                                         Internal
                                                     </span>
                                                 )}
+                                                {canRemoveModel && (
+                                                    isStagedForRemoval && onRestoreModel ? (
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Undo removal of ${model.displayName}`}
+                                                            onClick={(e) => {
+                                                                e.preventDefault();
+                                                                e.stopPropagation();
+                                                                onRestoreModel(model.id);
+                                                            }}
+                                                            className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 transition-colors"
+                                                        >
+                                                            Undo
+                                                        </button>
+                                                    ) : onRemoveModel ? (
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Remove ${model.displayName}`}
+                                                            title={`Remove ${model.id} from engine.modelConfigs on Save`}
+                                                            onClick={(e) => {
+                                                                e.preventDefault();
+                                                                e.stopPropagation();
+                                                                onRemoveModel(model.id);
+                                                            }}
+                                                            className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-red-950/70 hover:bg-red-900 text-red-200 border border-red-700/70 transition-colors"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    ) : null
+                                                )}
                                             </div>
                                         </div>
                                         <span className="text-[10px] text-gray-500 font-mono block truncate mt-0.5">{model.id}</span>
@@ -245,6 +418,19 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
                                             <span className="inline-block text-[9px] px-1.5 py-0.2 bg-gray-950/80 text-gray-400 rounded">
                                                 {model.category}
                                             </span>
+                                            {isStagedForRemoval && (
+                                                <span className="inline-block text-[9px] px-1.5 py-0.2 bg-red-950/80 text-red-300 border border-red-700/70 rounded font-semibold">
+                                                    Will Remove on Save
+                                                </span>
+                                            )}
+                                            {!isStagedForRemoval && isRestrictedOnEngine && (
+                                                <span
+                                                    title="This restricted model override is currently set in engine.modelConfigs. You can only uncheck or remove it on this project."
+                                                    className="inline-block text-[9px] px-1.5 py-0.2 bg-amber-950/80 text-amber-300 border border-amber-700/70 rounded font-semibold"
+                                                >
+                                                    Set on Engine (Uncheck / Remove Only)
+                                                </span>
+                                            )}
                                             {isImageModel && (
                                                 <span
                                                     title="Cloud Console single-select rule: enabling one Vision & Image generation model automatically disables the other image models."

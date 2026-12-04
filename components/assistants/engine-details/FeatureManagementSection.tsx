@@ -25,44 +25,112 @@ interface FeatureManagementSectionProps {
     onFeatureChange: (featureKey: string) => void;
     onAddCustomFeature: (featureKey: string) => void;
     onRemoveCustomFeature?: (featureKey: string) => void;
+    onRemoveFeature?: (featureKey: string) => void;
+    onRestoreFeature?: (featureKey: string) => void;
+    onRemoveAllRestrictedFeatures?: () => void;
+    onRestoreAllRestrictedFeatures?: () => void;
+    configuredFeatureKeys?: ReadonlySet<string>;
+    configuredFeatureRawKeys?: Record<string, string[]>;
+    removedFeatureKeys?: ReadonlySet<string>;
     allDynamicFeatures: FeatureDefinition[];
     isDataStoreAclSupported?: boolean | null;
     isSobiLocked?: boolean;
     googleInternalEnrollment?: boolean | null;
+    trustedTesterEnrollment?: boolean | null;
 }
+
+const EMPTY_KEY_SET: ReadonlySet<string> = new Set();
 
 export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> = ({
     features,
     onFeatureChange,
     onAddCustomFeature,
     onRemoveCustomFeature,
+    onRemoveFeature,
+    onRestoreFeature,
+    onRemoveAllRestrictedFeatures,
+    onRestoreAllRestrictedFeatures,
+    configuredFeatureKeys = EMPTY_KEY_SET,
+    configuredFeatureRawKeys,
+    removedFeatureKeys = EMPTY_KEY_SET,
     allDynamicFeatures,
     isDataStoreAclSupported,
     isSobiLocked = false,
     googleInternalEnrollment,
+    trustedTesterEnrollment,
 }) => {
-    const { enrollment: ctxEnrollment, isGoogleInternal: ctxIsGoogleInternal } = useProjectEnrollment();
+    const {
+        enrollment: ctxEnrollment,
+        isGoogleInternal: ctxIsGoogleInternal,
+        isTrustedTester: ctxIsTrustedTester,
+    } = useProjectEnrollment();
     const allowInternalFeatures =
         googleInternalEnrollment !== undefined
             ? googleInternalEnrollment === true
             : Boolean(ctxEnrollment?.googleInternal || ctxIsGoogleInternal);
+    const allowPreviewFeatures =
+        allowInternalFeatures ||
+        (trustedTesterEnrollment !== undefined
+            ? trustedTesterEnrollment === true
+            : Boolean(ctxEnrollment?.trustedTester || ctxIsTrustedTester));
+
+    const isFeatureRestricted = React.useCallback(
+        (f: FeatureDefinition): boolean => {
+            if (f.isCustom) return false;
+            if (f.visibility === 'INTERNAL') return !allowInternalFeatures;
+            if (f.visibility === 'PREVIEW') return !allowPreviewFeatures;
+            return false;
+        },
+        [allowInternalFeatures, allowPreviewFeatures],
+    );
 
     const [featureSearchQuery, setFeatureSearchQuery] = useState('');
     const [featureCategory, setFeatureCategory] = useState<string>('All');
     const [visibilityFilter, setVisibilityFilter] = useState<FeatureVisibilityFilter>('All');
+    const [showOnlyRestricted, setShowOnlyRestricted] = useState(false);
     const [customFeatureInput, setCustomFeatureInput] = useState('');
 
+    const restrictedConfiguredFeatures = useMemo(() => {
+        return allDynamicFeatures.filter(
+            f => isFeatureRestricted(f) && configuredFeatureKeys.has(f.key),
+        );
+    }, [allDynamicFeatures, isFeatureRestricted, configuredFeatureKeys]);
+
+    const restrictedConfiguredKeySet = useMemo(
+        () => new Set(restrictedConfiguredFeatures.map(f => f.key)),
+        [restrictedConfiguredFeatures],
+    );
+
+    const removableRestrictedFeatures = useMemo(
+        () => restrictedConfiguredFeatures.filter(f => !(f.key === 'sobi' && isSobiLocked)),
+        [restrictedConfiguredFeatures, isSobiLocked],
+    );
+
+    const stagedRestrictedRemovalCount = useMemo(
+        () => removableRestrictedFeatures.filter(f => removedFeatureKeys.has(f.key)).length,
+        [removableRestrictedFeatures, removedFeatureKeys],
+    );
+
     const visibleFeatureDefs = useMemo(() => {
-        if (allowInternalFeatures) return allDynamicFeatures;
-        return allDynamicFeatures.filter(f => f.visibility !== 'INTERNAL' || f.isCustom);
-    }, [allDynamicFeatures, allowInternalFeatures]);
+        return allDynamicFeatures.filter(
+            f => !isFeatureRestricted(f) || configuredFeatureKeys.has(f.key),
+        );
+    }, [allDynamicFeatures, isFeatureRestricted, configuredFeatureKeys]);
 
     const availableVisibilityFilters = useMemo<readonly FeatureVisibilityFilter[]>(() => {
         if (allowInternalFeatures) return FEATURE_VISIBILITY_FILTERS;
+        if (allowPreviewFeatures) {
+            return FEATURE_VISIBILITY_FILTERS.filter(
+                tier => tier !== 'Internal / Unlaunched' && tier !== 'Customer (GA & Preview)',
+            );
+        }
         return FEATURE_VISIBILITY_FILTERS.filter(
-            tier => tier !== 'Internal / Unlaunched' && tier !== 'Customer (GA & Preview)',
+            tier =>
+                tier !== 'Internal / Unlaunched' &&
+                tier !== 'Preview / Allowlist' &&
+                tier !== 'Customer (GA & Preview)',
         );
-    }, [allowInternalFeatures]);
+    }, [allowInternalFeatures, allowPreviewFeatures]);
 
     const effectiveVisibilityFilter: FeatureVisibilityFilter = availableVisibilityFilters.includes(visibilityFilter)
         ? visibilityFilter
@@ -75,11 +143,16 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
     }, [visibleFeatureDefs]);
 
     const activeFeatureCount = useMemo(() => {
-        return visibleFeatureDefs.filter(f => features[f.key] === true).length;
-    }, [visibleFeatureDefs, features]);
+        return visibleFeatureDefs.filter(f => features[f.key] === true && !removedFeatureKeys.has(f.key)).length;
+    }, [visibleFeatureDefs, features, removedFeatureKeys]);
+
+    const effectiveShowOnlyRestricted = showOnlyRestricted && restrictedConfiguredFeatures.length > 0;
 
     const filteredFeatureDefs = useMemo(() => {
         return visibleFeatureDefs.filter(f => {
+            if (effectiveShowOnlyRestricted && !restrictedConfiguredKeySet.has(f.key)) {
+                return false;
+            }
             const matchesCategory = featureCategory === 'All' || f.category === featureCategory;
             const matchesVisibility =
                 effectiveVisibilityFilter === 'All' ||
@@ -87,13 +160,24 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                 (effectiveVisibilityFilter === 'Customer GA Only' && f.visibility === 'GA') ||
                 (effectiveVisibilityFilter === 'Preview / Allowlist' && f.visibility === 'PREVIEW') ||
                 (effectiveVisibilityFilter === 'Internal / Unlaunched' && f.visibility === 'INTERNAL');
-            const matchesSearch = !featureSearchQuery.trim() ||
-                f.displayName.toLowerCase().includes(featureSearchQuery.toLowerCase()) ||
-                f.key.toLowerCase().includes(featureSearchQuery.toLowerCase()) ||
-                f.description.toLowerCase().includes(featureSearchQuery.toLowerCase());
+            const rawKeys = configuredFeatureRawKeys?.[f.key] || [];
+            const query = featureSearchQuery.trim().toLowerCase();
+            const matchesSearch = !query ||
+                f.displayName.toLowerCase().includes(query) ||
+                f.key.toLowerCase().includes(query) ||
+                rawKeys.some(rk => rk.toLowerCase().includes(query)) ||
+                f.description.toLowerCase().includes(query);
             return matchesCategory && matchesVisibility && matchesSearch;
         });
-    }, [visibleFeatureDefs, featureCategory, effectiveVisibilityFilter, featureSearchQuery]);
+    }, [
+        visibleFeatureDefs,
+        effectiveShowOnlyRestricted,
+        restrictedConfiguredKeySet,
+        featureCategory,
+        effectiveVisibilityFilter,
+        configuredFeatureRawKeys,
+        featureSearchQuery,
+    ]);
 
     const handleAddCustom = () => {
         const key = customFeatureInput.trim();
@@ -102,13 +186,82 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
             setCustomFeatureInput('');
             setFeatureCategory('All');
             setVisibilityFilter('All');
+            setShowOnlyRestricted(false);
             setFeatureSearchQuery('');
         }
     };
 
+    const sectionBadge = restrictedConfiguredFeatures.length > 0 ? (
+        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-950/80 text-amber-300 border border-amber-700/70">
+            {restrictedConfiguredFeatures.length} restricted set on engine
+        </span>
+    ) : undefined;
+
     return (
-        <CollapsibleSection title="Feature Management">
+        <CollapsibleSection title="Feature Management" badge={sectionBadge}>
             <div className="space-y-4 p-4 bg-gray-900/40 rounded-md border border-gray-700/80">
+                {restrictedConfiguredFeatures.length > 0 && (
+                    <div
+                        role="status"
+                        className="p-3 rounded-lg bg-amber-950/40 border border-amber-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div className="space-y-1">
+                            <p className="text-xs font-bold text-amber-300">
+                                {restrictedConfiguredFeatures.length} restricted / allowlisted feature{' '}
+                                {restrictedConfiguredFeatures.length === 1 ? 'setting is' : 'settings are'} currently set on this engine
+                            </p>
+                            <p className="text-[11px] text-amber-200/80">
+                                These flags require internal or EAP / allowlist enrollment and are normally hidden. Because they are already present in{' '}
+                                <code className="font-mono">engine.features</code>, you can <span className="font-semibold">uncheck</span> or{' '}
+                                <span className="font-semibold">remove</span> them below (re-enabling is disabled), then click{' '}
+                                <span className="font-semibold">Save Engine Changes</span>.
+                                {stagedRestrictedRemovalCount > 0 && (
+                                    <span className="ml-1 font-semibold text-red-300">
+                                        ({stagedRestrictedRemovalCount} staged for removal)
+                                    </span>
+                                )}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowOnlyRestricted(prev => !prev);
+                                    setFeatureCategory('All');
+                                    setVisibilityFilter('All');
+                                }}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
+                                    effectiveShowOnlyRestricted
+                                        ? 'bg-amber-600 text-white border-amber-500'
+                                        : 'bg-gray-900 text-amber-300 border-amber-700/70 hover:bg-amber-950/80'
+                                }`}
+                            >
+                                {effectiveShowOnlyRestricted
+                                    ? 'Show All Features'
+                                    : `Show Only Restricted (${restrictedConfiguredFeatures.length})`}
+                            </button>
+                            {removableRestrictedFeatures.length > 0 &&
+                                (stagedRestrictedRemovalCount === removableRestrictedFeatures.length && onRestoreAllRestrictedFeatures ? (
+                                    <button
+                                        type="button"
+                                        onClick={onRestoreAllRestrictedFeatures}
+                                        className="px-2.5 py-1 text-xs font-semibold rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 transition-colors"
+                                    >
+                                        Undo All Removals
+                                    </button>
+                                ) : onRemoveAllRestrictedFeatures ? (
+                                    <button
+                                        type="button"
+                                        onClick={onRemoveAllRestrictedFeatures}
+                                        className="px-2.5 py-1 text-xs font-semibold rounded bg-red-900/70 hover:bg-red-800 text-red-100 border border-red-700/80 transition-colors"
+                                    >
+                                        Remove All Restricted ({removableRestrictedFeatures.length})
+                                    </button>
+                                ) : null)}
+                        </div>
+                    </div>
+                )}
+
                 {/* Summary & Visibility Filter Header */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-700/60">
                     <div className="flex flex-wrap items-center gap-2">
@@ -174,6 +327,13 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                     {filteredFeatureDefs.map(feature => {
                         const isParentDisabled = Boolean(feature.parentKey && !features[feature.parentKey]);
                         const isLockedOn = feature.key === 'sobi' && isSobiLocked;
+                        const isRestrictedOnEngine = restrictedConfiguredKeySet.has(feature.key);
+                        const isStagedForRemoval = removedFeatureKeys.has(feature.key) && !isLockedOn;
+                        const isChecked = !isStagedForRemoval && Boolean(features[feature.key]);
+                        const isUncheckOnlyDisabled = isRestrictedOnEngine && !isChecked;
+                        const isCheckboxDisabled = isLockedOn || isStagedForRemoval || isUncheckOnlyDisabled;
+                        const rawKeys = configuredFeatureRawKeys?.[feature.key] || [];
+                        const extraRawKeys = rawKeys.filter(k => k !== feature.key);
                         const tooltipParts = [feature.description];
                         if (feature.visibilityNote) tooltipParts.push(feature.visibilityNote);
                         if (feature.warning) tooltipParts.push(feature.warning);
@@ -183,8 +343,12 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                             <label
                                 key={feature.key}
                                 className={`flex items-start space-x-2.5 p-3 rounded-lg border transition-all ${
-                                    isLockedOn
+                                    isStagedForRemoval
+                                        ? 'bg-red-950/25 border-red-700/60 opacity-80 cursor-default'
+                                        : isLockedOn
                                         ? 'bg-gray-800/70 border-amber-600/40 cursor-not-allowed'
+                                        : isRestrictedOnEngine
+                                        ? `bg-amber-950/20 border-amber-600/60 shadow-sm ${isUncheckOnlyDisabled ? 'cursor-default' : 'cursor-pointer'}`
                                         : isParentDisabled
                                         ? 'bg-gray-900/40 border-gray-800/80 opacity-65 cursor-pointer'
                                         : features[feature.key]
@@ -194,14 +358,21 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                             >
                                 <input
                                     type="checkbox"
-                                    checked={features[feature.key] || false}
-                                    disabled={isLockedOn}
+                                    checked={isChecked}
+                                    disabled={isCheckboxDisabled}
+                                    title={
+                                        isUncheckOnlyDisabled
+                                            ? 'Restricted feature: cannot be enabled for this project. Use Remove to unset it from engine.features.'
+                                            : undefined
+                                    }
                                     onChange={() => onFeatureChange(feature.key)}
                                     className="h-4 w-4 bg-gray-700 border-gray-600 rounded text-blue-600 focus:ring-blue-500 flex-shrink-0 mt-0.5 disabled:opacity-60"
                                 />
                                 <div className="flex-grow min-w-0">
                                     <div className="flex items-center justify-between gap-1">
-                                        <span className="text-xs font-bold text-gray-200 truncate">{feature.displayName}</span>
+                                        <span className={`text-xs font-bold truncate ${isStagedForRemoval ? 'text-gray-400 line-through' : 'text-gray-200'}`}>
+                                            {feature.displayName}
+                                        </span>
                                         <div className="flex items-center gap-1 flex-shrink-0">
                                             <InfoTooltip text={tooltipText} />
                                             {feature.isCustom && onRemoveCustomFeature && (
@@ -220,9 +391,41 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                                                     </svg>
                                                 </button>
                                             )}
+                                            {!feature.isCustom && isRestrictedOnEngine && !isLockedOn && (
+                                                isStagedForRemoval && onRestoreFeature ? (
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Undo removal of ${feature.displayName}`}
+                                                        onClick={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            onRestoreFeature(feature.key);
+                                                        }}
+                                                        className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 transition-colors"
+                                                    >
+                                                        Undo
+                                                    </button>
+                                                ) : onRemoveFeature ? (
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Remove ${feature.displayName}`}
+                                                        title={`Remove ${rawKeys.length > 0 ? rawKeys.join(', ') : feature.key} from engine.features on Save`}
+                                                        onClick={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            onRemoveFeature(feature.key);
+                                                        }}
+                                                        className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-red-950/70 hover:bg-red-900 text-red-200 border border-red-700/70 transition-colors"
+                                                    >
+                                                        Remove
+                                                    </button>
+                                                ) : null
+                                            )}
                                         </div>
                                     </div>
-                                    <span className="text-[10px] text-gray-500 font-mono block truncate mt-0.5">{feature.key}</span>
+                                    <span className="text-[10px] text-gray-500 font-mono block truncate mt-0.5">
+                                        {extraRawKeys.length > 0 ? `${feature.key} (${extraRawKeys.join(', ')})` : feature.key}
+                                    </span>
                                     <div className="flex flex-wrap items-center gap-1 mt-1">
                                         <span className="inline-block text-[9px] px-1.5 py-0.2 bg-gray-950/80 text-gray-400 rounded">
                                             {feature.category}
@@ -246,6 +449,19 @@ export const FeatureManagementSection: React.FC<FeatureManagementSectionProps> =
                                                 className="inline-block text-[9px] px-1.5 py-0.2 bg-rose-950/70 text-rose-300 border border-rose-800/50 rounded"
                                             >
                                                 Internal / Unlaunched
+                                            </span>
+                                        )}
+                                        {isStagedForRemoval && (
+                                            <span className="inline-block text-[9px] px-1.5 py-0.2 bg-red-950/80 text-red-300 border border-red-700/70 rounded font-semibold">
+                                                Will Remove on Save
+                                            </span>
+                                        )}
+                                        {!isStagedForRemoval && isRestrictedOnEngine && (
+                                            <span
+                                                title="This restricted flag is currently present in engine.features. You can only uncheck or remove it on this project."
+                                                className="inline-block text-[9px] px-1.5 py-0.2 bg-amber-950/80 text-amber-300 border border-amber-700/70 rounded font-semibold"
+                                            >
+                                                Set on Engine (Uncheck / Remove Only)
                                             </span>
                                         )}
                                         {isLockedOn && (

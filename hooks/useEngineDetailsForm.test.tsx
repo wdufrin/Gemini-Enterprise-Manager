@@ -1238,7 +1238,7 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
     unmount();
   });
 
-  it('hides INTERNAL features and filter pill for Customer Tier (googleInternal=false) and shows them for GOOGLE_INTERNAL', () => {
+  it('gates INTERNAL and PREVIEW features by Customer / EAP (Trusted Tester) / GOOGLE_INTERNAL enrollment tiers', () => {
     const customFlag = {
       key: 'custom-customer-flag',
       displayName: 'Custom Customer Flag (Custom)',
@@ -1256,17 +1256,19 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
         onAddCustomFeature={vi.fn()}
         allDynamicFeatures={[...FEATURE_DEFS, customFlag]}
         googleInternalEnrollment={false}
+        trustedTesterEnrollment={false}
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Feature Management/i }));
 
-    // Customer GA & Preview features and user-added custom flags remain visible
+    // Standard Customer (neither internal nor EAP/whitelist): GA & user-added custom flags remain visible
     expect(screen.getByText('Dynamic Model Selector')).toBeTruthy();
-    expect(screen.getByText('Scheduled & Recurring Agents (Preview)')).toBeTruthy();
     expect(screen.getByText('Custom Customer Flag (Custom)')).toBeTruthy();
 
-    // Internal / Unlaunched flags and filter pill are hidden for Customer Tier
+    // Unconfigured PREVIEW and INTERNAL flags and filter pills are hidden for non-EAP Customer Tier
+    expect(screen.queryByText('Scheduled & Recurring Agents (Preview)')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Preview / Allowlist' })).toBeNull();
     expect(screen.queryByText('Project Sobi (Long-Running Agents)')).toBeNull();
     expect(screen.queryByText('Plugins Catalog & Install')).toBeNull();
     expect(screen.queryByText('Single-Agent Intent Routing')).toBeNull();
@@ -1274,7 +1276,24 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
     expect(screen.queryByText('AI Suggested Highlights')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Internal / Unlaunched' })).toBeNull();
 
-    // For GOOGLE_INTERNAL projects, internal flags and filter pill appear
+    // For EAP / Trusted Tester projects, PREVIEW flags and filter pill appear while INTERNAL stays hidden
+    rerender(
+      <FeatureManagementSection
+        features={{ 'model-selector': true, sobi: false, 'custom-customer-flag': true }}
+        onFeatureChange={vi.fn()}
+        onAddCustomFeature={vi.fn()}
+        allDynamicFeatures={[...FEATURE_DEFS, customFlag]}
+        googleInternalEnrollment={false}
+        trustedTesterEnrollment={true}
+      />,
+    );
+
+    expect(screen.getByText('Scheduled & Recurring Agents (Preview)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Preview / Allowlist' })).toBeTruthy();
+    expect(screen.queryByText('Project Sobi (Long-Running Agents)')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Internal / Unlaunched' })).toBeNull();
+
+    // For GOOGLE_INTERNAL projects, internal flags and filter pill also appear
     rerender(
       <FeatureManagementSection
         features={{ 'model-selector': true, sobi: false, 'custom-customer-flag': true }}
@@ -1282,6 +1301,7 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
         onAddCustomFeature={vi.fn()}
         allDynamicFeatures={[...FEATURE_DEFS, customFlag]}
         googleInternalEnrollment={true}
+        trustedTesterEnrollment={true}
       />,
     );
 
@@ -1414,6 +1434,574 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
     expect(submittedFeatures['mcp-apps']).toBeUndefined();
     expect(submittedFeatures['personalization-suggested-highlights']).toBeUndefined();
     expect(submittedPayload.modelConfigs?.['gemini-4-hydrogen-fast']).toBeUndefined();
+  });
+});
+
+describe('Pre-existing restricted INTERNAL features and models on Customer Tier engines', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearCachedProjectEnrollment();
+  });
+
+  it('surfaces and removes pre-existing restricted INTERNAL features (including legacy disable-* pairs) on Customer Tier engines without injecting unconfigured flags', async () => {
+    clearCachedProjectEnrollment();
+    setCachedProjectEnrollment({
+      projectId: 'cust-proj',
+      checkedAt: new Date().toISOString(),
+      googleInternal: false,
+      trustedTester: false,
+      notebookLmApiUser: false,
+      agentRegistryEnabled: false,
+      categories: [],
+    });
+
+    const customerEngineWithStrayInternalFlags: AppEngine = {
+      name: 'projects/cust-proj/locations/global/collections/default_collection/engines/ge-dev-test',
+      displayName: 'GE Dev Test',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      features: {
+        'model-selector': 'FEATURE_STATE_ON',
+        'skills': 'FEATURE_STATE_ON',
+        'disable-single-agent-orchestration': 'FEATURE_STATE_ON',
+        'disable-multi-agent-orchestration': 'FEATURE_STATE_ON',
+        'personalization-suggested-highlights': 'FEATURE_STATE_ON',
+        'people-search-org-chart': 'FEATURE_STATE_ON',
+        'bi-directional-audio': 'FEATURE_STATE_OFF',
+        'cross-product-intelligence': 'FEATURE_STATE_OFF',
+      },
+      modelConfigs: {
+        'gemini-4-neon': 'MODEL_ENABLED',
+      },
+    };
+    const customerConfig: Config = {
+      projectId: 'cust-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'ge-dev-test',
+    };
+
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${customerEngineWithStrayInternalFlags.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {},
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine).mockResolvedValue(customerEngineWithStrayInternalFlags);
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({
+        engine: customerEngineWithStrayInternalFlags,
+        config: customerConfig,
+        onUpdateSuccess: vi.fn(),
+      }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+
+    // All 6 pre-existing INTERNAL flags (including legacy disable-* pairs) are detected
+    expect(result.current.configuredFeatureKeys.has('single-agent-orchestration')).toBe(true);
+    expect(result.current.configuredFeatureKeys.has('multi-agent-orchestration')).toBe(true);
+    expect(result.current.configuredFeatureKeys.has('personalization-suggested-highlights')).toBe(true);
+    expect(result.current.configuredFeatureKeys.has('people-search-org-chart')).toBe(true);
+    expect(result.current.configuredFeatureKeys.has('bi-directional-audio')).toBe(true);
+    expect(result.current.configuredFeatureKeys.has('cross-product-intelligence')).toBe(true);
+    expect(result.current.configuredFeatureRawKeys['single-agent-orchestration']).toEqual([
+      'disable-single-agent-orchestration',
+    ]);
+
+    // Negative check: unconfigured INTERNAL flags are NOT marked as configured
+    expect(result.current.configuredFeatureKeys.has('sobi')).toBe(false);
+    expect(result.current.configuredFeatureKeys.has('plugins')).toBe(false);
+    expect(result.current.configuredFeatureKeys.has('mcp-apps')).toBe(false);
+
+    // Stage removal of all restricted flags and save
+    act(() => {
+      result.current.handleRemoveAllRestrictedFeatures();
+    });
+    expect(result.current.removedFeatureKeys.has('single-agent-orchestration')).toBe(true);
+    expect(result.current.removedFeatureKeys.has('multi-agent-orchestration')).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    expect(api.updateEngine).toHaveBeenCalledTimes(1);
+    const [, submittedPayload, mask] = vi.mocked(api.updateEngine).mock.calls[0];
+    expect(mask).toContain('features');
+    const submittedFeatures = submittedPayload.features || {};
+
+    // Every restricted key (and both sides of legacy disable-* pairs) must be deleted from payload.features
+    expect(submittedFeatures).not.toHaveProperty('disable-single-agent-orchestration');
+    expect(submittedFeatures).not.toHaveProperty('single-agent-orchestration');
+    expect(submittedFeatures).not.toHaveProperty('disable-multi-agent-orchestration');
+    expect(submittedFeatures).not.toHaveProperty('multi-agent-orchestration');
+    expect(submittedFeatures).not.toHaveProperty('personalization-suggested-highlights');
+    expect(submittedFeatures).not.toHaveProperty('people-search-org-chart');
+    expect(submittedFeatures).not.toHaveProperty('bi-directional-audio');
+    expect(submittedFeatures).not.toHaveProperty('cross-product-intelligence');
+
+    // Negative check: unconfigured INTERNAL flags were still never injected
+    expect(submittedFeatures['sobi']).toBeUndefined();
+    expect(submittedFeatures['plugins']).toBeUndefined();
+    expect(submittedFeatures['mcp-apps']).toBeUndefined();
+    // Customer GA features remain preserved
+    expect(submittedFeatures['model-selector']).toBe('FEATURE_STATE_ON');
+    expect(submittedFeatures['skills']).toBe('FEATURE_STATE_ON');
+  });
+
+  it('enforces uncheck-only for pre-existing INTERNAL and PREVIEW features on non-internal/non-EAP engines, blocks re-enabling, and protects sobi lock', async () => {
+    clearCachedProjectEnrollment();
+    setCachedProjectEnrollment({
+      projectId: 'cust-proj',
+      checkedAt: new Date().toISOString(),
+      googleInternal: false,
+      trustedTester: false,
+      notebookLmApiUser: false,
+      agentRegistryEnabled: false,
+      categories: [],
+    });
+
+    const lockedEngine: AppEngine = {
+      name: 'projects/cust-proj/locations/global/collections/default_collection/engines/cust-2',
+      displayName: 'Cust 2',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      features: {
+        'disable-single-agent-orchestration': 'FEATURE_STATE_ON',
+        'disable-multi-agent-orchestration': 'FEATURE_STATE_ON',
+        'personalization-suggested-highlights': 'FEATURE_STATE_ON',
+        'remote-vm': 'FEATURE_STATE_ON',
+        sobi: 'FEATURE_STATE_ON',
+      },
+    };
+    const customerConfig: Config = {
+      projectId: 'cust-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'cust-2',
+    };
+
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${lockedEngine.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {},
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine).mockResolvedValue(lockedEngine);
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({ engine: lockedEngine, config: customerConfig, onUpdateSuccess: vi.fn() }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+
+    // Negative safety test: sobi is one-way locked and MUST NOT be removable or unchecked
+    expect(result.current.isSobiLocked).toBe(true);
+    act(() => {
+      result.current.handleRemoveFeature('sobi');
+      result.current.handleFeatureChange('sobi');
+    });
+    expect(result.current.removedFeatureKeys.has('sobi')).toBe(false);
+    expect(result.current.features['sobi']).toBe(true);
+
+    // Negative test: trying to enable a currently-OFF restricted feature MUST be blocked (uncheck-only)
+    expect(result.current.features['single-agent-orchestration']).toBe(false);
+    act(() => {
+      result.current.handleFeatureChange('single-agent-orchestration');
+    });
+    expect(result.current.features['single-agent-orchestration']).toBe(false);
+
+    // Positive test: unchecking a currently-ON INTERNAL feature and a currently-ON PREVIEW feature IS allowed
+    expect(result.current.features['personalization-suggested-highlights']).toBe(true);
+    expect(result.current.features['remote-vm']).toBe(true);
+    act(() => {
+      result.current.handleFeatureChange('personalization-suggested-highlights');
+      result.current.handleFeatureChange('remote-vm');
+    });
+    expect(result.current.features['personalization-suggested-highlights']).toBe(false);
+    expect(result.current.features['remote-vm']).toBe(false);
+
+    // Negative test: trying to re-check them back ON MUST be blocked
+    act(() => {
+      result.current.handleFeatureChange('personalization-suggested-highlights');
+      result.current.handleFeatureChange('remote-vm');
+    });
+    expect(result.current.features['personalization-suggested-highlights']).toBe(false);
+    expect(result.current.features['remote-vm']).toBe(false);
+
+    // Adversarial defense-in-depth test: even direct setFeatures attempting to enable a restricted key
+    // MUST NOT write FEATURE_STATE_ON on submit
+    act(() => {
+      result.current.setFeatures(prev => ({ ...prev, 'single-agent-orchestration': true }));
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    const [, submittedPayload] = vi.mocked(api.updateEngine).mock.calls[0];
+    const submittedFeatures = submittedPayload.features || {};
+    // Unchecked restricted features saved as FEATURE_STATE_OFF
+    expect(submittedFeatures['personalization-suggested-highlights']).toBe('FEATURE_STATE_OFF');
+    expect(submittedFeatures['remote-vm']).toBe('FEATURE_STATE_OFF');
+    // Enabling single-agent-orchestration was blocked even under direct setFeatures
+    expect(submittedFeatures['single-agent-orchestration']).toBeUndefined();
+    expect(submittedFeatures['disable-single-agent-orchestration']).toBe('FEATURE_STATE_ON');
+    // Untouched restricted legacy pair remains unmodified
+    expect(submittedFeatures['multi-agent-orchestration']).toBeUndefined();
+    expect(submittedFeatures['disable-multi-agent-orchestration']).toBe('FEATURE_STATE_ON');
+    // Unconfigured PREVIEW features were NEVER injected
+    expect(submittedFeatures['agent-scheduling']).toBeUndefined();
+    expect(submittedFeatures['code-extraction']).toBeUndefined();
+    // Locked sobi remains intact
+    expect(submittedFeatures['sobi']).toBe('FEATURE_STATE_ON');
+  });
+
+  it('allows enabling PREVIEW features on EAP / Trusted Tester projects while still enforcing uncheck-only on INTERNAL features', async () => {
+    clearCachedProjectEnrollment();
+    setCachedProjectEnrollment({
+      projectId: 'eap-proj',
+      checkedAt: new Date().toISOString(),
+      googleInternal: false,
+      trustedTester: true,
+      notebookLmApiUser: false,
+      agentRegistryEnabled: false,
+      categories: [],
+    });
+
+    const eapEngine: AppEngine = {
+      name: 'projects/eap-proj/locations/global/collections/default_collection/engines/eap-1',
+      displayName: 'EAP Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      features: {
+        'disable-single-agent-orchestration': 'FEATURE_STATE_ON',
+      },
+    };
+    const eapConfig: Config = {
+      projectId: 'eap-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'eap-1',
+    };
+
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${eapEngine.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {},
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine).mockResolvedValue(eapEngine);
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({ engine: eapEngine, config: eapConfig, onUpdateSuccess: vi.fn() }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+
+    // EAP project CAN enable a PREVIEW feature (remote-vm)
+    act(() => {
+      result.current.handleFeatureChange('remote-vm');
+      // Still CANNOT enable INTERNAL feature (single-agent-orchestration)
+      result.current.handleFeatureChange('single-agent-orchestration');
+    });
+    expect(result.current.features['remote-vm']).toBe(true);
+    expect(result.current.features['single-agent-orchestration']).toBe(false);
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    const [, submittedPayload] = vi.mocked(api.updateEngine).mock.calls[0];
+    expect(submittedPayload.features?.['remote-vm']).toBe('FEATURE_STATE_ON');
+    expect(submittedPayload.features?.['single-agent-orchestration']).toBeUndefined();
+  });
+
+  it('enforces uncheck-only and removal on pre-existing restricted INTERNAL/PREVIEW models without injecting unconfigured models', async () => {
+    clearCachedProjectEnrollment();
+    setCachedProjectEnrollment({
+      projectId: 'cust-proj',
+      checkedAt: new Date().toISOString(),
+      googleInternal: false,
+      trustedTester: false,
+      notebookLmApiUser: false,
+      agentRegistryEnabled: false,
+      categories: [],
+    });
+
+    const engineWithInternalModel: AppEngine = {
+      name: 'projects/cust-proj/locations/global/collections/default_collection/engines/cust-3',
+      displayName: 'Cust 3',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      modelConfigs: {
+        'gemini-4-neon': 'MODEL_ENABLED',
+        'gemini-4-hydrogen-fast': 'MODEL_ENABLED',
+        'gemini-3.1-pro-preview': 'MODEL_DISABLED',
+      },
+    };
+    const customerConfig: Config = {
+      projectId: 'cust-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'cust-3',
+    };
+
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${engineWithInternalModel.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {
+        modelConfigs: {
+          'gemini-4-neon': 'MODEL_ENABLED',
+          'gemini-4-hydrogen-fast': 'MODEL_ENABLED',
+          'gemini-3.1-pro-preview': 'MODEL_DISABLED',
+        },
+        modelConfigInfo: {
+          resolvedModels: [
+            { modelId: 'gemini-4-neon', displayName: 'Gemini 4 Neon', adminView: { enabledByDefault: true } },
+            { modelId: 'gemini-4-hydrogen-fast', displayName: 'Gemini 4 Hydrogen Fast', adminView: { enabledByDefault: false } },
+            { modelId: 'claude-fable-5-2', displayName: 'Claude Fable 5.2', adminView: { enabledByDefault: false } },
+          ],
+        },
+      },
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine).mockResolvedValue(engineWithInternalModel);
+    vi.mocked(api.updateWidgetConfig).mockImplementation(async (_name, payload) => ({
+      name: `${engineWithInternalModel.name}/widgetConfigs/default_search_widget_config`,
+      ...(payload as Partial<WidgetConfig>),
+    }));
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({ engine: engineWithInternalModel, config: customerConfig, onUpdateSuccess: vi.fn() }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+
+    expect(result.current.configuredModelKeys.has('gemini-4-hydrogen-fast')).toBe(true);
+    expect(result.current.configuredModelKeys.has('claude-fable-5-2')).toBe(false);
+
+    // Negative test: trying to enable a currently-OFF PREVIEW model on non-EAP project MUST be blocked
+    expect(result.current.modelConfigs['gemini-3.1-pro-preview']).toBe(false);
+    act(() => {
+      result.current.handleModelChange('gemini-3.1-pro-preview');
+    });
+    expect(result.current.modelConfigs['gemini-3.1-pro-preview']).toBe(false);
+
+    // Positive test: unchecking a currently-ON INTERNAL model is allowed, then re-checking is blocked
+    expect(result.current.modelConfigs['gemini-4-hydrogen-fast']).toBe(true);
+    act(() => {
+      result.current.handleModelChange('gemini-4-hydrogen-fast');
+    });
+    expect(result.current.modelConfigs['gemini-4-hydrogen-fast']).toBe(false);
+    act(() => {
+      result.current.handleModelChange('gemini-4-hydrogen-fast');
+    });
+    expect(result.current.modelConfigs['gemini-4-hydrogen-fast']).toBe(false);
+
+    // Removing gemini-4-hydrogen-fast strips it from both engine and widgetConfig on save
+    act(() => {
+      result.current.handleRemoveModel('gemini-4-hydrogen-fast');
+    });
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+
+    expect(api.updateEngine).toHaveBeenCalledTimes(1);
+    const [, submittedPayload, mask] = vi.mocked(api.updateEngine).mock.calls[0];
+    expect(mask).toContain('modelConfigs');
+    expect(submittedPayload.modelConfigs).not.toHaveProperty('gemini-4-hydrogen-fast');
+    expect(submittedPayload.modelConfigs).not.toHaveProperty('claude-fable-5-2');
+    expect(submittedPayload.modelConfigs?.['gemini-3.1-pro-preview']).toBe('MODEL_DISABLED');
+    expect(submittedPayload.modelConfigs?.['gemini-4-neon']).toBe('MODEL_ENABLED');
+
+    expect(api.updateWidgetConfig).toHaveBeenCalledTimes(1);
+    const [, widgetPayload] = vi.mocked(api.updateWidgetConfig).mock.calls[0];
+    const submittedWidgetModels = (widgetPayload.uiSettings as { modelConfigs?: Record<string, string> })?.modelConfigs || {};
+    expect(submittedWidgetModels).not.toHaveProperty('gemini-4-hydrogen-fast');
+    expect(submittedWidgetModels).not.toHaveProperty('claude-fable-5-2');
+  });
+
+  it('renders pre-existing restricted INTERNAL and PREVIEW features/models as uncheck-only with remove/undo controls while keeping unconfigured items hidden', () => {
+    const onRemoveFeature = vi.fn();
+    const onRestoreFeature = vi.fn();
+    const onRemoveAllRestrictedFeatures = vi.fn();
+
+    const { rerender } = render(
+      <FeatureManagementSection
+        features={{
+          'model-selector': true,
+          'single-agent-orchestration': false,
+          'personalization-suggested-highlights': true,
+          'remote-vm': true,
+        }}
+        onFeatureChange={vi.fn()}
+        onAddCustomFeature={vi.fn()}
+        onRemoveFeature={onRemoveFeature}
+        onRestoreFeature={onRestoreFeature}
+        onRemoveAllRestrictedFeatures={onRemoveAllRestrictedFeatures}
+        configuredFeatureKeys={new Set(['single-agent-orchestration', 'personalization-suggested-highlights', 'remote-vm'])}
+        configuredFeatureRawKeys={{
+          'single-agent-orchestration': ['disable-single-agent-orchestration'],
+          'personalization-suggested-highlights': ['personalization-suggested-highlights'],
+          'remote-vm': ['remote-vm'],
+        }}
+        removedFeatureKeys={new Set()}
+        allDynamicFeatures={FEATURE_DEFS}
+        googleInternalEnrollment={false}
+        trustedTesterEnrollment={false}
+      />,
+    );
+
+    // Header badge visible even while collapsed
+    expect(screen.getByText('3 restricted set on engine')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Feature Management/i }));
+
+    // Warning banner + all 3 pre-existing restricted items + raw legacy key are visible
+    expect(screen.getByText(/3 restricted \/ allowlisted feature settings are currently set on this engine/i)).toBeTruthy();
+    expect(screen.getByText('Single-Agent Intent Routing')).toBeTruthy();
+    expect(screen.getByText('AI Suggested Highlights')).toBeTruthy();
+    expect(screen.getByText('Persistent Agent Environments (Remote VM)')).toBeTruthy();
+    expect(screen.getByText(/disable-single-agent-orchestration/i)).toBeTruthy();
+    expect(screen.getAllByText('Set on Engine (Uncheck / Remove Only)')).toHaveLength(3);
+
+    // Uncheck-only checkbox verification:
+    // - OFF restricted feature checkbox is DISABLED (cannot be checked ON)
+    // - ON restricted feature checkboxes ARE enabled (so user can uncheck them)
+    const singleAgentCheckbox = screen
+      .getByText('Single-Agent Intent Routing')
+      .closest('label')!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const highlightsCheckbox = screen
+      .getByText('AI Suggested Highlights')
+      .closest('label')!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const remoteVmCheckbox = screen
+      .getByText('Persistent Agent Environments (Remote VM)')
+      .closest('label')!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(singleAgentCheckbox.checked).toBe(false);
+    expect(singleAgentCheckbox.disabled).toBe(true);
+    expect(highlightsCheckbox.checked).toBe(true);
+    expect(highlightsCheckbox.disabled).toBe(false);
+    expect(remoteVmCheckbox.checked).toBe(true);
+    expect(remoteVmCheckbox.disabled).toBe(false);
+
+    // Negative check: unconfigured INTERNAL and PREVIEW features remain hidden
+    expect(screen.queryByText('Project Sobi (Long-Running Agents)')).toBeNull();
+    expect(screen.queryByText('Plugins Catalog & Install')).toBeNull();
+    expect(screen.queryByText('Scheduled & Recurring Agents (Preview)')).toBeNull();
+
+    // Clicking Remove and Remove All triggers callbacks
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Single-Agent Intent Routing' }));
+    expect(onRemoveFeature).toHaveBeenCalledWith('single-agent-orchestration');
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove All Restricted \(3\)/i }));
+    expect(onRemoveAllRestrictedFeatures).toHaveBeenCalledTimes(1);
+
+    // Staged removal shows badge + Undo control
+    rerender(
+      <FeatureManagementSection
+        features={{
+          'model-selector': true,
+          'single-agent-orchestration': false,
+          'personalization-suggested-highlights': true,
+          'remote-vm': true,
+        }}
+        onFeatureChange={vi.fn()}
+        onAddCustomFeature={vi.fn()}
+        onRemoveFeature={onRemoveFeature}
+        onRestoreFeature={onRestoreFeature}
+        onRemoveAllRestrictedFeatures={onRemoveAllRestrictedFeatures}
+        configuredFeatureKeys={new Set(['single-agent-orchestration', 'personalization-suggested-highlights', 'remote-vm'])}
+        configuredFeatureRawKeys={{
+          'single-agent-orchestration': ['disable-single-agent-orchestration'],
+          'personalization-suggested-highlights': ['personalization-suggested-highlights'],
+          'remote-vm': ['remote-vm'],
+        }}
+        removedFeatureKeys={new Set(['single-agent-orchestration'])}
+        allDynamicFeatures={FEATURE_DEFS}
+        googleInternalEnrollment={false}
+        trustedTesterEnrollment={false}
+      />,
+    );
+    expect(screen.getByText('Will Remove on Save')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo removal of Single-Agent Intent Routing' }));
+    expect(onRestoreFeature).toHaveBeenCalledWith('single-agent-orchestration');
+
+    // ModelConfigurationSection mirrors the exact same uncheck-only + remove behavior
+    const onRemoveModel = vi.fn();
+    render(
+      <ModelConfigurationSection
+        modelConfigs={{
+          'gemini-4-neon': true,
+          'gemini-4-hydrogen-fast': true,
+          'gemini-3.1-pro-preview': false,
+          'claude-fable-5-2': false,
+        }}
+        onModelChange={vi.fn()}
+        onAddCustomModel={vi.fn()}
+        onRemoveModel={onRemoveModel}
+        configuredModelKeys={new Set(['gemini-4-neon', 'gemini-4-hydrogen-fast', 'gemini-3.1-pro-preview'])}
+        removedModelKeys={new Set()}
+        dynamicModels={[
+          {
+            id: 'gemini-4-neon',
+            displayName: 'Gemini 4 Neon',
+            description: 'GA model',
+            isPreview: false,
+            category: 'Pro / Reasoning',
+            visibility: 'GA',
+          },
+          {
+            id: 'gemini-4-hydrogen-fast',
+            displayName: 'Gemini 4 Hydrogen Fast',
+            description: 'Internal model',
+            isPreview: false,
+            category: 'Pro / Reasoning',
+            visibility: 'INTERNAL',
+          },
+          {
+            id: 'gemini-3.1-pro-preview',
+            displayName: 'Gemini 3.1 Pro (Thinking)',
+            description: 'Preview model',
+            isPreview: true,
+            category: 'Pro / Reasoning',
+            visibility: 'PREVIEW',
+          },
+          {
+            id: 'claude-fable-5-2',
+            displayName: 'Claude Fable 5.2',
+            description: 'Internal unconfigured model',
+            isPreview: false,
+            category: 'Pro / Reasoning',
+            visibility: 'INTERNAL',
+          },
+        ]}
+        legacyModels={[]}
+        showLegacyModels={false}
+        onToggleShowLegacyModels={vi.fn()}
+        googleInternalEnrollment={false}
+        trustedTesterEnrollment={false}
+      />,
+    );
+
+    expect(screen.getByText('2 restricted set on engine')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Model Configuration/i }));
+    expect(screen.getByText('Gemini 4 Hydrogen Fast')).toBeTruthy();
+    expect(screen.getByText('Gemini 3.1 Pro (Thinking)')).toBeTruthy();
+    expect(screen.queryByText('Claude Fable 5.2')).toBeNull();
+
+    // ON restricted model checkbox is enabled (can be unchecked); OFF restricted model checkbox is disabled (cannot be checked)
+    const hydrogenCheckbox = screen
+      .getByText('Gemini 4 Hydrogen Fast')
+      .closest('label')!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const previewModelCheckbox = screen
+      .getByText('Gemini 3.1 Pro (Thinking)')
+      .closest('label')!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(hydrogenCheckbox.checked).toBe(true);
+    expect(hydrogenCheckbox.disabled).toBe(false);
+    expect(previewModelCheckbox.checked).toBe(false);
+    expect(previewModelCheckbox.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Gemini 4 Hydrogen Fast' }));
+    expect(onRemoveModel).toHaveBeenCalledWith('gemini-4-hydrogen-fast');
   });
 });
 

@@ -60,11 +60,17 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
         allDynamicFeatures,
         dynamicModels,
         legacyModels,
+        configuredFeatureKeys,
+        configuredFeatureRawKeys,
+        configuredModelKeys,
+        removedFeatureKeys,
+        removedModelKeys,
         activeMobileLink,
         isSobiLocked,
         engineControls,
         engineControlErrors,
         googleInternalEnrollment,
+        trustedTesterEnrollment,
         handleEngineControlChange,
         handleFeaturePolicyChange,
         isSupportedIdpForQrCode,
@@ -77,7 +83,15 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
         handleSubmit,
         handleAddCustomFeature,
         handleRemoveCustomFeature,
+        handleRemoveFeature,
+        handleRestoreFeature,
+        handleRemoveAllRestrictedFeatures,
+        handleRestoreAllRestrictedFeatures,
         handleAddCustomModel,
+        handleRemoveModel,
+        handleRestoreModel,
+        handleRemoveAllRestrictedModels,
+        handleRestoreAllRestrictedModels,
         setFeatures,
         setShowLegacyModels,
     } = useEngineDetailsForm({ engine, config, onUpdateSuccess });
@@ -241,10 +255,18 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     onFeatureChange={handleFeatureChange}
                     onAddCustomFeature={handleAddCustomFeature}
                     onRemoveCustomFeature={handleRemoveCustomFeature}
+                    onRemoveFeature={handleRemoveFeature}
+                    onRestoreFeature={handleRestoreFeature}
+                    onRemoveAllRestrictedFeatures={handleRemoveAllRestrictedFeatures}
+                    onRestoreAllRestrictedFeatures={handleRestoreAllRestrictedFeatures}
+                    configuredFeatureKeys={configuredFeatureKeys}
+                    configuredFeatureRawKeys={configuredFeatureRawKeys}
+                    removedFeatureKeys={removedFeatureKeys}
                     allDynamicFeatures={allDynamicFeatures}
                     isDataStoreAclSupported={isDataStoreAclSupported}
                     isSobiLocked={isSobiLocked}
                     googleInternalEnrollment={googleInternalEnrollment}
+                    trustedTesterEnrollment={trustedTesterEnrollment}
                 />
 
                 <AdvancedEngineControlsSection
@@ -259,12 +281,19 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     modelConfigs={modelConfigs}
                     onModelChange={handleModelChange}
                     onAddCustomModel={handleAddCustomModel}
+                    onRemoveModel={handleRemoveModel}
+                    onRestoreModel={handleRestoreModel}
+                    onRemoveAllRestrictedModels={handleRemoveAllRestrictedModels}
+                    onRestoreAllRestrictedModels={handleRestoreAllRestrictedModels}
+                    configuredModelKeys={configuredModelKeys}
+                    removedModelKeys={removedModelKeys}
                     dynamicModels={dynamicModels}
                     legacyModels={legacyModels}
                     showLegacyModels={showLegacyModels}
                     onToggleShowLegacyModels={() => setShowLegacyModels(!showLegacyModels)}
                     appLocation={config.appLocation}
                     googleInternalEnrollment={googleInternalEnrollment}
+                    trustedTesterEnrollment={trustedTesterEnrollment}
                 />
 
                 <SearchEngineConfigSection

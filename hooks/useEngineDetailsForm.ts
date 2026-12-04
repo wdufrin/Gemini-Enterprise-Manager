@@ -47,12 +47,87 @@ import { isGoogleInternalEngineField } from '../services/api/discovery/engineFie
 
 const BASIC_EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const AGENT_GATEWAY_RESOURCE_PATTERN = /^projects\/[^/\s]+\/locations\/[^/\s]+\/agentGateways\/[^/\s]+$/;
+const LEGACY_DISABLE_FEATURE_KEYS_SET = new Set<string>(LEGACY_DISABLE_FEATURE_KEYS);
 
 const parseContactEmails = (raw: string): string[] =>
     raw
         .split(/[\n,]/)
         .map(email => email.trim())
         .filter(Boolean);
+
+/**
+ * Returns the raw key(s) present on `engine.features` that correspond to a catalog feature
+ * definition, including paired legacy `disable-<key>` / positive keys.
+ */
+const getConfiguredRawFeatureKeys = (
+    f: FeatureDefinition,
+    engineFeatures?: Record<string, string>,
+): string[] => {
+    if (!engineFeatures) return [];
+    const matched: string[] = [];
+    if (Object.prototype.hasOwnProperty.call(engineFeatures, f.key)) {
+        matched.push(f.key);
+    }
+    if (f.isInverted) {
+        const positiveKey = f.key.replace(/^disable-/, '');
+        if (positiveKey !== f.key && Object.prototype.hasOwnProperty.call(engineFeatures, positiveKey)) {
+            matched.push(positiveKey);
+        }
+    } else if (LEGACY_DISABLE_FEATURE_KEYS_SET.has(f.key)) {
+        const disableKey = `disable-${f.key}`;
+        if (Object.prototype.hasOwnProperty.call(engineFeatures, disableKey)) {
+            matched.push(disableKey);
+        }
+    } else if (
+        f.key === 'mobile-app-access' &&
+        Object.prototype.hasOwnProperty.call(engineFeatures, 'disable-mobile-app-access')
+    ) {
+        matched.push('disable-mobile-app-access');
+    }
+    return matched;
+};
+
+/**
+ * Resolves the effective boolean toggle value of a catalog feature from the baseline Engine payload.
+ */
+const resolveFeatureInitialValue = (
+    f: FeatureDefinition,
+    engine: AppEngine,
+    isSobiLocked: boolean,
+): boolean => {
+    if (f.key === 'sobi' && isSobiLocked) {
+        return true;
+    }
+    const apiVal = engine.features?.[f.key];
+    if (f.isInverted) {
+        const positiveKey = f.key.replace(/^disable-/, '');
+        const positiveVal = engine.features?.[positiveKey];
+        const effectivePositiveVal = engine.effectiveFeatures?.[positiveKey];
+        if (positiveVal === 'FEATURE_STATE_ON' || positiveVal === 'FEATURE_STATE_OFF') {
+            return positiveVal === 'FEATURE_STATE_ON';
+        }
+        if (apiVal === 'FEATURE_STATE_ON' || apiVal === 'FEATURE_STATE_OFF') {
+            return apiVal !== 'FEATURE_STATE_ON';
+        }
+        if (effectivePositiveVal === 'FEATURE_STATE_ON' || effectivePositiveVal === 'FEATURE_STATE_OFF') {
+            return effectivePositiveVal === 'FEATURE_STATE_ON';
+        }
+        return Boolean(f.defaultOn);
+    }
+    const disableKey = `disable-${f.key}`;
+    const disableVal = engine.features?.[disableKey];
+    const effectiveVal = engine.effectiveFeatures?.[f.key];
+    if (apiVal === 'FEATURE_STATE_ON' || apiVal === 'FEATURE_STATE_OFF') {
+        return apiVal === 'FEATURE_STATE_ON';
+    }
+    if (disableVal === 'FEATURE_STATE_ON' || disableVal === 'FEATURE_STATE_OFF') {
+        return disableVal !== 'FEATURE_STATE_ON';
+    }
+    if (effectiveVal === 'FEATURE_STATE_ON' || effectiveVal === 'FEATURE_STATE_OFF') {
+        return effectiveVal === 'FEATURE_STATE_ON';
+    }
+    return Boolean(f.defaultOn);
+};
 
 interface UseEngineDetailsFormParams {
     engine: AppEngine;
@@ -102,6 +177,8 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
     const [projectLicenseConfigs, setProjectLicenseConfigs] = useState<LicenseConfig[]>([]);
     const [customFeatures, setCustomFeatures] = useState<string[]>([]);
     const [customModels, setCustomModels] = useState<string[]>([]);
+    const [removedFeatureKeys, setRemovedFeatureKeys] = useState<string[]>([]);
+    const [removedModelKeys, setRemovedModelKeys] = useState<string[]>([]);
     const [engineControls, setEngineControls] = useState<EngineControlsState>(() => engineToControlsState(engine));
 
     useEffect(() => {
@@ -143,6 +220,29 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
     const googleInternalEnrollment: boolean | null = resolvedEnrollment
         ? Boolean(resolvedEnrollment.googleInternal)
         : null;
+    const trustedTesterEnrollment: boolean | null = resolvedEnrollment
+        ? Boolean(resolvedEnrollment.trustedTester || resolvedEnrollment.googleInternal)
+        : null;
+
+    const isFeatureRestrictedByEnrollment = useCallback(
+        (f: FeatureDefinition): boolean => {
+            if (f.isCustom) return false;
+            if (f.visibility === 'INTERNAL') return googleInternalEnrollment === false;
+            if (f.visibility === 'PREVIEW') return trustedTesterEnrollment === false;
+            return false;
+        },
+        [googleInternalEnrollment, trustedTesterEnrollment],
+    );
+
+    const isModelRestrictedByEnrollment = useCallback(
+        (m: EnterpriseModel): boolean => {
+            const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
+            if (eff === 'INTERNAL') return googleInternalEnrollment === false;
+            if (eff === 'PREVIEW') return trustedTesterEnrollment === false;
+            return false;
+        },
+        [googleInternalEnrollment, trustedTesterEnrollment],
+    );
 
     const allDynamicFeatures = useMemo(() => {
         const result: FeatureDefinition[] = [...FEATURE_DEFS];
@@ -263,6 +363,33 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
     const dynamicModels = useMemo(() => {
         return showLegacyModels ? [...activeModels, ...legacyModels] : activeModels;
     }, [activeModels, legacyModels, showLegacyModels]);
+
+    const { configuredFeatureKeys, configuredFeatureRawKeys } = useMemo(() => {
+        const keySet = new Set<string>();
+        const rawMap: Record<string, string[]> = {};
+        allDynamicFeatures.forEach(f => {
+            const rawKeys = getConfiguredRawFeatureKeys(f, engine.features);
+            if (rawKeys.length > 0) {
+                keySet.add(f.key);
+                rawMap[f.key] = rawKeys;
+            }
+        });
+        return { configuredFeatureKeys: keySet, configuredFeatureRawKeys: rawMap };
+    }, [allDynamicFeatures, engine.features]);
+
+    const configuredModelKeys = useMemo(() => {
+        const keySet = new Set<string>();
+        if (engine.modelConfigs) {
+            Object.keys(engine.modelConfigs).forEach(k => keySet.add(k));
+        }
+        if (originalWidgetConfig?.uiSettings?.modelConfigs) {
+            Object.keys(originalWidgetConfig.uiSettings.modelConfigs).forEach(k => keySet.add(k));
+        }
+        return keySet;
+    }, [engine.modelConfigs, originalWidgetConfig]);
+
+    const removedFeatureKeySet = useMemo(() => new Set(removedFeatureKeys), [removedFeatureKeys]);
+    const removedModelKeySet = useMemo(() => new Set(removedModelKeys), [removedModelKeys]);
 
     const getConstructedDeeplinkUrl = useCallback((): string | null => {
         const providerName = widgetConfig?.accessSettings?.workforceIdentityPoolProvider;
@@ -428,39 +555,8 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
 
         const currentFeatures: Record<string, boolean> = {};
         FEATURE_DEFS.forEach(f => {
-            const apiVal = engine.features?.[f.key];
-            if (f.isInverted) {
-                const positiveKey = f.key.replace(/^disable-/, '');
-                const positiveVal = engine.features?.[positiveKey];
-                const effectivePositiveVal = engine.effectiveFeatures?.[positiveKey];
-                if (positiveVal === 'FEATURE_STATE_ON' || positiveVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = positiveVal === 'FEATURE_STATE_ON';
-                } else if (apiVal === 'FEATURE_STATE_ON' || apiVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = apiVal !== 'FEATURE_STATE_ON';
-                } else if (effectivePositiveVal === 'FEATURE_STATE_ON' || effectivePositiveVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = effectivePositiveVal === 'FEATURE_STATE_ON';
-                } else {
-                    currentFeatures[f.key] = Boolean(f.defaultOn);
-                }
-            } else {
-                const disableKey = `disable-${f.key}`;
-                const disableVal = engine.features?.[disableKey];
-                const effectiveVal = engine.effectiveFeatures?.[f.key];
-                if (apiVal === 'FEATURE_STATE_ON' || apiVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = apiVal === 'FEATURE_STATE_ON';
-                } else if (disableVal === 'FEATURE_STATE_ON' || disableVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = disableVal !== 'FEATURE_STATE_ON';
-                } else if (effectiveVal === 'FEATURE_STATE_ON' || effectiveVal === 'FEATURE_STATE_OFF') {
-                    currentFeatures[f.key] = effectiveVal === 'FEATURE_STATE_ON';
-                } else {
-                    currentFeatures[f.key] = Boolean(f.defaultOn);
-                }
-            }
+            currentFeatures[f.key] = resolveFeatureInitialValue(f, engine, isSobiLocked);
         });
-
-        if (isSobiLocked) {
-            currentFeatures['sobi'] = true;
-        }
 
         const knownKeys = new Set(FEATURE_DEFS.map(f => f.key));
         const initialCustomKeys: string[] = [];
@@ -525,6 +621,8 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             });
         }
         setModelConfigs(currentModels);
+        setRemovedFeatureKeys([]);
+        setRemovedModelKeys([]);
         // Only re-initialize form state when engine or baseline originalWidgetConfig loads,
         // not when user edits widgetConfig or idpData in-memory.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -609,18 +707,39 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         if (feature === 'sobi' && isSobiLocked) {
             return;
         }
-        setFeatures(prev => ({
-            ...prev,
-            [feature]: !prev[feature]
-        }));
+        const def = allDynamicFeatures.find(f => f.key === feature);
+        const isRestricted = def ? isFeatureRestrictedByEnrollment(def) : false;
+        // Restricted features (INTERNAL on non-internal projects, PREVIEW on non-EAP/non-allowlisted projects)
+        // may ONLY be unchecked (ON -> OFF), never enabled (OFF -> ON).
+        if (isRestricted && !features[feature]) {
+            return;
+        }
+        setRemovedFeatureKeys(prev => (prev.includes(feature) ? prev.filter(k => k !== feature) : prev));
+        setFeatures(prev => {
+            if (isRestricted && !prev[feature]) {
+                return prev;
+            }
+            return {
+                ...prev,
+                [feature]: !prev[feature],
+            };
+        });
     };
 
     const handleModelChange = useCallback((model: string) => {
-        const matched = activeModels.find(m => m.id === model);
+        const matched = dynamicModels.find(m => m.id === model);
         if (matched?.adminOverridable === false) {
             return;
         }
+        const isRestricted = matched ? isModelRestrictedByEnrollment(matched) : false;
+        if (isRestricted && !modelConfigs[model]) {
+            return;
+        }
+        setRemovedModelKeys(prev => (prev.includes(model) ? prev.filter(k => k !== model) : prev));
         setModelConfigs(prev => {
+            if (isRestricted && !prev[model]) {
+                return prev;
+            }
             const nextVal = !prev[model];
             const updated = { ...prev, [model]: nextVal };
             if (categorizeModel(model) === 'Vision & Image' && nextVal) {
@@ -641,11 +760,12 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             }
             return updated;
         });
-    }, [activeModels]);
+    }, [dynamicModels, isModelRestrictedByEnrollment, modelConfigs]);
 
     const handleAddCustomFeature = useCallback((key: string) => {
         const trimmed = key.trim();
         if (!trimmed) return;
+        setRemovedFeatureKeys(prev => (prev.includes(trimmed) ? prev.filter(k => k !== trimmed) : prev));
         setCustomFeatures(prev => prev.includes(trimmed) ? prev : [...prev, trimmed]);
         setFeatures(prev => ({
             ...prev,
@@ -662,9 +782,55 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         });
     }, []);
 
+    const handleRemoveFeature = useCallback((featureKey: string) => {
+        if (featureKey === 'sobi' && isSobiLocked) {
+            return;
+        }
+        setRemovedFeatureKeys(prev => (prev.includes(featureKey) ? prev : [...prev, featureKey]));
+    }, [isSobiLocked]);
+
+    const handleRestoreFeature = useCallback((featureKey: string) => {
+        setRemovedFeatureKeys(prev => prev.filter(k => k !== featureKey));
+    }, []);
+
+    const handleRemoveAllRestrictedFeatures = useCallback(() => {
+        const allowInternal = googleInternalEnrollment === true;
+        const allowPreview = allowInternal || trustedTesterEnrollment === true;
+        const toRemove = allDynamicFeatures
+            .filter(
+                f =>
+                    !f.isCustom &&
+                    ((f.visibility === 'INTERNAL' && !allowInternal) ||
+                        (f.visibility === 'PREVIEW' && !allowPreview)) &&
+                    configuredFeatureKeys.has(f.key) &&
+                    !(f.key === 'sobi' && isSobiLocked),
+            )
+            .map(f => f.key);
+        if (toRemove.length === 0) return;
+        setRemovedFeatureKeys(prev => Array.from(new Set([...prev, ...toRemove])));
+    }, [allDynamicFeatures, configuredFeatureKeys, googleInternalEnrollment, trustedTesterEnrollment, isSobiLocked]);
+
+    const handleRestoreAllRestrictedFeatures = useCallback(() => {
+        const allowInternal = googleInternalEnrollment === true;
+        const allowPreview = allowInternal || trustedTesterEnrollment === true;
+        const restrictedSet = new Set(
+            allDynamicFeatures
+                .filter(
+                    f =>
+                        !f.isCustom &&
+                        ((f.visibility === 'INTERNAL' && !allowInternal) ||
+                            (f.visibility === 'PREVIEW' && !allowPreview)) &&
+                        configuredFeatureKeys.has(f.key),
+                )
+                .map(f => f.key),
+        );
+        setRemovedFeatureKeys(prev => prev.filter(k => !restrictedSet.has(k)));
+    }, [allDynamicFeatures, configuredFeatureKeys, googleInternalEnrollment, trustedTesterEnrollment]);
+
     const handleAddCustomModel = useCallback((id: string) => {
         const trimmed = id.trim();
         if (!trimmed) return;
+        setRemovedModelKeys(prev => (prev.includes(trimmed) ? prev.filter(k => k !== trimmed) : prev));
         setCustomModels(prev => prev.includes(trimmed) ? prev : [...prev, trimmed]);
         setModelConfigs(prev => {
             const updated: Record<string, boolean> = {
@@ -686,6 +852,45 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             return updated;
         });
     }, []);
+
+    const handleRemoveModel = useCallback((modelId: string) => {
+        setRemovedModelKeys(prev => (prev.includes(modelId) ? prev : [...prev, modelId]));
+    }, []);
+
+    const handleRestoreModel = useCallback((modelId: string) => {
+        setRemovedModelKeys(prev => prev.filter(k => k !== modelId));
+    }, []);
+
+    const handleRemoveAllRestrictedModels = useCallback(() => {
+        const allowInternal = googleInternalEnrollment === true;
+        const allowPreview = allowInternal || trustedTesterEnrollment === true;
+        const toRemove = dynamicModels
+            .filter(m => {
+                const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
+                const isRestricted =
+                    (eff === 'INTERNAL' && !allowInternal) || (eff === 'PREVIEW' && !allowPreview);
+                return isRestricted && configuredModelKeys.has(m.id);
+            })
+            .map(m => m.id);
+        if (toRemove.length === 0) return;
+        setRemovedModelKeys(prev => Array.from(new Set([...prev, ...toRemove])));
+    }, [dynamicModels, configuredModelKeys, googleInternalEnrollment, trustedTesterEnrollment]);
+
+    const handleRestoreAllRestrictedModels = useCallback(() => {
+        const allowInternal = googleInternalEnrollment === true;
+        const allowPreview = allowInternal || trustedTesterEnrollment === true;
+        const restrictedSet = new Set(
+            dynamicModels
+                .filter(m => {
+                    const eff = m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA');
+                    const isRestricted =
+                        (eff === 'INTERNAL' && !allowInternal) || (eff === 'PREVIEW' && !allowPreview);
+                    return isRestricted && configuredModelKeys.has(m.id);
+                })
+                .map(m => m.id),
+        );
+        setRemovedModelKeys(prev => prev.filter(k => !restrictedSet.has(k)));
+    }, [dynamicModels, configuredModelKeys, googleInternalEnrollment, trustedTesterEnrollment]);
 
     const handleIdpChange = (e: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => {
         setIdpData(prev => ({ ...prev, [e.target.name]: e.target.value }));
@@ -809,12 +1014,43 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             const newFeaturesMap: Record<string, string> = { ...engine.features };
             let featuresChanged = false;
 
-            const legacyDisableSet = new Set<string>(LEGACY_DISABLE_FEATURE_KEYS);
+            const legacyDisableSet = LEGACY_DISABLE_FEATURE_KEYS_SET;
 
             allDynamicFeatures.forEach(f => {
-                // Never inject or mutate INTERNAL catalog feature flags on verified non-GOOGLE_INTERNAL customer projects.
-                if (googleInternalEnrollment === false && f.visibility === 'INTERNAL' && !f.isCustom) {
+                // Explicitly remove/unset any feature key staged for removal (including its paired legacy key).
+                if (removedFeatureKeySet.has(f.key) && !(f.key === 'sobi' && isSobiLocked)) {
+                    if (newFeaturesMap[f.key] !== undefined) {
+                        delete newFeaturesMap[f.key];
+                        featuresChanged = true;
+                    }
+                    if (f.isInverted) {
+                        const posKey = f.key.replace(/^disable-/, '');
+                        if (posKey !== f.key && newFeaturesMap[posKey] !== undefined) {
+                            delete newFeaturesMap[posKey];
+                            featuresChanged = true;
+                        }
+                    } else if (legacyDisableSet.has(f.key)) {
+                        const disKey = `disable-${f.key}`;
+                        if (newFeaturesMap[disKey] !== undefined) {
+                            delete newFeaturesMap[disKey];
+                            featuresChanged = true;
+                        }
+                    }
                     return;
+                }
+
+                // Never inject unconfigured INTERNAL or PREVIEW catalog feature flags on non-enrolled
+                // customer projects. If a restricted flag already existed on engine.features (e.g. via
+                // Terraform/API), allow ONLY unchecking it (ON -> OFF), never enabling it (OFF -> ON).
+                if (isFeatureRestrictedByEnrollment(f)) {
+                    if (!configuredFeatureKeys.has(f.key)) {
+                        return;
+                    }
+                    const baselineEnabled = resolveFeatureInitialValue(f, engine, isSobiLocked);
+                    const currentEnabled = f.key === 'sobi' && isSobiLocked ? true : Boolean(features[f.key]);
+                    if (currentEnabled === baselineEnabled || currentEnabled) {
+                        return;
+                    }
                 }
 
                 const isEnabled = f.key === 'sobi' && isSobiLocked ? true : Boolean(features[f.key]);
@@ -906,10 +1142,40 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                     .filter(m => (m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA')) === 'INTERNAL')
                     .map(m => m.id),
             );
+            const previewModelIdSet = new Set(
+                dynamicModels
+                    .filter(m => (m.visibility ?? (m.isPreview ? 'PREVIEW' : 'GA')) === 'PREVIEW')
+                    .map(m => m.id),
+            );
+
+            removedModelKeySet.forEach(key => {
+                const hadInEngine = newModelConfigsMap[key] !== undefined;
+                const hadInWidget = originalWidgetConfig?.uiSettings?.modelConfigs?.[key] !== undefined;
+                if (hadInEngine) {
+                    delete newModelConfigsMap[key];
+                }
+                if (hadInEngine || hadInWidget) {
+                    modelsChanged = true;
+                }
+            });
 
             Object.entries(modelConfigs).forEach(([key, isEnabled]) => {
-                if (googleInternalEnrollment === false && internalModelIdSet.has(key)) {
+                if (removedModelKeySet.has(key)) {
                     return;
+                }
+                const isRestrictedModel =
+                    (internalModelIdSet.has(key) && googleInternalEnrollment === false) ||
+                    (previewModelIdSet.has(key) && trustedTesterEnrollment === false);
+                if (isRestrictedModel) {
+                    if (!configuredModelKeys.has(key)) {
+                        return;
+                    }
+                    const baselineWidgetVal = originalWidgetConfig?.uiSettings?.modelConfigs?.[key];
+                    const baselineEngineVal = engine.modelConfigs?.[key];
+                    const baselineEnabled = (baselineWidgetVal ?? baselineEngineVal) === 'MODEL_ENABLED';
+                    if (isEnabled === baselineEnabled || isEnabled) {
+                        return;
+                    }
                 }
                 const newState = isEnabled ? 'MODEL_ENABLED' : 'MODEL_DISABLED';
                 if (newModelConfigsMap[key] !== newState) {
@@ -1044,6 +1310,8 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
                 setOriginalWidgetConfig(JSON.parse(JSON.stringify(latestWidgetConfig)));
             }
 
+            setRemovedFeatureKeys([]);
+            setRemovedModelKeys([]);
             setSuccess("Engine updated successfully!");
             setTimeout(() => setSuccess(null), 3000);
 
@@ -1073,11 +1341,17 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         allDynamicFeatures,
         dynamicModels,
         legacyModels,
+        configuredFeatureKeys,
+        configuredFeatureRawKeys,
+        configuredModelKeys,
+        removedFeatureKeys: removedFeatureKeySet,
+        removedModelKeys: removedModelKeySet,
         activeMobileLink,
         isSobiLocked,
         engineControls,
         engineControlErrors,
         googleInternalEnrollment,
+        trustedTesterEnrollment,
         handleEngineControlChange,
         handleFeaturePolicyChange,
         isSupportedIdpForQrCode: isSupportedIdpForQrCode(),
@@ -1090,7 +1364,15 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         handleSubmit,
         handleAddCustomFeature,
         handleRemoveCustomFeature,
+        handleRemoveFeature,
+        handleRestoreFeature,
+        handleRemoveAllRestrictedFeatures,
+        handleRestoreAllRestrictedFeatures,
         handleAddCustomModel,
+        handleRemoveModel,
+        handleRestoreModel,
+        handleRemoveAllRestrictedModels,
+        handleRestoreAllRestrictedModels,
         setFeatures,
         setModelConfigs,
         setShowLegacyModels,
