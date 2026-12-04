@@ -169,6 +169,29 @@ describe('buildControlsUpdate', () => {
     });
     expect(payload.featurePolicies?.skills).toBeUndefined();
   });
+
+  it('sends defaultAccess ALLOW (not an empty map) when clearing the last stored featurePolicy per update_engine_handler.cc', () => {
+    const engine: AppEngine = {
+      ...baseEngine,
+      featurePolicies: {
+        canvas: { defaultAccess: 'DENY', allowedMembers: [{ type: 'USER', id: 'alice@example.com' }] },
+      },
+    };
+    const baseState = engineToControlsState(engine);
+    const clearedState = {
+      ...baseState,
+      featurePolicies: {
+        ...baseState.featurePolicies,
+        canvas: { defaultAccess: 'DEFAULT_ACCESS_UNSPECIFIED' as const, allowedMembers: '', deniedMembers: '' },
+      },
+    };
+
+    const { payload, updateMask } = buildControlsUpdate(engine, clearedState);
+    expect(updateMask).toEqual(['featurePolicies']);
+    expect(payload.featurePolicies).toEqual({
+      canvas: { defaultAccess: 'ALLOW' },
+    });
+  });
 });
 
 describe('validateControlsState — adversarial inputs are rejected', () => {

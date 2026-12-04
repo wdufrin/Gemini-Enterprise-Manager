@@ -91,7 +91,7 @@ export const RELEASE_CHANNEL_OPTIONS: { value: EngineGlobalFeatureToggleState; l
   { value: 'EARLY', label: 'Early', description: 'Early access / preview: new features turn on as soon as they are available.' },
   { value: 'GENERAL', label: 'General', description: 'New features turn on at General Availability.' },
   { value: 'SCHEDULED', label: 'Scheduled', description: 'New features turn on ~2 weeks after GA.' },
-  { value: 'DELAYED', label: 'Delayed', description: 'New features turn on ~4 weeks after GA.' },
+  { value: 'DELAYED', label: 'Delayed (Allowlisted)', description: 'New features turn on ~4 weeks after GA (requires project allowlist for enable_delayed_global_feature_toggle_state).' },
 ];
 
 export const DIGEST_FREQUENCY_OPTIONS: { value: EngineDigestFrequency; label: string }[] = [
@@ -383,6 +383,7 @@ export const buildControlsUpdate = (
 
   if (featurePoliciesChanged) {
     const nextPolicies: Record<string, EngineFeaturePolicy> = { ...(engine.featurePolicies || {}) };
+    const clearedKeys: PolicyCapableFeatureKey[] = [];
     for (const f of POLICY_CAPABLE_FEATURES) {
       const entry = state.featurePolicies?.[f.key];
       const defaultAccess = entry?.defaultAccess || 'DEFAULT_ACCESS_UNSPECIFIED';
@@ -390,6 +391,9 @@ export const buildControlsUpdate = (
       const denied = parsePolicyMembers(entry?.deniedMembers || '');
 
       if (defaultAccess === 'DEFAULT_ACCESS_UNSPECIFIED' && allowed.length === 0 && denied.length === 0) {
+        if (nextPolicies[f.key] !== undefined) {
+          clearedKeys.push(f.key);
+        }
         delete nextPolicies[f.key];
       } else {
         const nextEntry: EngineFeaturePolicy = {};
@@ -403,6 +407,14 @@ export const buildControlsUpdate = (
           nextEntry.deniedMembers = denied;
         }
         nextPolicies[f.key] = nextEntry;
+      }
+    }
+    // Discovery Engine update_engine_handler.cc rejects an empty `feature_policies` map when
+    // `feature_policies` is in updateMask ("To remove a policy, send it with default_access ALLOW
+    // and no members."). Preserve explicit ALLOW removal entries when clearing the last policy.
+    if (Object.keys(nextPolicies).length === 0 && clearedKeys.length > 0) {
+      for (const key of clearedKeys) {
+        nextPolicies[key] = { defaultAccess: 'ALLOW' };
       }
     }
     payload.featurePolicies = nextPolicies;

@@ -69,10 +69,13 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
         isSobiLocked,
         engineControls,
         engineControlErrors,
+        hasExistingFeaturePolicies,
+        hasFeaturePolicyChanges,
         googleInternalEnrollment,
         trustedTesterEnrollment,
         handleEngineControlChange,
         handleFeaturePolicyChange,
+        handleResetFeaturePolicies,
         isSupportedIdpForQrCode,
         isSubscriptionTierActive,
         handleChange,
@@ -273,8 +276,12 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     controls={engineControls}
                     errors={engineControlErrors}
                     googleInternalEnrollment={googleInternalEnrollment}
+                    trustedTesterEnrollment={trustedTesterEnrollment}
+                    hasExistingFeaturePolicies={hasExistingFeaturePolicies}
+                    hasFeaturePolicyChanges={hasFeaturePolicyChanges}
                     onChange={handleEngineControlChange}
                     onFeaturePolicyChange={handleFeaturePolicyChange}
+                    onResetFeaturePolicies={handleResetFeaturePolicies}
                 />
 
                 <ModelConfigurationSection

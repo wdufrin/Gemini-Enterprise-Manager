@@ -1174,7 +1174,7 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
     expect(screen.getByRole('option', { name: 'Gemini Education Gov (Emerging Markets) Tier' })).toBeTruthy();
   });
 
-  it('renders P1 WebAppUiSettingsSection checkboxes and keeps Release Channel & featurePolicies editable when googleInternal=false', () => {
+  it('renders P1 WebAppUiSettingsSection checkboxes, keeps Release Channel editable on Customer Tier, and gates featurePolicies behind EAP/Internal/existing policies', () => {
     const onUiChange = vi.fn();
     render(
       <WebAppUiSettingsSection
@@ -1197,42 +1197,57 @@ describe('Engine section UI components — regional gcp.resourceLocations warnin
       displayName: 'E1',
     });
     const onFeaturePolicyChange = vi.fn();
-    render(
+    const { rerender, unmount } = render(
       <AdvancedEngineControlsSection
         controls={controls}
         errors={[]}
         googleInternalEnrollment={false}
+        trustedTesterEnrollment={false}
+        hasExistingFeaturePolicies={false}
         onChange={vi.fn()}
         onFeaturePolicyChange={onFeaturePolicyChange}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Advanced Engine & Governance Controls/i }));
 
-    // Release channel and per-feature RBAC controls remain enabled even when googleInternalEnrollment === false
+    // Release channel remains enabled on standard Customer Tier
     const releaseSelect = screen.getByLabelText(/Release Channel/i) as HTMLSelectElement;
     expect(releaseSelect.disabled).toBe(false);
 
-    // Internal-only controls are hidden completely when googleInternalEnrollment === false
+    // Internal-only controls AND unconfigured allowlisted featurePolicies are hidden for standard Customer Tier
     expect(screen.queryByLabelText(/Max agents per user/i)).toBeNull();
+    expect(screen.queryByText('no-code-agent-builder')).toBeNull();
 
-    // All 4 policy-capable features are rendered and interactive
-    expect(screen.getByText('no-code-agent-builder')).toBeTruthy();
-    expect(screen.getByText('canvas')).toBeTruthy();
-    expect(screen.getByText('skills')).toBeTruthy();
-    expect(screen.getByText('workflow-agents')).toBeTruthy();
-
-    // When googleInternalEnrollment === true, internal-only controls are rendered and enabled
-    const { unmount } = render(
+    // When trustedTesterEnrollment === true (EAP/allowlist), Per-Feature Access Policies appears with Allowlisted Preview warning
+    rerender(
       <AdvancedEngineControlsSection
         controls={controls}
         errors={[]}
-        googleInternalEnrollment={true}
+        googleInternalEnrollment={false}
+        trustedTesterEnrollment={true}
+        hasExistingFeaturePolicies={false}
         onChange={vi.fn()}
         onFeaturePolicyChange={onFeaturePolicyChange}
       />,
     );
-    const buttons = screen.getAllByRole('button', { name: /Advanced Engine & Governance Controls/i });
-    fireEvent.click(buttons[buttons.length - 1]);
+    expect(screen.getByText('Allowlisted Preview (Backend Flag)')).toBeTruthy();
+    expect(screen.getByText('no-code-agent-builder')).toBeTruthy();
+    expect(screen.getByText('canvas')).toBeTruthy();
+    expect(screen.getByText('skills')).toBeTruthy();
+    expect(screen.getByText('workflow-agents')).toBeTruthy();
+    expect(screen.queryByLabelText(/Max agents per user/i)).toBeNull();
+
+    // When googleInternalEnrollment === true, internal-only controls are also rendered and enabled
+    rerender(
+      <AdvancedEngineControlsSection
+        controls={controls}
+        errors={[]}
+        googleInternalEnrollment={true}
+        trustedTesterEnrollment={true}
+        onChange={vi.fn()}
+        onFeaturePolicyChange={onFeaturePolicyChange}
+      />,
+    );
     const maxUserInput = screen.getByLabelText(/Max agents per user/i) as HTMLInputElement;
     expect(maxUserInput.disabled).toBe(false);
     unmount();
@@ -2002,6 +2017,62 @@ describe('Pre-existing restricted INTERNAL features and models on Customer Tier 
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Gemini 4 Hydrogen Fast' }));
     expect(onRemoveModel).toHaveBeenCalledWith('gemini-4-hydrogen-fast');
+  });
+
+  it('surfaces actionable guidance when backend returns Feature policies management is currently disabled and lets handleResetFeaturePolicies recover the save', async () => {
+    const engine: AppEngine = {
+      name: 'projects/internal-proj/locations/global/collections/default_collection/engines/e1',
+      displayName: 'Internal Engine',
+      solutionType: 'SOLUTION_TYPE_SEARCH',
+      features: { 'model-selector': 'FEATURE_STATE_OFF' },
+    };
+    const cfg: Config = {
+      projectId: 'internal-proj',
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: 'e1',
+    };
+    vi.mocked(api.listLicenseConfigs).mockResolvedValue({ licenseConfigs: [] });
+    vi.mocked(api.getWidgetConfig).mockResolvedValue({
+      name: `${engine.name}/widgetConfigs/default_search_widget_config`,
+      uiSettings: {},
+    } as WidgetConfig);
+    vi.mocked(api.getAclConfig).mockResolvedValue({ name: 'acl', idpConfig: { idpType: 'GSUITE' } });
+    vi.mocked(api.updateEngine)
+      .mockRejectedValueOnce(new Error('Feature policies management is currently disabled.'))
+      .mockResolvedValueOnce(engine);
+
+    const { result } = renderHook(() =>
+      useEngineDetailsForm({ engine, config: cfg, onUpdateSuccess: vi.fn() }),
+    );
+    await waitFor(() => expect(result.current.isLoadingIdp).toBe(false));
+
+    act(() => {
+      result.current.handleFeatureChange('model-selector');
+      result.current.handleFeaturePolicyChange('canvas', { defaultAccess: 'DENY' });
+    });
+    expect(result.current.hasFeaturePolicyChanges).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+    expect(result.current.error).toContain('Feature policies management is currently disabled');
+    expect(result.current.error).toContain('Reset Policy Changes');
+
+    // Resetting policy changes drops featurePolicies from updateMask so the remaining feature change saves cleanly
+    act(() => {
+      result.current.handleResetFeaturePolicies();
+    });
+    expect(result.current.hasFeaturePolicyChanges).toBe(false);
+
+    await act(async () => {
+      await result.current.handleSubmit({ preventDefault: () => {} } as unknown as React.FormEvent);
+    });
+    expect(api.updateEngine).toHaveBeenCalledTimes(2);
+    const [, , secondMask] = vi.mocked(api.updateEngine).mock.calls[1];
+    expect(secondMask).toContain('features');
+    expect(secondMask).not.toContain('featurePolicies');
+    expect(result.current.error).toBeNull();
   });
 });
 

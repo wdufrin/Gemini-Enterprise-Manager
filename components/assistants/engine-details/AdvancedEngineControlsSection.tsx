@@ -35,8 +35,15 @@ interface AdvancedEngineControlsSectionProps {
     errors: string[];
     /** true = enrolled, false = known NOT enrolled, null = enrollment not probed yet. */
     googleInternalEnrollment: boolean | null;
+    /** true = EAP / Trusted Tester (or Google Internal), false = known NOT enrolled, null = not probed yet. */
+    trustedTesterEnrollment?: boolean | null;
+    /** True when engine.featurePolicies already has at least one configured entry on the backend. */
+    hasExistingFeaturePolicies?: boolean;
+    /** True when the user has unsaved edits to Per-Feature Access Policies. */
+    hasFeaturePolicyChanges?: boolean;
     onChange: <K extends keyof EngineControlsState>(field: K, value: EngineControlsState[K]) => void;
     onFeaturePolicyChange?: (featureKey: PolicyCapableFeatureKey, patch: Partial<FeaturePolicyFormEntry>) => void;
+    onResetFeaturePolicies?: () => void;
 }
 
 const inputClass =
@@ -48,10 +55,18 @@ export const AdvancedEngineControlsSection: React.FC<AdvancedEngineControlsSecti
     controls,
     errors,
     googleInternalEnrollment,
+    trustedTesterEnrollment,
+    hasExistingFeaturePolicies = false,
+    hasFeaturePolicyChanges = false,
     onChange,
     onFeaturePolicyChange,
+    onResetFeaturePolicies,
 }) => {
     const internalDisabled = googleInternalEnrollment === false;
+    const allowFeaturePoliciesUi =
+        googleInternalEnrollment === true ||
+        trustedTesterEnrollment === true ||
+        hasExistingFeaturePolicies;
 
     const updatePolicy = (featureKey: PolicyCapableFeatureKey, patch: Partial<FeaturePolicyFormEntry>) => {
         if (onFeaturePolicyChange) {
@@ -111,94 +126,113 @@ export const AdvancedEngineControlsSection: React.FC<AdvancedEngineControlsSecti
                     </p>
                 </div>
 
-                {/* Per-Feature RBAC Policies (Engine.featurePolicies - Public) */}
-                <div className={groupClass}>
-                    <div className="flex items-center justify-between gap-2">
-                        <span className={labelClass}>
-                            Per-Feature Access Policies (RBAC)
-                            <InfoTooltip text="engine.featurePolicies. Configures fine-grained per-user and per-group ALLOW/DENY rules for policy-capable features (no-code-agent-builder, canvas, skills, workflow-agents). Entries are normalized to { type: 'USER' | 'GROUP', id }." />
-                        </span>
-                        <span className="inline-block text-[9px] px-1.5 py-0.2 bg-emerald-950/70 text-emerald-400 border border-emerald-800/50 rounded font-bold">
-                            Public RBAC
-                        </span>
-                    </div>
-                    <p className="text-[11px] text-gray-400">
-                        Restrict or grant specific features by user or group email (`user:alice@example.com`, `group:eng@example.com`). Leave Default Access unset and member lists empty to inherit the engine-wide feature toggle.
-                    </p>
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                        {POLICY_CAPABLE_FEATURES.map(feature => {
-                            const entry = controls.featurePolicies?.[feature.key] || {
-                                defaultAccess: 'DEFAULT_ACCESS_UNSPECIFIED' as FeaturePolicyDefaultAccess,
-                                allowedMembers: '',
-                                deniedMembers: '',
-                            };
-                            return (
-                                <div key={feature.key} className="p-3 rounded-md bg-gray-950/70 border border-gray-800 space-y-2.5">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <div>
-                                            <div className="text-xs font-bold text-gray-200">{feature.label}</div>
-                                            <div className="text-[10px] font-mono text-gray-500">{feature.key}</div>
+                {/* Per-Feature RBAC Policies (Engine.featurePolicies - Allowlisted Backend Flag) */}
+                {allowFeaturePoliciesUi && (
+                    <div className={groupClass}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className={labelClass}>
+                                Per-Feature Access Policies (RBAC)
+                                <InfoTooltip text="engine.featurePolicies (Allowlisted Preview — backend flag enable_feature_policies). Configures fine-grained per-user and per-group ALLOW/DENY rules for policy-capable features (no-code-agent-builder, canvas, skills, workflow-agents). Projects not allowlisted for enable_feature_policies will receive HTTP 400 FAILED_PRECONDITION on save." />
+                            </span>
+                            <div className="flex items-center gap-2">
+                                {hasFeaturePolicyChanges && onResetFeaturePolicies && (
+                                    <button
+                                        type="button"
+                                        onClick={onResetFeaturePolicies}
+                                        className="px-2 py-0.5 text-[10px] font-semibold rounded bg-gray-800 hover:bg-gray-700 text-amber-200 border border-amber-700/70 transition-colors"
+                                    >
+                                        Reset Policy Changes
+                                    </button>
+                                )}
+                                <span className="inline-block text-[9px] px-1.5 py-0.2 bg-amber-950/70 text-amber-300 border border-amber-700/60 rounded font-bold">
+                                    Allowlisted Preview (Backend Flag)
+                                </span>
+                            </div>
+                        </div>
+                        <div className="text-[11px] rounded p-2 bg-amber-950/30 border border-amber-800/50 text-amber-200/90">
+                            Writes to <code className="font-mono">engine.featurePolicies</code> require backend allowlist enrollment
+                            (<code className="font-mono">enable_feature_policies</code>). If your project is not allowlisted, Discovery Engine returns{' '}
+                            <span className="font-semibold">Feature policies management is currently disabled</span> — leave these fields unchanged (or click{' '}
+                            <span className="font-semibold">Reset Policy Changes</span>) to save other engine settings.
+                        </div>
+                        <p className="text-[11px] text-gray-400">
+                            Restrict or grant specific features by user or group email (`user:alice@example.com`, `group:eng@example.com`). Leave Default Access unset and member lists empty to inherit the engine-wide feature toggle.
+                        </p>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                            {POLICY_CAPABLE_FEATURES.map(feature => {
+                                const entry = controls.featurePolicies?.[feature.key] || {
+                                    defaultAccess: 'DEFAULT_ACCESS_UNSPECIFIED' as FeaturePolicyDefaultAccess,
+                                    allowedMembers: '',
+                                    deniedMembers: '',
+                                };
+                                return (
+                                    <div key={feature.key} className="p-3 rounded-md bg-gray-950/70 border border-gray-800 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div>
+                                                <div className="text-xs font-bold text-gray-200">{feature.label}</div>
+                                                <div className="text-[10px] font-mono text-gray-500">{feature.key}</div>
+                                            </div>
+                                            {entry.defaultAccess !== 'DEFAULT_ACCESS_UNSPECIFIED' && (
+                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${
+                                                    entry.defaultAccess === 'ALLOW'
+                                                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                                                        : 'bg-rose-950/60 text-rose-300 border-rose-800/60'
+                                                }`}>
+                                                    {entry.defaultAccess}
+                                                </span>
+                                            )}
                                         </div>
-                                        {entry.defaultAccess !== 'DEFAULT_ACCESS_UNSPECIFIED' && (
-                                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${
-                                                entry.defaultAccess === 'ALLOW'
-                                                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
-                                                    : 'bg-rose-950/60 text-rose-300 border-rose-800/60'
-                                            }`}>
-                                                {entry.defaultAccess}
-                                            </span>
-                                        )}
+                                        <div>
+                                            <label htmlFor={`policy-default-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
+                                                Default Access
+                                            </label>
+                                            <select
+                                                id={`policy-default-${feature.key}`}
+                                                value={entry.defaultAccess}
+                                                onChange={e =>
+                                                    updatePolicy(feature.key, {
+                                                        defaultAccess: e.target.value as FeaturePolicyDefaultAccess,
+                                                    })
+                                                }
+                                                className={inputClass}
+                                            >
+                                                {FEATURE_POLICY_DEFAULT_ACCESS_OPTIONS.map(opt => (
+                                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label htmlFor={`policy-allow-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
+                                                Allowed Members (`user:...` / `group:...`)
+                                            </label>
+                                            <textarea
+                                                id={`policy-allow-${feature.key}`}
+                                                rows={2}
+                                                placeholder={'user:alice@example.com\ngroup:builders@example.com'}
+                                                value={entry.allowedMembers}
+                                                onChange={e => updatePolicy(feature.key, { allowedMembers: e.target.value })}
+                                                className={`${inputClass} font-mono`}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label htmlFor={`policy-deny-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
+                                                Denied Members (`user:...` / `group:...`)
+                                            </label>
+                                            <textarea
+                                                id={`policy-deny-${feature.key}`}
+                                                rows={2}
+                                                placeholder={'user:contractor@example.com\ngroup:external@example.com'}
+                                                value={entry.deniedMembers}
+                                                onChange={e => updatePolicy(feature.key, { deniedMembers: e.target.value })}
+                                                className={`${inputClass} font-mono`}
+                                            />
+                                        </div>
                                     </div>
-                                    <div>
-                                        <label htmlFor={`policy-default-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
-                                            Default Access
-                                        </label>
-                                        <select
-                                            id={`policy-default-${feature.key}`}
-                                            value={entry.defaultAccess}
-                                            onChange={e =>
-                                                updatePolicy(feature.key, {
-                                                    defaultAccess: e.target.value as FeaturePolicyDefaultAccess,
-                                                })
-                                            }
-                                            className={inputClass}
-                                        >
-                                            {FEATURE_POLICY_DEFAULT_ACCESS_OPTIONS.map(opt => (
-                                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label htmlFor={`policy-allow-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
-                                            Allowed Members (`user:...` / `group:...`)
-                                        </label>
-                                        <textarea
-                                            id={`policy-allow-${feature.key}`}
-                                            rows={2}
-                                            placeholder={'user:alice@example.com\ngroup:builders@example.com'}
-                                            value={entry.allowedMembers}
-                                            onChange={e => updatePolicy(feature.key, { allowedMembers: e.target.value })}
-                                            className={`${inputClass} font-mono`}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label htmlFor={`policy-deny-${feature.key}`} className="text-[11px] text-gray-400 block mb-1">
-                                            Denied Members (`user:...` / `group:...`)
-                                        </label>
-                                        <textarea
-                                            id={`policy-deny-${feature.key}`}
-                                            rows={2}
-                                            placeholder={'user:contractor@example.com\ngroup:external@example.com'}
-                                            value={entry.deniedMembers}
-                                            onChange={e => updatePolicy(feature.key, { deniedMembers: e.target.value })}
-                                            className={`${inputClass} font-mono`}
-                                        />
-                                    </div>
-                                </div>
-                            );
-                        })}
+                                );
+                            })}
+                        </div>
                     </div>
-                </div>
+                )}
 
                 {/* GOOGLE_INTERNAL-only engine controls: hidden for external Customer Tier projects */}
                 {googleInternalEnrollment === true && (

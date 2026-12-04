@@ -208,6 +208,24 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         [],
     );
 
+    const handleResetFeaturePolicies = useCallback(() => {
+        const baseline = engineToControlsState(engine);
+        setEngineControls(prev => ({
+            ...prev,
+            featurePolicies: baseline.featurePolicies,
+        }));
+    }, [engine]);
+
+    const hasExistingFeaturePolicies = useMemo(
+        () => Boolean(engine.featurePolicies && Object.keys(engine.featurePolicies).length > 0),
+        [engine.featurePolicies],
+    );
+
+    const hasFeaturePolicyChanges = useMemo(
+        () => buildControlsUpdate(engine, engineControls).updateMask.includes('featurePolicies'),
+        [engine, engineControls],
+    );
+
     const engineControlErrors = useMemo(() => validateControlsState(engineControls), [engineControls]);
 
     /** true = enrolled, false = probed and NOT enrolled, null = not probed yet (unknown). */
@@ -1316,7 +1334,14 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
             setTimeout(() => setSuccess(null), 3000);
 
         } catch (err: unknown) {
-            setError(toErrorMessage(err) || 'Failed to update engine.');
+            const rawMessage = toErrorMessage(err) || 'Failed to update engine.';
+            if (rawMessage.includes('Feature policies management is currently disabled')) {
+                setError(
+                    `${rawMessage} This project is not allowlisted for the backend enable_feature_policies flag yet. Click "Reset Policy Changes" under Advanced Engine & Governance Controls to save your other engine changes.`,
+                );
+            } else {
+                setError(rawMessage);
+            }
         } finally {
             setIsSubmitting(false);
         }
@@ -1350,10 +1375,13 @@ export function useEngineDetailsForm({ engine, config, onUpdateSuccess }: UseEng
         isSobiLocked,
         engineControls,
         engineControlErrors,
+        hasExistingFeaturePolicies,
+        hasFeaturePolicyChanges,
         googleInternalEnrollment,
         trustedTesterEnrollment,
         handleEngineControlChange,
         handleFeaturePolicyChange,
+        handleResetFeaturePolicies,
         isSupportedIdpForQrCode: isSupportedIdpForQrCode(),
         isSubscriptionTierActive,
         handleChange,
