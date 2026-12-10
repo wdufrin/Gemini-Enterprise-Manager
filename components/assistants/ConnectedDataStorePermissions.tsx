@@ -39,7 +39,14 @@ import {
   RevokeTarget,
   UserAccessDetails,
 } from './datastore-permissions/types';
-import { formatMember, isPublicIamPrincipal, useDataStorePermissions } from '../../hooks/useDataStorePermissions';
+import {
+  formatMemberForInput,
+  iamMembersMatch,
+  isCaseInsensitiveIamPrincipal,
+  isPublicIamPrincipal,
+  parseTargetMembersInput,
+  useDataStorePermissions,
+} from '../../hooks/useDataStorePermissions';
 import {
   addMemberToRoles,
   removeMemberFromRoles,
@@ -55,9 +62,12 @@ import { IsolateUserModal } from './datastore-permissions/IsolateUserModal';
 export type { UserAccessDetails };
 
 const getMembersKey = (rawInput: string): string => {
-  const rawMembers = rawInput.split(/[\s,]+/).filter(m => m.trim() !== '');
-  if (rawMembers.length === 0) return '';
-  return rawMembers.map(formatMember).sort().join(',');
+  const formatted = parseTargetMembersInput(rawInput);
+  if (formatted.length === 0) return '';
+  return formatted
+    .map(m => (isCaseInsensitiveIamPrincipal(m) ? m.toLowerCase() : m))
+    .sort()
+    .join(',');
 };
 
 const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps> = ({
@@ -138,21 +148,20 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
     ) => {
       if (!rawInput.trim()) return;
 
-      const rawMembers = rawInput.split(/[\s,]+/).filter(m => m.trim() !== '');
-      if (rawMembers.length === 0) return;
+      const formattedMembers = parseTargetMembersInput(rawInput);
+      if (formattedMembers.length === 0) return;
 
-      const formattedMembers = rawMembers.map(formatMember);
       const connList = options?.connectorsOverride ?? connectors;
       const dsList = options?.legacyDataStoresOverride ?? legacyDataStores;
 
-      // 1. Steps 1 & 2: Default to true when provisioning/updating a user in Two-Way Sync
+      // 1. Steps 1 & 2: Default to true when provisioning/updating a principal in Two-Way Sync
       // so we never inadvertently revoke their project baseline roles or App Engine access.
       setWizardGrantProjectRole(true);
       setWizardGrantNotebookLmRole(true);
       setWizardGrantEngineRole(true);
 
       const matchedUsers = formattedMembers
-        .map(m => allUsersList.find(u => u.member === m))
+        .map(m => allUsersList.find(u => iamMembersMatch(u.member, m)))
         .filter((u): u is UserAccessDetails => Boolean(u));
       if (matchedUsers.length > 0 && matchedUsers.every(u => u.hasAiDevToolsRoles)) {
         setWizardGrantAiDevToolsRoles(true);
@@ -162,16 +171,22 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
       const newSelected: Record<string, boolean> = {};
       let hasAnyExplicitAttachedGrant = false;
 
+      const policyGrantsMember = (policy: IamPolicy | undefined, member: string): boolean => {
+        const matchingBindings = (policy?.bindings || []).filter(b => b.role === wizardResourceRole);
+        return matchingBindings.some(b =>
+          (b.members || []).some(existing => iamMembersMatch(existing, member))
+        );
+      };
+
       connList.forEach(conn => {
-        const connBinding = conn.policy?.bindings?.find(b => b.role === wizardResourceRole);
         const hasConnAccess =
-          formattedMembers.length > 0 && formattedMembers.every(m => connBinding?.members?.includes(m));
+          formattedMembers.length > 0 &&
+          formattedMembers.every(m => policyGrantsMember(conn.policy, m));
         const allEntitiesHaveAccess =
           conn.entities.length > 0 &&
-          conn.entities.every(ent => {
-            const entBinding = ent.policy?.bindings?.find(b => b.role === wizardResourceRole);
-            return formattedMembers.every(m => entBinding?.members?.includes(m));
-          });
+          conn.entities.every(ent =>
+            formattedMembers.every(m => policyGrantsMember(ent.policy, m))
+          );
 
         if (hasConnAccess || (!conn.policy && allEntitiesHaveAccess)) {
           newSelected[`connector:${conn.id}`] = true;
@@ -183,16 +198,16 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
       });
 
       dsList.forEach(ds => {
-        const dsBinding = ds.policy?.bindings?.find(b => b.role === wizardResourceRole);
         const hasDsAccess =
-          formattedMembers.length > 0 && formattedMembers.every(m => dsBinding?.members?.includes(m));
+          formattedMembers.length > 0 &&
+          formattedMembers.every(m => policyGrantsMember(ds.policy, m));
         if (hasDsAccess) {
           newSelected[`datastore:${ds.id}`] = true;
           if (ds.isAttached) hasAnyExplicitAttachedGrant = true;
         }
       });
 
-      // If a newly isolated user had 0 explicit attached grants (because they previously relied on a broad project role),
+      // If a newly isolated principal had 0 explicit attached grants (because they previously relied on a broad project role),
       // pre-select the attached resources so the admin can uncheck whichever connector(s) they want to restrict.
       if (options?.fallbackToAttachedIfNoGrants && !hasAnyExplicitAttachedGrant) {
         connList.forEach(conn => {
@@ -210,7 +225,7 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
         });
       }
 
-      lastPopulatedMembersKeyRef.current = formattedMembers.slice().sort().join(',');
+      lastPopulatedMembersKeyRef.current = getMembersKey(rawInput);
       setSelectedResourcesForGrant(newSelected);
     },
     [allUsersList, connectors, legacyDataStores, setSelectedResourcesForGrant, wizardResourceRole]
@@ -243,8 +258,11 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
       return;
     }
 
-    const rawMembers = targetMembersInput.split(/[\s,]+/).filter(m => m.trim() !== '');
-    const members = rawMembers.map(formatMember);
+    const members = parseTargetMembersInput(targetMembersInput);
+    if (members.length === 0) {
+      setError('Please provide at least one target user or group email.');
+      return;
+    }
     const persona = wizardResourceRole === AGENTSPACE_USER_ROLE ? 'endUser' : 'admin';
     let customProjectRole = buildCustomRestrictedRoleName(projectId, persona);
 
@@ -307,7 +325,7 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
             `[SKIP] Step 1a/1b: GCP Project IAM policies do not allow '${member}' on project-level bindings. Applying resource-level IAM directly to App Engine and DataStores.`
           );
         } else {
-          const existingUser = allUsersList.find(u => u.member === member);
+          const existingUser = allUsersList.find(u => iamMembersMatch(u.member, member));
           if (existingUser?.hasBroadRoles) {
             addLog(
               `[NOTICE ⚠️] '${member}' currently holds project-wide role(s) (${existingUser.broadRoles.join(', ')}) that bypass DataStore isolation. Use 'Isolate' in the User Access Inspector above to strip broad roles.`
@@ -495,18 +513,21 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
           let changed = false;
 
           for (const m of membersToIsolate) {
+            const caseInsensitive = isCaseInsensitiveIamPrincipal(m);
             const remRes = removeMemberFromRoles(
               working,
               (role) => BROAD_PROJECT_ROLES.includes(role),
               m,
-              { includeConditional: true },
+              { includeConditional: true, caseInsensitive },
             );
             working = remRes.policy;
             if (remRes.changed) changed = true;
 
-            const addRes = addMemberToRoles(working, targetBaselineRoles, m);
-            working = addRes.policy;
-            if (addRes.changed) changed = true;
+            if (!isPublicIamPrincipal(m)) {
+              const addRes = addMemberToRoles(working, targetBaselineRoles, m, { caseInsensitive });
+              working = addRes.policy;
+              if (addRes.changed) changed = true;
+            }
           }
 
           return { policy: working, changed };
@@ -523,14 +544,15 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
       setSelectedUsersForIsolation(new Set());
       const refreshed = await refreshAll();
 
-      // Pre-fill wizard with these members and keep Step 1 checked (true) so Two-Way Sync preserves it
-      const cleanedMembers = membersToIsolate.map(m => m.replace(/^(user|group|serviceAccount):/, '')).join(', ');
-      setTargetMembersInput(cleanedMembers);
+      // Pre-fill wizard with these members, preserving non-user prefixes (group:, serviceAccount:,
+      // domain:, principal://, principalSet://) so groups are never misclassified as user:
+      const prefilledMembers = membersToIsolate.map(formatMemberForInput).join(', ');
+      setTargetMembersInput(prefilledMembers);
       setWizardGrantProjectRole(true);
       setWizardGrantNotebookLmRole(grantNotebookLm);
       setWizardGrantEngineRole(true);
       setIsWizardOpen(true);
-      populateWizardForMember(cleanedMembers, {
+      populateWizardForMember(prefilledMembers, {
         connectorsOverride: refreshed?.connectors,
         legacyDataStoresOverride: refreshed?.legacyDataStores,
         fallbackToAttachedIfNoGrants: true,
@@ -583,10 +605,12 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
       const isAgentspaceRole = (role: string) =>
         role === AGENTSPACE_USER_ROLE || Boolean(role?.includes('agentspace'));
 
+      const caseInsensitive = isCaseInsensitiveIamPrincipal(member);
       await retryIamReadModifyWrite({
         getPolicy: getFn,
         setPolicy: setFn,
-        modify: (current) => removeMemberFromRoles(current, isAgentspaceRole, member),
+        modify: (current) =>
+          removeMemberFromRoles(current, isAgentspaceRole, member, { caseInsensitive }),
       });
 
       // If revoking from a DataConnector Collection, also revoke from its child Entity DataStores
@@ -598,7 +622,7 @@ const ConnectedDataStorePermissions: React.FC<ConnectedDataStorePermissionsProps
               getPolicy: () => api.getDataStoreIamPolicy(ent.id, config),
               setPolicy: (p) => api.setDataStoreIamPolicy(ent.id, p, config),
               modify: (entPolicy) =>
-                removeMemberFromRoles(entPolicy, isAgentspaceRole, member),
+                removeMemberFromRoles(entPolicy, isAgentspaceRole, member, { caseInsensitive }),
             });
           }
         }

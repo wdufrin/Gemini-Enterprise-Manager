@@ -62,6 +62,11 @@ export interface SchemaValidationReport {
 
 export interface OperationalLiveData {
     dailyActivity?: Array<{ date: string; count: number }>;
+    activitySummary?: {
+        totalInteractions: number;
+        uniqueSessions: number;
+        uniqueUsers: number;
+    };
     agentPopularity?: Array<{ name: string; value: number }>;
     genaiTokens?: Array<{
         agent: string;
@@ -258,10 +263,13 @@ export function useOperationalDashboardState({
 
     const [activeViewId, setActiveViewId] = useState<string>(getViewFromLocation);
 
+    const hasExplicitModePreferenceRef = useRef<boolean>(false);
+
     const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(() => {
         try {
             const saved = sessionStorage.getItem('agentspace-observability-source-mode');
             if (saved === 'tables' || saved === 'views') {
+                hasExplicitModePreferenceRef.current = true;
                 return saved;
             }
         } catch {
@@ -529,6 +537,7 @@ export function useOperationalDashboardState({
     }, [tableNames]);
 
     const handleDataSourceModeChange = useCallback((mode: DataSourceMode) => {
+        hasExplicitModePreferenceRef.current = true;
         datasetEpochRef.current += 1;
         liveDataGenRef.current += 1;
         viewRowsGenRef.current = {};
@@ -548,6 +557,19 @@ export function useOperationalDashboardState({
             prev?.text.startsWith('Demo / Unprovisioned') ? null : prev
         );
     }, []);
+
+    // On fresh projects with raw sink tables or Log Analytics `_AllLogs` (and zero deployed `v_*` views),
+    // automatically default to Main Tables mode unless the user explicitly persisted a mode choice.
+    useEffect(() => {
+        if (
+            !hasExplicitModePreferenceRef.current &&
+            dataSourceMode === 'views' &&
+            installedViews.size === 0 &&
+            availableMainTables.size > 0
+        ) {
+            setDataSourceModeState('tables');
+        }
+    }, [dataSourceMode, installedViews.size, availableMainTables.size]);
 
     const executeCreateViewWithFallback = useCallback(
         async (targetViewId: string): Promise<{ usedEmptyFallback: boolean }> => {
@@ -814,7 +836,16 @@ export function useOperationalDashboardState({
             if (isStale()) return;
             const rawMsg = err instanceof Error ? err.message : String(err);
             const shortMsg = rawMsg.split('\n')[0].replace(/\[INVALID_INPUT\].*$/, '').trim();
-            if (dataSourceMode === 'views' && isNotFoundError(shortMsg)) {
+            const actualView = installedViewsMap.get(viewId) || viewId;
+            const isTargetViewMissing =
+                isNotFoundError(shortMsg) &&
+                (shortMsg.includes(`.${actualView}`) ||
+                    shortMsg.includes(`.${viewId}`) ||
+                    shortMsg.includes(`:${actualView}`) ||
+                    shortMsg.includes(`:${viewId}`) ||
+                    shortMsg.includes(` ${actualView}`) ||
+                    shortMsg.includes(` ${viewId}`));
+            if (dataSourceMode === 'views' && isTargetViewMissing) {
                 droppedViewsRef.current.add(viewId);
                 setDroppedViews((prev) => new Set(prev).add(viewId));
             } else {
@@ -842,6 +873,26 @@ export function useOperationalDashboardState({
                             count: parseInt(String(r.f?.[1]?.v || '0'), 10) || 0
                         }));
                         setLiveData((prev) => ({ ...prev, dailyActivity: parsedDaily }));
+
+                        const querySummary = `SELECT
+                            COUNT(1) AS total_interactions,
+                            COUNT(DISTINCT NULLIF(TRIM(CAST(session_id AS STRING)), '')) AS unique_sessions,
+                            COUNT(DISTINCT NULLIF(TRIM(CAST(user_email AS STRING)), '')) AS unique_users
+                            FROM \`${projectId}.${datasetId}.${actualView}\`
+                            WHERE event_time >= ${LOOKBACK_START_SQL};`;
+                        const resSummary = await queryOperationalSource('v_consolidated_user_activity', querySummary);
+                        if (isStale()) return;
+                        const summaryRow = (resSummary?.rows?.[0] || null) as BigQueryTableRow | null;
+                        if (summaryRow?.f && summaryRow.f.length >= 3) {
+                            setLiveData((prev) => ({
+                                ...prev,
+                                activitySummary: {
+                                    totalInteractions: parseInt(String(summaryRow.f?.[0]?.v || '0'), 10) || 0,
+                                    uniqueSessions: parseInt(String(summaryRow.f?.[1]?.v || '0'), 10) || 0,
+                                    uniqueUsers: parseInt(String(summaryRow.f?.[2]?.v || '0'), 10) || 0
+                                }
+                            }));
+                        }
 
                         const queryAgents = `SELECT
                             COALESCE(agent_name, 'Default Assistant') as agent,

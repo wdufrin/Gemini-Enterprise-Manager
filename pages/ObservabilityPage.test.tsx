@@ -2,19 +2,45 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import ObservabilityPage from './ObservabilityPage';
-import { runBigQueryQuery, gapiRequest, listLoggingSinks, listBigQueryTables } from '../services/apiService';
+import {
+    runBigQueryQuery,
+    gapiRequest,
+    listLoggingSinks,
+    listLogAnalyticsLinks,
+    logAnalyticsLinkToSink,
+    listBigQueryTables,
+    getEngineObservabilityMetrics
+} from '../services/apiService';
 
 vi.mock('../services/apiService', () => ({
     runBigQueryQuery: vi.fn(),
     gapiRequest: vi.fn(),
     listLoggingSinks: vi.fn(),
-    listBigQueryTables: vi.fn()
+    listLogAnalyticsLinks: vi.fn(),
+    logAnalyticsLinkToSink: vi.fn((link: any) => {
+        const rawDatasetId = link?.bigqueryDataset?.datasetId?.trim();
+        const match = rawDatasetId?.match(/projects\/([^/]+)\/datasets\/([^/?#]+)/);
+        if (!match) return null;
+        const [, linkProject, linkDataset] = match;
+        const bucketMatch = String(link?.name || '').match(/\/buckets\/([^/]+)\/links\/([^/]+)$/);
+        return {
+            name: `${bucketMatch?.[2] || linkDataset} (Log Analytics)`,
+            destination: `bigquery.googleapis.com/projects/${linkProject}/datasets/${linkDataset}`,
+            filter: '',
+            isLogAnalyticsLink: true,
+            bucketName: bucketMatch?.[1]
+        };
+    }),
+    listBigQueryTables: vi.fn(),
+    getEngineObservabilityMetrics: vi.fn()
 }));
 
 vi.mock('../components/dashboard/ObservabilityDashboard', () => ({
     default: ({
         customData,
-        setTimeRange
+        setTimeRange,
+        engineMonitoring,
+        engineMonitoringError
     }: {
         customData?: {
             totalRequests?: number | string;
@@ -25,10 +51,20 @@ vi.mock('../components/dashboard/ObservabilityDashboard', () => ({
             agentData?: Array<{ name: string; count: number; avgLatency?: number; p50?: number; p95?: number }>;
         };
         setTimeRange?: (days: number) => void;
+        engineMonitoring?: { totalRequests?: number; p95LatencyMs?: number; hasData?: boolean } | null;
+        engineMonitoringError?: string | null;
     }) => (
         <div data-testid="dashboard">
             <button type="button" data-testid="set-range-7d" onClick={() => setTimeRange?.(7)}>7d</button>
             <span>Total Requests: {customData?.totalRequests ?? 'Loading...'}</span>
+            {engineMonitoring?.hasData && (
+                <span data-testid="engine-monitoring-summary">
+                    EngineReqs:{engineMonitoring.totalRequests}:P95:{engineMonitoring.p95LatencyMs ?? 'none'}
+                </span>
+            )}
+            {engineMonitoringError && (
+                <span data-testid="engine-monitoring-error">{engineMonitoringError}</span>
+            )}
             {customData?.p50LatencyMs !== undefined && (
                 <span data-testid="summary-p50">P50: {customData.p50LatencyMs}ms</span>
             )}
@@ -78,6 +114,13 @@ describe('ObservabilityPage', () => {
         // Setup initial fetches
         vi.mocked(listLoggingSinks).mockResolvedValue({
             sinks: [{ name: 'test-sink', destination: 'bigquery.googleapis.com/projects/test-proj/datasets/my_dataset' }]
+        });
+        vi.mocked(listLogAnalyticsLinks).mockResolvedValue({ links: [] });
+        vi.mocked(getEngineObservabilityMetrics).mockResolvedValue({
+            totalRequests: 0,
+            errorRequests: 0,
+            modelBreakdown: [],
+            hasData: false
         });
         vi.mocked(listBigQueryTables).mockResolvedValue({
             tables: [
@@ -694,5 +737,118 @@ describe('ObservabilityPage', () => {
         expect(screen.getByTestId(`latency-day-${todayIso}`)).toHaveTextContent(`${todayIso.slice(5)}:1100:2600`);
         expect(screen.queryByText(/~65%/)).not.toBeInTheDocument();
         expect(screen.queryByText(/~35%/)).not.toBeInTheDocument();
+    });
+
+    it('discovers Cloud Logging Log Analytics linked datasets (_AllLogs) and runs Live Activity directly against _AllLogs', async () => {
+        vi.mocked(listLoggingSinks).mockResolvedValue({ sinks: [] });
+        vi.mocked(listLogAnalyticsLinks).mockResolvedValue({
+            links: [
+                {
+                    name: 'projects/test-proj/locations/global/buckets/_Default/links/ge_analytics_link',
+                    bigqueryDataset: {
+                        datasetId: 'projects/test-proj/datasets/ge_analytics_link'
+                    }
+                }
+            ]
+        });
+        vi.mocked(listBigQueryTables).mockResolvedValue({
+            tables: [
+                {
+                    tableReference: {
+                        projectId: 'test-proj',
+                        datasetId: 'ge_analytics_link',
+                        tableId: '_AllLogs'
+                    },
+                    type: 'TABLE'
+                }
+            ]
+        });
+        vi.mocked(runBigQueryQuery).mockResolvedValue({
+            jobComplete: true,
+            rows: [{ f: [{ v: 'summary' }, { v: '29' }, { v: '7' }, { v: '4' }] }]
+        });
+
+        render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="test-proj" />
+            </ToastProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dashboard')).toHaveTextContent('Total Requests: 29');
+        });
+        expect(logAnalyticsLinkToSink).toHaveBeenCalled();
+        expect(runBigQueryQuery).toHaveBeenCalledWith(
+            'test-proj',
+            expect.stringContaining('`test-proj.ge_analytics_link._AllLogs`'),
+            true
+        );
+    });
+
+    it('renders an explicit warning banner when the selected BigQuery sink has no Gemini Enterprise log tables', async () => {
+        vi.mocked(listBigQueryTables).mockResolvedValue({
+            tables: [
+                {
+                    tableReference: {
+                        projectId: 'test-proj',
+                        datasetId: 'my_dataset',
+                        tableId: 'compute_googleapis_com_vpc_flows_20261201'
+                    },
+                    type: 'TABLE'
+                }
+            ]
+        });
+
+        render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="test-proj" />
+            </ToastProvider>
+        );
+
+        const warning = await screen.findByTestId('unrelated-sink-warning');
+        expect(warning).toHaveTextContent(/my_dataset/i);
+        expect(warning).toHaveTextContent(/gemini_enterprise_user_activity/i);
+    });
+
+    it('forwards native Cloud Monitoring Engine metrics and surfaces 403 errors honestly', async () => {
+        vi.mocked(runBigQueryQuery).mockResolvedValue({
+            jobComplete: true,
+            rows: [{ f: [{ v: 'summary' }, { v: '10' }, { v: '2' }, { v: '1' }] }]
+        });
+        vi.mocked(getEngineObservabilityMetrics).mockResolvedValue({
+            totalRequests: 512,
+            errorRequests: 4,
+            p50LatencyMs: 820,
+            p95LatencyMs: 3150,
+            modelBreakdown: [{ model: 'gemini-2.5-pro', count: 512 }],
+            hasData: true
+        });
+
+        const { unmount } = render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="test-proj" />
+            </ToastProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('engine-monitoring-summary')).toHaveTextContent('EngineReqs:512:P95:3150');
+        });
+
+        unmount();
+        vi.mocked(getEngineObservabilityMetrics).mockRejectedValueOnce(
+            new Error('403 Permission monitoring.timeSeries.list denied')
+        );
+
+        render(
+            <ToastProvider>
+                <ObservabilityPage projectNumber="123" projectId="test-proj" />
+            </ToastProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('engine-monitoring-error')).toHaveTextContent(
+                /403 Permission monitoring\.timeSeries\.list denied/i
+            );
+        });
     });
 });

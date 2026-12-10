@@ -355,6 +355,37 @@ describe('iamPolicy Read-Modify-Write utilities', () => {
       expect(sleepFn).not.toHaveBeenCalled();
     });
 
+    it('supports case-insensitive member removal for group: and user: principals when requested', () => {
+      const policy: IamPolicy = {
+        etag: 'e1',
+        bindings: [
+          {
+            role: 'roles/discoveryengine.agentspaceUser',
+            members: ['group:sales@example.com', 'user:keep@example.com'],
+          },
+        ],
+      };
+
+      // Default exact match leaves mixed-case mismatch intact
+      const exactRes = removeMemberFromRoles(
+        policy,
+        (r) => r === 'roles/discoveryengine.agentspaceUser',
+        'group:Sales@Example.com',
+      );
+      expect(exactRes.changed).toBe(false);
+      expect(exactRes.policy.bindings?.[0].members).toContain('group:sales@example.com');
+
+      // Case-insensitive match removes group:sales@example.com cleanly
+      const ciRes = removeMemberFromRoles(
+        policy,
+        (r) => r === 'roles/discoveryengine.agentspaceUser',
+        'group:Sales@Example.com',
+        { caseInsensitive: true },
+      );
+      expect(ciRes.changed).toBe(true);
+      expect(ciRes.policy.bindings?.[0].members).toEqual(['user:keep@example.com']);
+    });
+
     it('exhausts maxRetries and rethrows the final 409 GapiError when conflicts persist indefinitely', async () => {
       const getPolicy = vi.fn(async (): Promise<IamPolicy> => ({
         etag: 'stale-etag',

@@ -22,8 +22,10 @@ import {
     ACCELERATION_REFRESH_OVERLAP_HOURS,
     ACTIVITY_PROJECTION_SQL,
     DEFAULT_ACCELERATION_MAX_BYTES_BILLED,
+    NORMALIZED_METHOD_NAME_SQL,
     USER_ACTIVITY_TABLE_PREFIX,
     buildAcceleratedActivitySelect,
+    buildAllLogsActivitySelect,
     buildCreateAccelerationTableDdl,
     buildRawActivitySelect,
     buildRefreshMergeSql,
@@ -128,6 +130,19 @@ describe('observabilityAcceleration SQL builders', () => {
         expect(rawSql).toContain(
             'QUALIFY insertId IS NULL OR ROW_NUMBER() OVER (PARTITION BY insertId, event_time ORDER BY event_time) = 1'
         );
+    });
+
+    it('normalizes FQN gRPC method names, strips <elided> fields with userPseudoId fallback, and builds valid _AllLogs activity SQL', () => {
+        expect(NORMALIZED_METHOD_NAME_SQL).toContain("REGEXP_EXTRACT(");
+        expect(ACTIVITY_PROJECTION_SQL).toContain("'<elided>'");
+        expect(ACTIVITY_PROJECTION_SQL).toContain('$.request.userEvent.userPseudoId');
+        expect(ACTIVITY_PROJECTION_SQL).toContain('$.response.agentInfo.coreAssistant');
+
+        const allLogsSql = buildAllLogsActivitySelect(P, D, '2026-11-05T00:00:00.000Z');
+        expect(allLogsSql).toContain('`proj-a.logs_ds._AllLogs`');
+        expect(allLogsSql).toContain("log_name LIKE '%gemini_enterprise_user_activity%'");
+        expect(allLogsSql).toContain("TO_JSON_STRING(json_payload)");
+        expect(allLogsSql).toContain('PARTITION BY insertId, event_time');
     });
 });
 

@@ -16,6 +16,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { UserAccessDetails, IsolateTarget } from './types';
+import { formatMemberForInput } from '../../../hooks/useDataStorePermissions';
 
 interface UserAccessInspectorProps {
   allUsersList: UserAccessDetails[];
@@ -339,8 +340,8 @@ export const UserAccessInspector: React.FC<UserAccessInspectorProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            const cleaned = u.member.replace(/^(user|group|serviceAccount):/, '');
-                            onConfigureDataStores(cleaned, u.hasRestrictedUserRole);
+                            const formatted = formatMemberForInput(u.member);
+                            onConfigureDataStores(formatted, u.hasRestrictedUserRole);
                           }}
                           className="px-2.5 py-1 bg-blue-600/80 hover:bg-blue-600 text-white text-[11px] font-semibold rounded shadow-sm transition-colors whitespace-nowrap"
                         >

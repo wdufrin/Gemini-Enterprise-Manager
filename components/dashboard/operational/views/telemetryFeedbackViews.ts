@@ -103,6 +103,12 @@ WITH raw_inferences AS (
     ) AS tool_calls,
     SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.input_tokens"') AS FLOAT64) AS INT64) AS input_tokens,
     SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.output_tokens"') AS FLOAT64) AS INT64) AS output_tokens,
+    SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.cache_read.input_tokens"') AS FLOAT64) AS INT64) AS cached_input_tokens,
+    SAFE_CAST(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.usage.reasoning.output_tokens"') AS FLOAT64) AS INT64) AS reasoning_tokens,
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.response.model"'),
+      JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.request.model"')
+    ) AS model_name,
     COALESCE(
       JSON_VALUE(TO_JSON_STRING(t.json_payload), '$."gen_ai.response.finish_reasons"[0]'),
       'stop'
@@ -116,8 +122,10 @@ user_map AS (
     trace,
     ARRAY_AGG(
       COALESCE(
-        JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'),
-        JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
+        NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'), '<elided>'),
+        NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal'), '<elided>'),
+        JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.userPseudoId'),
+        JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userInfo.userId')
       )
       IGNORE NULLS
       ORDER BY timestamp DESC
@@ -188,6 +196,9 @@ SELECT
   tool_calls,
   input_tokens,
   output_tokens,
+  cached_input_tokens,
+  reasoning_tokens,
+  model_name,
   finish_reason
 FROM ranked_steps;`;
             }
@@ -199,8 +210,10 @@ FROM ranked_steps;`;
     trace,
     ARRAY_AGG(
       COALESCE(
-        JSON_VALUE(payload, '$.userIamPrincipal'),
-        JSON_VALUE(payload, '$.useriamprincipal')
+        NULLIF(JSON_VALUE(payload, '$.userIamPrincipal'), '<elided>'),
+        NULLIF(JSON_VALUE(payload, '$.useriamprincipal'), '<elided>'),
+        JSON_VALUE(payload, '$.request.userEvent.userPseudoId'),
+        JSON_VALUE(payload, '$.request.userInfo.userId')
       )
       IGNORE NULLS
       ORDER BY timestamp DESC
@@ -275,6 +288,20 @@ WITH raw_inferences AS (
       JSON_VALUE(t.payload, '$.gen_ai_usage_output_tokens'),
       JSON_VALUE(t.payload, '$."gen_ai.usage.output_tokens"')
     ) AS FLOAT64) AS INT64) AS output_tokens,
+    SAFE_CAST(SAFE_CAST(COALESCE(
+      JSON_VALUE(t.payload, '$.gen_ai_usage_cache_read_input_tokens'),
+      JSON_VALUE(t.payload, '$."gen_ai.usage.cache_read.input_tokens"')
+    ) AS FLOAT64) AS INT64) AS cached_input_tokens,
+    SAFE_CAST(SAFE_CAST(COALESCE(
+      JSON_VALUE(t.payload, '$.gen_ai_usage_reasoning_output_tokens'),
+      JSON_VALUE(t.payload, '$."gen_ai.usage.reasoning.output_tokens"')
+    ) AS FLOAT64) AS INT64) AS reasoning_tokens,
+    COALESCE(
+      JSON_VALUE(t.payload, '$.gen_ai_response_model'),
+      JSON_VALUE(t.payload, '$."gen_ai.response.model"'),
+      JSON_VALUE(t.payload, '$.gen_ai_request_model'),
+      JSON_VALUE(t.payload, '$."gen_ai.request.model"')
+    ) AS model_name,
     COALESCE(
       JSON_VALUE(t.payload, '$.gen_ai_response_finish_reasons[0]'),
       JSON_VALUE(t.payload, '$."gen_ai.response.finish_reasons"[0]'),
@@ -346,6 +373,9 @@ SELECT
   tool_calls,
   input_tokens,
   output_tokens,
+  cached_input_tokens,
+  reasoning_tokens,
+  model_name,
   finish_reason
 FROM ranked_steps;`;
         },

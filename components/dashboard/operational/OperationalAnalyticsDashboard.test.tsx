@@ -464,6 +464,7 @@ describe('OperationalAnalyticsDashboard', () => {
     });
 
     it('toggles from Views mode to Main Tables mode and pulls overview metrics directly from raw Cloud Logging sink tables without views installed', async () => {
+        sessionStorage.setItem('agentspace-observability-source-mode', 'views');
         const rawSinkTablesOnly = [
             { tableReference: { tableId: 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_20260801' } },
             { tableReference: { tableId: 'discoveryengine_googleapis_com_gen_ai_user_message_20260801' } },
@@ -600,6 +601,7 @@ describe('OperationalAnalyticsDashboard', () => {
     });
 
     it('switches to Main Tables mode when clicking "Query Main Tables Directly" on an uninstalled view banner', async () => {
+        sessionStorage.setItem('agentspace-observability-source-mode', 'views');
         const rawSinkTablesOnly = [
             { tableReference: { tableId: 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_20260801' } }
         ];
@@ -1092,6 +1094,65 @@ describe('OperationalAnalyticsDashboard', () => {
         expect(feedbackFallbacks.v_consolidated_user_messages[0]).toHaveProperty('role');
         expect(feedbackFallbacks.v_consolidated_user_messages[0]).toHaveProperty('parts_count');
         expect(FALLBACK_SNAPSHOT).not.toHaveProperty('connectorUsageAll');
+    });
+
+    it('auto-defaults fresh projects with raw sink tables and zero installed views to Main Tables mode', async () => {
+        const rawSinkTablesOnly = [
+            { tableReference: { tableId: 'discoveryengine_googleapis_com_gemini_enterprise_user_activity_20261201' } }
+        ];
+
+        render(
+            <OperationalAnalyticsDashboard
+                projectId="test-project"
+                projectNumber="123456"
+                datasetId="test_dataset"
+                tables={rawSinkTablesOnly}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('datasource-mode-toggle')).toHaveAttribute('aria-checked', 'true');
+            expect(screen.getAllByTestId('live-main-table-badge').length).toBeGreaterThanOrEqual(1);
+            expect(apiService.runBigQueryQuery).toHaveBeenCalled();
+        });
+    });
+
+    it('records a view in brokenViews instead of silently marking it dropped when an underlying sink table returns Not found', async () => {
+        sessionStorage.setItem('agentspace-observability-source-mode', 'views');
+        (apiService.runBigQueryQuery as any).mockRejectedValue(
+            new Error('Not found: Table test-project:test_dataset.discoveryengine_googleapis_com_gemini_enterprise_user_activity_20260101 was not found in location US')
+        );
+
+        render(
+            <OperationalAnalyticsDashboard
+                projectId="test-project"
+                projectNumber="123456"
+                datasetId="test_dataset"
+                tables={[{ tableReference: { tableId: 'v_consolidated_user_activity' } }]}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getAllByText('VIEW ERROR').length).toBeGreaterThanOrEqual(1);
+        });
+    });
+
+    it('normalizes FQN gRPC method names, strips <elided> principals with userPseudoId fallback, and extracts model/cache/reasoning tokens in view DDLs', async () => {
+        const { OPERATIONAL_VIEWS } = await import('./analyticsData');
+        const allLogs = new Set(['_AllLogs']);
+        const activityDdl = OPERATIONAL_VIEWS.v_consolidated_user_activity.getDdl('proj', 'ds', allLogs);
+        expect(activityDdl).toContain("REGEXP_EXTRACT(");
+        expect(activityDdl).toContain("'<elided>'");
+        expect(activityDdl).toContain('userPseudoId');
+        expect(activityDdl).toContain('coreAssistant');
+
+        const messagesDdl = OPERATIONAL_VIEWS.v_consolidated_user_messages.getDdl('proj', 'ds', allLogs);
+        expect(messagesDdl).toContain("log_name LIKE '%gen_ai.user.message%'");
+
+        const telemetryDdl = OPERATIONAL_VIEWS.v_gemini_genai_telemetry.getDdl('proj', 'ds', allLogs);
+        expect(telemetryDdl).toContain('cached_input_tokens');
+        expect(telemetryDdl).toContain('reasoning_tokens');
+        expect(telemetryDdl).toContain('model_name');
     });
 });
 

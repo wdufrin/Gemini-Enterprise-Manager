@@ -547,10 +547,12 @@ export const removeMemberFromRoles = (
   policy: IamPolicy,
   rolePredicate: (role: string) => boolean,
   member: string,
-  options?: { includeConditional?: boolean },
+  options?: { includeConditional?: boolean; caseInsensitive?: boolean },
 ): { policy: IamPolicy; changed: boolean } => {
   const next = cloneIamPolicy(policy);
   const includeConditional = Boolean(options?.includeConditional);
+  const caseInsensitive = Boolean(options?.caseInsensitive);
+  const normalizedTarget = caseInsensitive ? member.toLowerCase() : member;
   let changed = false;
 
   next.bindings = (next.bindings || [])
@@ -558,7 +560,9 @@ export const removeMemberFromRoles = (
       if (!rolePredicate(b.role)) return b;
       if (!includeConditional && b.condition) return b;
       const prevMembers = b.members || [];
-      const filtered = prevMembers.filter((m) => m !== member);
+      const filtered = prevMembers.filter((m) =>
+        caseInsensitive ? m.toLowerCase() !== normalizedTarget : m !== member,
+      );
       if (filtered.length !== prevMembers.length) {
         changed = true;
       }

@@ -339,6 +339,9 @@ SELECT
   CAST(NULL AS STRING) AS tool_calls,
   CAST(NULL AS INT64) AS input_tokens,
   CAST(NULL AS INT64) AS output_tokens,
+  CAST(NULL AS INT64) AS cached_input_tokens,
+  CAST(NULL AS INT64) AS reasoning_tokens,
+  CAST(NULL AS STRING) AS model_name,
   CAST(NULL AS STRING) AS finish_reason
 FROM (SELECT 1) WHERE FALSE;`;
 

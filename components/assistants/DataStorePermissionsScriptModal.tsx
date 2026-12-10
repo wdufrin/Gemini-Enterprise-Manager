@@ -17,7 +17,7 @@
 import React, { useState, useRef } from 'react';
 import { Config, AppEngine } from '../../types';
 import { useModalA11y } from '../../hooks/useModalA11y';
-import { formatMember } from '../../hooks/useDataStorePermissions';
+import { formatMember, parseTargetMembersInput } from '../../hooks/useDataStorePermissions';
 import {
   CUSTOM_RESTRICTED_END_USER_PERMISSIONS,
   CUSTOM_RESTRICTED_END_USER_ROLE_ID,
@@ -58,7 +58,8 @@ const DataStorePermissionsScriptModal: React.FC<DataStorePermissionsScriptModalP
   const location = config.appLocation || 'global';
   const endpointPrefix = location === 'global' ? '' : `${location}-`;
   const appId = engine.name.split('/').pop() || 'App1';
-  const member = formatMember(targetMember);
+  const parsedMembers = parseTargetMembersInput(targetMember);
+  const member = parsedMembers[0] || formatMember(targetMember);
 
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -646,12 +647,12 @@ gcloud projects add-iam-policy-binding ${projectId} \\
 {`python3 setup_ge_permissions.py \\
   --project ${projectId} \\
   --location ${location} \\
-  --member ${targetMember} \\
+  --member ${member} \\
   --apps ${appId}${connectorArgs ? ` \\\n  --dataconnectors ${connectorArgs}` : ''}${datastoreArgs ? ` \\\n  --datastores ${datastoreArgs}` : ''}`}
                 </pre>
                 <div className="mt-3 flex justify-end">
                   <button
-                    onClick={() => copyToClipboard(`python3 setup_ge_permissions.py --project ${projectId} --location ${location} --member ${targetMember} --apps ${appId}${connectorArgs ? ` --dataconnectors ${connectorArgs}` : ''}${datastoreArgs ? ` --datastores ${datastoreArgs}` : ''}`, 'cli-one')}
+                    onClick={() => copyToClipboard(`python3 setup_ge_permissions.py --project ${projectId} --location ${location} --member ${member} --apps ${appId}${connectorArgs ? ` --dataconnectors ${connectorArgs}` : ''}${datastoreArgs ? ` --datastores ${datastoreArgs}` : ''}`, 'cli-one')}
                     className="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-xs text-gray-200 rounded border border-gray-600 transition-colors"
                   >
                     {copiedKey === 'cli-one' ? 'Copied ✓' : 'Copy CLI Command'}

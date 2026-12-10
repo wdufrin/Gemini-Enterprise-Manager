@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { listLoggingSinks, listBigQueryTables, runBigQueryQuery, gapiRequest, LoggingSink, BigQueryTable, BigQueryQueryResponse } from '../services/apiService';
+import {
+    listLoggingSinks,
+    listLogAnalyticsLinks,
+    logAnalyticsLinkToSink,
+    getEngineObservabilityMetrics,
+    listBigQueryTables,
+    runBigQueryQuery,
+    gapiRequest,
+    LoggingSink,
+    BigQueryTable,
+    BigQueryQueryResponse,
+    EngineMonitoringSummary,
+} from '../services/apiService';
 import ObservabilityDashboard from '../components/dashboard/ObservabilityDashboard';
 import { OperationalAnalyticsDashboard } from '../components/dashboard/operational/OperationalAnalyticsDashboard';
 import { ObservabilityDataDictionaryModal } from '../components/dashboard/operational/ObservabilityDataDictionaryModal';
@@ -14,6 +26,7 @@ import {
     ACCELERATION_TABLE_ID,
     ACTIVITY_PROJECTION_SQL,
     buildAcceleratedActivitySelect,
+    buildAllLogsActivitySelect,
     buildRawActivitySelect,
     disableAcceleration,
     enableAcceleration,
@@ -113,6 +126,10 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
     const [showDataDictionary, setShowDataDictionary] = useState(false);
     const [isTablesExpanded, setIsTablesExpanded] = useState(false);
     const [isSinksExpanded, setIsSinksExpanded] = useState(false);
+    const [engineMonitoring, setEngineMonitoring] = useState<EngineMonitoringSummary | null>(null);
+    const [engineMonitoringLoading, setEngineMonitoringLoading] = useState(false);
+    const [engineMonitoringError, setEngineMonitoringError] = useState<string | null>(null);
+    const [linkDiscoveryWarning, setLinkDiscoveryWarning] = useState<string | null>(null);
 
     const queryCache = useRef<Map<string, ObservabilityDashboardMetrics>>(new Map());
 
@@ -125,22 +142,58 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
     const [accelerationVersion, setAccelerationVersion] = useState(0);
     const [accelerationWindowStart, setAccelerationWindowStart] = useState<Date | null>(null);
 
-    // 1. Fetch Log Router Sinks (only on mount / projectNumber change)
+    const discoveryProject = projectNumber || projectId;
+    const monitoringProject = projectId || projectNumber;
+
+    // 1. Fetch Log Router Sinks AND Log Analytics BigQuery Links (on mount / project change)
     useEffect(() => {
-        if (!projectNumber) {
+        if (!discoveryProject) {
             setSinks([]);
             setSelectedSinkName(null);
+            setLinkDiscoveryWarning(null);
             return;
         }
         setSinks([]);
         setSelectedSinkName(null);
+        setLinkDiscoveryWarning(null);
         let isCurrent = true;
         const fetchSinks = async () => {
             setSinksLoading(true);
             setError(null);
             try {
-                const sinksResponse = await listLoggingSinks(projectNumber);
-                if (isCurrent) setSinks(sinksResponse.sinks || []);
+                const sinksPromise = listLoggingSinks(discoveryProject);
+                const linksPromise =
+                    typeof listLogAnalyticsLinks === 'function'
+                        ? listLogAnalyticsLinks(discoveryProject).catch((linkErr: unknown) => {
+                              if (isCurrent) {
+                                  setLinkDiscoveryWarning(
+                                      `Could not list Log Analytics linked datasets: ${toErrorMessage(linkErr)}`
+                                  );
+                              }
+                              return { links: [] };
+                          })
+                        : Promise.resolve({ links: [] });
+
+                const [sinksResponse, linksResponse] = await Promise.all([sinksPromise, linksPromise]);
+                if (!isCurrent) return;
+
+                const rawSinks = sinksResponse.sinks || [];
+                const seenDestinations = new Set(
+                    rawSinks.map((s) => (s.destination || '').replace(/\/+$/, '').toLowerCase())
+                );
+                const linkedSinks: LoggingSink[] = [];
+                if (typeof logAnalyticsLinkToSink === 'function') {
+                    for (const link of linksResponse?.links || []) {
+                        const converted = logAnalyticsLinkToSink(link);
+                        if (!converted) continue;
+                        const normDest = converted.destination.replace(/\/+$/, '').toLowerCase();
+                        if (!seenDestinations.has(normDest)) {
+                            seenDestinations.add(normDest);
+                            linkedSinks.push(converted);
+                        }
+                    }
+                }
+                setSinks([...rawSinks, ...linkedSinks]);
             } catch (err: unknown) {
                 if (isCurrent) setError(toErrorMessage(err));
             } finally {
@@ -149,7 +202,44 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         };
         fetchSinks();
         return () => { isCurrent = false; };
-    }, [projectNumber]);
+    }, [discoveryProject]);
+
+    // 1b. Fetch native Cloud Monitoring Gemini Enterprise Engine metrics (default ON, 6-week retention)
+    useEffect(() => {
+        if (!monitoringProject || typeof getEngineObservabilityMetrics !== 'function') {
+            setEngineMonitoring(null);
+            setEngineMonitoringError(null);
+            return;
+        }
+        let isCurrent = true;
+        const fetchEngineMetrics = async () => {
+            setEngineMonitoringLoading(true);
+            setEngineMonitoringError(null);
+            try {
+                const endTime = new Date();
+                const startTime = new Date(endTime.getTime() - timeRange * 24 * 60 * 60 * 1000);
+                const summary = await getEngineObservabilityMetrics(
+                    monitoringProject,
+                    startTime.toISOString(),
+                    endTime.toISOString()
+                );
+                if (isCurrent) {
+                    setEngineMonitoring(summary);
+                }
+            } catch (err: unknown) {
+                if (isCurrent) {
+                    setEngineMonitoring(null);
+                    setEngineMonitoringError(toErrorMessage(err));
+                }
+            } finally {
+                if (isCurrent) setEngineMonitoringLoading(false);
+            }
+        };
+        fetchEngineMetrics();
+        return () => {
+            isCurrent = false;
+        };
+    }, [monitoringProject, timeRange]);
 
     const bqSinks = useMemo(() => {
         return sinks.filter(sink => sink.destination && sink.destination.startsWith('bigquery.googleapis.com/'));
@@ -176,11 +266,15 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         });
         if (nonSearchActivitySink) return nonSearchActivitySink;
 
-        // 3. Catch-all sink (empty filter exports all project logs including all 4 core tables)
+        // 3. Log Analytics Linked Dataset (`_AllLogs`, recommended Google Cloud 2026 architecture)
+        const logAnalyticsSink = bqSinks.find((sink: LoggingSink) => Boolean(sink.isLogAnalyticsLink));
+        if (logAnalyticsSink) return logAnalyticsSink;
+
+        // 4. Catch-all sink (empty filter exports all project logs including all 4 core tables)
         const catchAllSink = bqSinks.find((sink: LoggingSink) => !(sink.filter || '').trim());
         if (catchAllSink) return catchAllSink;
 
-        // 4. Any sink matching user activity
+        // 5. Any sink matching user activity
         const anyActivitySink = bqSinks.find((sink: LoggingSink) => {
             const f = sink.filter || '';
             return f.includes('gemini_enterprise_user_activity') || f.includes('user_activity');
@@ -195,7 +289,13 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         () => parseBigQuerySinkDestination(activeSink?.destination),
         [activeSink?.destination]
     );
-    const effectiveProjectId = sinkProjectId || projectId || projectNumber;
+    // Avoid interpolating a numeric project number into BigQuery SQL if a string projectId is known
+    const effectiveProjectId =
+        (sinkProjectId && !/^\d+$/.test(sinkProjectId) ? sinkProjectId : undefined) ||
+        (projectId && !/^\d+$/.test(projectId) ? projectId : undefined) ||
+        sinkProjectId ||
+        projectId ||
+        projectNumber;
 
     // 2. Fetch BigQuery tables (only when target BigQuery project or active dataset changes)
     useEffect(() => {
@@ -288,6 +388,9 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                           startTime
                       );
 
+                const hasAllLogsTable = tables.some((t: BigQueryTable) => t.tableReference?.tableId === '_AllLogs');
+                const useAllLogsForActivity = !useAccelerated && matchingActivityTables.length === 0 && hasAllLogsTable;
+
                 const matchingGenAiTraceTables = tables
                     .map((t: BigQueryTable) => t.tableReference?.tableId || '')
                     .filter((id: string) => {
@@ -317,7 +420,7 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                     queries: {}
                 };
 
-                if (matchingActivityTables.length > 0 || useAccelerated) {
+                if (matchingActivityTables.length > 0 || useAllLogsForActivity || useAccelerated) {
                     const timeFormat = timeRange === 30 ? '%Y-%m-%d' : (timeRange === 7 ? '%Y-%m-%d %H:00' : '%Y-%m-%d %H:%M');
                     const truncUnit = timeRange === 30 ? 'DAY' : 'HOUR';
                     
@@ -330,9 +433,11 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
 
                     // Raw table union with early column filtering. jsonPayload is serialized once per
                     // row in the inner SELECT; the method filter reuses `jp`.
-                    const tableSelects = matchingActivityTables.map((t: string) =>
-                        buildRawActivitySelect(effectiveProjectId, datasetId, t, startTimeStr)
-                    );
+                    const tableSelects = useAllLogsForActivity
+                        ? [buildAllLogsActivitySelect(effectiveProjectId, datasetId, startTimeStr)]
+                        : matchingActivityTables.map((t: string) =>
+                              buildRawActivitySelect(effectiveProjectId, datasetId, t, startTimeStr)
+                          );
                     const baseActivityParts: string[] = [];
                     if (useAccelerated) {
                         baseActivityParts.push(buildAcceleratedActivitySelect(effectiveProjectId, datasetId, startTimeStr));
@@ -340,7 +445,26 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                         baseActivityParts.push(`SELECT ${ACTIVITY_PROJECTION_SQL}\n                        FROM raw_activity`);
                     }
 
-                    const extraTraceSelects = matchingGenAiTraceTables.map((t: string) => `
+                    const extraTraceSelects = useAllLogsForActivity
+                        ? [
+                              `
+                      SELECT
+                        trace,
+                        timestamp as event_time,
+                        TRUE AS is_end_span
+                      FROM \`${effectiveProjectId}.${datasetId}._AllLogs\`
+                      WHERE timestamp >= TIMESTAMP('${startTimeStr}')${
+                          watermarkIso ? `\n                        AND timestamp <= TIMESTAMP('${watermarkIso}')` : ''
+                      }
+                        AND (
+                          log_name LIKE '%gen_ai.user.message%'
+                          OR log_name LIKE '%gen_ai.choice%'
+                          OR log_name LIKE '%gen_ai.client.inference.operation.details%'
+                        )
+                        AND trace IS NOT NULL AND trace != ''
+                    `,
+                          ]
+                        : matchingGenAiTraceTables.map((t: string) => `
                       SELECT
                         trace,
                         timestamp as event_time,
@@ -830,6 +954,20 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
         [datasetObjects]
     );
     const tableObjectCount = datasetObjects.length - viewObjectCount;
+    const hasGeminiTelemetryTables = useMemo(() => {
+        return tables.some((t) => {
+            const id = t.tableReference?.tableId || '';
+            return (
+                id === '_AllLogs' ||
+                id.includes('gemini_enterprise_user_activity') ||
+                id.includes('gen_ai_') ||
+                id === ACCELERATION_TABLE_ID
+            );
+        });
+    }, [tables]);
+    const isLikelyUnrelatedSink = Boolean(
+        activeSink && !activeSink.isLogAnalyticsLink && tables.length > 0 && !hasGeminiTelemetryTables
+    );
 
     return (
         <PageShell variant="wide">
@@ -916,6 +1054,31 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                             </button>
                         </div>
                     )}
+
+                    {linkDiscoveryWarning && (
+                        <div className="mt-3 p-2.5 text-xs text-amber-200 bg-amber-950/40 rounded-lg border border-amber-800/70 flex items-center justify-between gap-2">
+                            <span>{linkDiscoveryWarning}</span>
+                            <button
+                                type="button"
+                                onClick={() => setLinkDiscoveryWarning(null)}
+                                className="text-amber-300 hover:text-white font-bold px-1"
+                                aria-label="Dismiss link discovery warning"
+                            >
+                                ×
+                            </button>
+                        </div>
+                    )}
+
+                    {isLikelyUnrelatedSink && (
+                        <div
+                            role="status"
+                            data-testid="unrelated-sink-warning"
+                            className="mt-3 p-3 text-xs text-amber-200 bg-amber-950/40 rounded-lg border border-amber-700/70"
+                        >
+                            <strong>Selected dataset (<code className="font-mono">{datasetId}</code>) does not appear to contain Gemini Enterprise log tables.</strong>{' '}
+                            Expected <code className="font-mono">discoveryengine_googleapis_com_gemini_enterprise_user_activity*</code> or a Log Analytics <code className="font-mono">_AllLogs</code> table. Click <strong>Switch Sink</strong> to choose another destination or configure a Cloud Logging sink / Log Analytics link.
+                        </div>
+                    )}
                     
                     {!sinksLoading && (
                         <div className="mt-4 space-y-4">
@@ -974,7 +1137,11 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                                                                             Active
                                                                         </span>
                                                                     )}
-                                                                    {hasCore4 ? (
+                                                                    {sink.isLogAnalyticsLink ? (
+                                                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-700/80">
+                                                                            Log Analytics (_AllLogs)
+                                                                        </span>
+                                                                    ) : hasCore4 ? (
                                                                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/80">
                                                                             4 Core Tables (Full Sink)
                                                                         </span>
@@ -1154,6 +1321,9 @@ const ObservabilityPage: React.FC<Props> = ({ projectNumber: propProjectNumber, 
                             datasetId={datasetId}
                             isAccelerated={isAccelerationEnabled && accelerationWatermark !== null}
                             customData={dashboardData}
+                            engineMonitoring={engineMonitoring}
+                            engineMonitoringLoading={engineMonitoringLoading}
+                            engineMonitoringError={engineMonitoringError}
                             timeRange={timeRange}
                             setTimeRange={setTimeRange}
                             isLoading={queryLoading || sinksLoading}

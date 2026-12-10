@@ -11,6 +11,11 @@ import {
   CUSTOM_RESTRICTED_END_USER_PERMISSIONS,
   REQUIRED_ADMIN_PERMISSIONS,
 } from './datastore-permissions/types';
+import {
+  formatMember,
+  formatMemberForInput,
+  parseTargetMembersInput,
+} from '../../hooks/useDataStorePermissions';
 
 vi.mock('../../services/apiService', () => ({
   getCustomRole: vi.fn(),
@@ -1096,6 +1101,281 @@ describe('GA Capabilities — Custom Restricted Roles (customRestrictedEndUser/A
       }),
       mockConfig
     );
+  });
+
+  it('preserves group: prefix through Isolation -> Wizard prefill -> Apply & Sync and NEVER downgrades a group principal to user:', async () => {
+    const singleDsEngine: AppEngine = {
+      ...mockEngine,
+      dataStoreIds: ['DataStore1'],
+    };
+
+    let currentProjPolicy: any = {
+      etag: 'proj-etag-group',
+      bindings: [
+        {
+          role: 'roles/discoveryengine.agentspaceRestrictedUser',
+          members: ['group:sales-team@example.com'],
+        },
+      ],
+    };
+
+    vi.mocked(api.getProjectIamPolicy).mockImplementation(async () =>
+      JSON.parse(JSON.stringify(currentProjPolicy))
+    );
+    vi.mocked(api.setProjectIamPolicy).mockImplementation(async (_projId: string, policy: any) => {
+      currentProjPolicy = JSON.parse(JSON.stringify(policy));
+      return currentProjPolicy;
+    });
+
+    render(
+      <ConnectedDataStorePermissions
+        engine={singleDsEngine}
+        config={mockConfig}
+        projectNumber="123456789"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('sales-team@example.com').length).toBeGreaterThan(0);
+      expect(screen.getByText('⚡ Isolate')).toBeDefined();
+    });
+
+    // Step 1: Isolate group:sales-team@example.com
+    fireEvent.click(screen.getByText('⚡ Isolate'));
+    const confirmBtn = await screen.findByRole('button', { name: /Confirm & Isolate User\(s\)/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(api.setProjectIamPolicy).toHaveBeenCalledWith(
+        'test-project',
+        expect.objectContaining({
+          bindings: [
+            {
+              role: 'projects/test-project/roles/customRestrictedEndUser',
+              members: ['group:sales-team@example.com'],
+            },
+            {
+              role: 'roles/discoveryengine.notebookLmUser',
+              members: ['group:sales-team@example.com'],
+            },
+          ],
+        })
+      );
+    });
+
+    // Critical regression check: Wizard input MUST retain 'group:sales-team@example.com' (NOT stripped to bare email!)
+    const memberInput = screen.getByPlaceholderText(/userA@example\.com/i) as HTMLInputElement;
+    await waitFor(() => {
+      expect(memberInput.value).toBe('group:sales-team@example.com');
+    });
+
+    // Step 2: Apply & Sync Permissions in the Wizard for the newly isolated group
+    fireEvent.click(screen.getByRole('button', { name: /Apply & Sync Permissions/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Successfully synchronized DataStore permissions for 1 member\(s\)!/i)
+      ).toBeDefined();
+    });
+
+    // Engine & DataStore MUST receive group:sales-team@example.com
+    expect(api.setEngineIamPolicy).toHaveBeenCalledWith(
+      mockEngine.name,
+      expect.objectContaining({
+        bindings: expect.arrayContaining([
+          expect.objectContaining({
+            role: 'roles/discoveryengine.agentspaceUser',
+            members: ['group:sales-team@example.com'],
+          }),
+        ]),
+      }),
+      mockConfig
+    );
+    expect(api.setDataStoreIamPolicy).toHaveBeenCalledWith(
+      'DataStore1',
+      expect.objectContaining({
+        bindings: expect.arrayContaining([
+          expect.objectContaining({
+            role: 'roles/discoveryengine.agentspaceUser',
+            members: ['group:sales-team@example.com'],
+          }),
+        ]),
+      }),
+      mockConfig
+    );
+
+    // Negative assertion: user:sales-team@example.com must NEVER be written to ANY policy!
+    const allWrittenPolicies = [
+      ...vi.mocked(api.setProjectIamPolicy).mock.calls.map(c => c[1]),
+      ...vi.mocked(api.setEngineIamPolicy).mock.calls.map(c => c[1]),
+      ...vi.mocked(api.setDataStoreIamPolicy).mock.calls.map(c => c[1]),
+    ];
+    for (const pol of allWrittenPolicies) {
+      const allMembers = (pol.bindings || []).flatMap((b: any) => b.members || []);
+      expect(allMembers).not.toContain('user:sales-team@example.com');
+    }
+  });
+
+  it('preserves group: and serviceAccount: prefixes when clicking Configure DataStores ↓ and loads/revokes existing group grants accurately', async () => {
+    const twoDsEngine: AppEngine = {
+      ...mockEngine,
+      dataStoreIds: ['DataStore1', 'DataStore2'],
+    };
+
+    vi.mocked(api.getProjectIamPolicy).mockResolvedValue({
+      etag: 'proj-etag-2',
+      bindings: [
+        {
+          role: 'projects/test-project/roles/customRestrictedEndUser',
+          members: ['group:eng@example.com', 'serviceAccount:sync-bot@test-project.iam.gserviceaccount.com'],
+        },
+        {
+          role: 'roles/discoveryengine.notebookLmUser',
+          members: ['group:eng@example.com'],
+        },
+      ],
+    });
+    vi.mocked(api.getEngineIamPolicy).mockResolvedValue({
+      etag: 'eng-etag-2',
+      bindings: [
+        {
+          role: 'roles/discoveryengine.agentspaceUser',
+          members: ['group:eng@example.com'],
+        },
+      ],
+    });
+    vi.mocked(api.listResources).mockResolvedValue({
+      dataStores: [
+        {
+          name: 'projects/test-project/locations/global/collections/default_collection/dataStores/DataStore1',
+          displayName: 'DataStore 1',
+          industryVertical: 'GENERIC',
+          solutionTypes: ['SOLUTION_TYPE_SEARCH'],
+          contentConfig: 'CONTENT_REQUIRED',
+        },
+        {
+          name: 'projects/test-project/locations/global/collections/default_collection/dataStores/DataStore2',
+          displayName: 'DataStore 2',
+          industryVertical: 'GENERIC',
+          solutionTypes: ['SOLUTION_TYPE_SEARCH'],
+          contentConfig: 'CONTENT_REQUIRED',
+        },
+      ],
+    });
+    const dsPolicies: Record<string, any> = {
+      DataStore1: {
+        etag: 'ds1-etag',
+        bindings: [
+          {
+            role: 'roles/discoveryengine.agentspaceUser',
+            members: ['group:eng@example.com'],
+          },
+        ],
+      },
+      DataStore2: {
+        etag: 'ds2-etag',
+        bindings: [],
+      },
+    };
+    vi.mocked(api.getDataStoreIamPolicy).mockImplementation(async (dsId: string) =>
+      JSON.parse(JSON.stringify(dsPolicies[dsId] || { etag: 'e', bindings: [] }))
+    );
+    vi.mocked(api.setDataStoreIamPolicy).mockImplementation(async (dsId: string, policy: any) => {
+      dsPolicies[dsId] = JSON.parse(JSON.stringify(policy));
+      return dsPolicies[dsId];
+    });
+
+    render(
+      <ConnectedDataStorePermissions
+        engine={twoDsEngine}
+        config={mockConfig}
+        projectNumber="123456789"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('eng@example.com').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('sync-bot@test-project.iam.gserviceaccount.com').length).toBeGreaterThan(0);
+    });
+
+    // Click 'Configure DataStores ↓' on the group:eng@example.com row in UserAccessInspector
+    const engRow = screen.getAllByText('eng@example.com')[0].closest('tr')!;
+    const engConfigBtn = Array.from(engRow.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Configure DataStores')
+    )!;
+    fireEvent.click(engConfigBtn);
+
+    const memberInput = screen.getByPlaceholderText(/userA@example\.com/i) as HTMLInputElement;
+    expect(memberInput.value).toBe('group:eng@example.com');
+
+    // DataStore1 MUST be checked and DataStore2 MUST be unchecked (matching group:eng@example.com's real IAM)
+    const wizardSection = document.getElementById('wizard-section')!;
+    const ds1Checkbox = Array.from(wizardSection.querySelectorAll('label'))
+      .find(el => el.textContent?.includes('DataStore1'))!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const ds2Checkbox = Array.from(wizardSection.querySelectorAll('label'))
+      .find(el => el.textContent?.includes('DataStore2'))!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement;
+
+    expect(ds1Checkbox.checked).toBe(true);
+    expect(ds2Checkbox.checked).toBe(false);
+
+    // Uncheck DataStore1, check DataStore2, and apply
+    fireEvent.click(ds1Checkbox);
+    fireEvent.click(ds2Checkbox);
+    fireEvent.click(screen.getByRole('button', { name: /Apply & Sync Permissions/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Successfully synchronized DataStore permissions for 1 member\(s\)!/i)
+      ).toBeDefined();
+    });
+
+    expect(dsPolicies.DataStore1.bindings).toEqual([]);
+    expect(dsPolicies.DataStore2.bindings).toEqual([
+      {
+        role: 'roles/discoveryengine.agentspaceUser',
+        members: ['group:eng@example.com'],
+      },
+    ]);
+
+    // Also verify serviceAccount: prefix is preserved when clicking Configure DataStores ↓ on SA row
+    const saRow = screen.getAllByText('sync-bot@test-project.iam.gserviceaccount.com')[0].closest('tr')!;
+    const saConfigBtn = Array.from(saRow.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Configure DataStores')
+    )!;
+    fireEvent.click(saConfigBtn);
+    expect(memberInput.value).toBe('serviceAccount:sync-bot@test-project.iam.gserviceaccount.com');
+  });
+
+  it('normalizes uppercase prefixes and accidental spaces after principal prefixes in parseTargetMembersInput and formatMemberForInput', () => {
+    expect(formatMember('GROUP:sales@example.com')).toBe('group:sales@example.com');
+    expect(formatMember('ServiceAccount:bot@p.iam.gserviceaccount.com')).toBe(
+      'serviceAccount:bot@p.iam.gserviceaccount.com'
+    );
+    expect(formatMember('DOMAIN:example.com')).toBe('domain:example.com');
+    expect(formatMember('PRINCIPALSET://iam.googleapis.com/locations/global/workforcePools/p/*')).toBe(
+      'principalSet://iam.googleapis.com/locations/global/workforcePools/p/*'
+    );
+
+    expect(formatMemberForInput('user:alice@example.com')).toBe('alice@example.com');
+    expect(formatMemberForInput('group:sales@example.com')).toBe('group:sales@example.com');
+    expect(formatMemberForInput('serviceAccount:bot@p.iam.gserviceaccount.com')).toBe(
+      'serviceAccount:bot@p.iam.gserviceaccount.com'
+    );
+    expect(formatMemberForInput('domain:example.com')).toBe('domain:example.com');
+
+    // Negative / malformed spacing test: 'group: sales@example.com' MUST NOT split into 'group:' + 'user:sales@example.com'
+    const parsed = parseTargetMembersInput(
+      'GROUP: sales@example.com, group:SALES@example.com, ServiceAccount: bot@p.iam.gserviceaccount.com, alice@example.com'
+    );
+    expect(parsed).toEqual([
+      'group:sales@example.com',
+      'serviceAccount:bot@p.iam.gserviceaccount.com',
+      'user:alice@example.com',
+    ]);
+    expect(parsed).not.toContain('group:');
+    expect(parsed).not.toContain('user:sales@example.com');
   });
 });
 

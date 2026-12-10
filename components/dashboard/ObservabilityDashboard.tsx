@@ -16,6 +16,7 @@ import {
 import { KPI_METRICS_INFO, CHARTS_METADATA } from './operational/analyticsMetadata';
 import { MetricInfoTooltip } from './operational/MetricInfoTooltip';
 import { ACCELERATION_TABLE_ID } from '../../services/observabilityAcceleration';
+import { EngineMonitoringSummary } from '../../services/apiService';
 
 export interface AgentDataItem {
     name: string;
@@ -59,6 +60,9 @@ interface Props {
     setTimeRange: (range: number) => void;
     isLoading?: boolean;
     onPreviewModeChange?: (isPreview: boolean) => void;
+    engineMonitoring?: EngineMonitoringSummary | null;
+    engineMonitoringLoading?: boolean;
+    engineMonitoringError?: string | null;
 }
 
 const QueryTooltip: React.FC<{ query: string }> = ({ query }) => {
@@ -155,6 +159,9 @@ const ObservabilityDashboard: React.FC<Props> = ({
     setTimeRange,
     isLoading = false,
     onPreviewModeChange,
+    engineMonitoring = null,
+    engineMonitoringLoading = false,
+    engineMonitoringError = null,
 }) => {
     const [forceMockPreview, setForceMockPreview] = useState(false);
     const [agentChartMode, setAgentChartMode] = useState<'volume' | 'latency'>('volume');
@@ -605,9 +612,113 @@ const ObservabilityDashboard: React.FC<Props> = ({
                         <div className="text-[11px] text-amber-400 font-mono mt-1" data-testid="kpi-trace-latency">
                             Trace P50: {customData.p50LatencyMs ?? '—'}ms · P95: {customData.p95LatencyMs ?? '—'}ms
                         </div>
+                    ) : !isLoading && !forceMockPreview && (engineMonitoring?.p50LatencyMs != null || engineMonitoring?.p95LatencyMs != null) ? (
+                        <div className="text-[11px] text-cyan-400 font-mono mt-1" data-testid="kpi-monitoring-latency">
+                            Engine P50: {engineMonitoring?.p50LatencyMs ?? '—'}ms · P95: {engineMonitoring?.p95LatencyMs ?? '—'}ms
+                        </div>
                     ) : null}
                 </div>
             </div>
+
+            {/* Native Cloud Monitoring Engine Telemetry (Zero-Setup — available without BigQuery log sinks) */}
+            {!forceMockPreview && (engineMonitoringLoading || engineMonitoringError || (engineMonitoring && (engineMonitoring.totalRequests > 0 || engineMonitoring.p50LatencyMs != null || engineMonitoring.p95LatencyMs != null))) && (
+                <div
+                    data-testid="cloud-monitoring-engine-panel"
+                    className="bg-gray-900 border border-cyan-900/60 rounded-xl p-4 space-y-3"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className="w-2 h-2 rounded-full bg-cyan-400"></span>
+                            <h3 className="text-xs font-semibold text-cyan-200 uppercase tracking-wider">
+                                Cloud Monitoring · Native Engine Telemetry ({timeRange}d)
+                            </h3>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-950/70 text-cyan-300 border border-cyan-800/60">
+                                discoveryengine.googleapis.com/engine/*
+                            </span>
+                        </div>
+                        {engineMonitoringLoading && (
+                            <span className="text-[11px] text-cyan-300 font-mono animate-pulse">
+                                Fetching Cloud Monitoring...
+                            </span>
+                        )}
+                    </div>
+
+                    {engineMonitoringError && (
+                        <div
+                            data-testid="cloud-monitoring-error"
+                            className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/60 text-xs text-amber-200 font-mono break-all"
+                        >
+                            Cloud Monitoring unavailable (verify <code className="text-amber-100">roles/monitoring.viewer</code>): {engineMonitoringError}
+                        </div>
+                    )}
+
+                    {engineMonitoring && !engineMonitoringError && (
+                        <>
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                                <div className="bg-gray-950/70 border border-gray-800 rounded-lg p-3">
+                                    <div className="text-[10px] uppercase tracking-wider text-gray-400">Engine Requests</div>
+                                    <div className="text-xl font-light text-white mt-0.5 font-mono" data-testid="cm-total-requests">
+                                        {engineMonitoring.totalRequests.toLocaleString()}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 mt-0.5">All Engine API calls</div>
+                                </div>
+                                <div className="bg-gray-950/70 border border-gray-800 rounded-lg p-3">
+                                    <div className="text-[10px] uppercase tracking-wider text-gray-400">Error Rate</div>
+                                    <div className={`text-xl font-light mt-0.5 font-mono ${engineMonitoring.errorRequests > 0 ? 'text-rose-400' : 'text-emerald-400'}`} data-testid="cm-error-rate">
+                                        {engineMonitoring.totalRequests > 0
+                                            ? `${((engineMonitoring.errorRequests / engineMonitoring.totalRequests) * 100).toFixed(2)}%`
+                                            : '0.00%'}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 mt-0.5">
+                                        {engineMonitoring.errorRequests.toLocaleString()} non-2xx
+                                    </div>
+                                </div>
+                                <div className="bg-gray-950/70 border border-gray-800 rounded-lg p-3">
+                                    <div className="text-[10px] uppercase tracking-wider text-gray-400">E2E Latency</div>
+                                    <div className="text-lg font-light text-cyan-300 mt-0.5 font-mono" data-testid="cm-e2e-latency">
+                                        {engineMonitoring.p50LatencyMs != null ? `${engineMonitoring.p50LatencyMs.toLocaleString()}ms` : '—'}
+                                        {' / '}
+                                        {engineMonitoring.p95LatencyMs != null ? `${engineMonitoring.p95LatencyMs.toLocaleString()}ms` : '—'}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 mt-0.5">P50 / P95 total</div>
+                                </div>
+                                <div className="bg-gray-950/70 border border-gray-800 rounded-lg p-3">
+                                    <div className="text-[10px] uppercase tracking-wider text-gray-400">TTFT (First Token)</div>
+                                    <div className="text-lg font-light text-amber-300 mt-0.5 font-mono" data-testid="cm-ttft-latency">
+                                        {engineMonitoring.p50TtftMs != null ? `${engineMonitoring.p50TtftMs.toLocaleString()}ms` : '—'}
+                                        {' / '}
+                                        {engineMonitoring.p95TtftMs != null ? `${engineMonitoring.p95TtftMs.toLocaleString()}ms` : '—'}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 mt-0.5">P50 / P95</div>
+                                </div>
+                                <div className="bg-gray-950/70 border border-gray-800 rounded-lg p-3">
+                                    <div className="text-[10px] uppercase tracking-wider text-gray-400">TTFA (First Answer)</div>
+                                    <div className="text-lg font-light text-purple-300 mt-0.5 font-mono" data-testid="cm-ttfa-latency">
+                                        {engineMonitoring.p50TtfaMs != null ? `${engineMonitoring.p50TtfaMs.toLocaleString()}ms` : '—'}
+                                        {' / '}
+                                        {engineMonitoring.p95TtfaMs != null ? `${engineMonitoring.p95TtfaMs.toLocaleString()}ms` : '—'}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 mt-0.5">P50 / P95</div>
+                                </div>
+                            </div>
+
+                            {engineMonitoring.modelBreakdown.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                                    <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Models:</span>
+                                    {engineMonitoring.modelBreakdown.slice(0, 6).map((m) => (
+                                        <span
+                                            key={m.model}
+                                            className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-gray-200 font-mono text-[11px]"
+                                        >
+                                            {m.model}: <strong className="text-cyan-300">{m.count.toLocaleString()}</strong>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </div>
+            )}
 
             {/* Charts Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

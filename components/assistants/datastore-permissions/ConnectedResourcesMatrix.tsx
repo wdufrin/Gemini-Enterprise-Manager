@@ -366,6 +366,10 @@ export const ConnectedResourcesMatrix: React.FC<ConnectedResourcesMatrixProps> =
                     ? 'Group'
                     : p.member.startsWith('serviceAccount:')
                     ? 'SA'
+                    : p.member.startsWith('domain:')
+                    ? 'Domain'
+                    : p.member.startsWith('principal://') || p.member.startsWith('principalSet://')
+                    ? 'Pool'
                     : 'User';
 
                   return (
@@ -379,12 +383,16 @@ export const ConnectedResourcesMatrix: React.FC<ConnectedResourcesMatrixProps> =
                                 ? 'bg-purple-900/50 text-purple-300 border border-purple-700'
                                 : memberType === 'SA'
                                 ? 'bg-yellow-900/50 text-yellow-300 border border-yellow-700'
+                                : memberType === 'Domain'
+                                ? 'bg-emerald-900/50 text-emerald-300 border border-emerald-700'
+                                : memberType === 'Pool'
+                                ? 'bg-teal-900/50 text-teal-300 border border-teal-700'
                                 : 'bg-blue-900/50 text-blue-300 border border-blue-700'
                             }`}
                           >
                             {memberType}
                           </span>
-                          <span className="font-mono text-white text-xs truncate max-w-[180px] xl:max-w-[260px]" title={displayMember}>{displayMember}</span>
+                          <span className="font-mono text-white text-xs truncate max-w-[180px] xl:max-w-[260px]" title={p.member}>{displayMember}</span>
                         </div>
                       </td>
 

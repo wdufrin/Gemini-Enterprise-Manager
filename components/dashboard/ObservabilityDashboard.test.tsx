@@ -263,4 +263,50 @@ describe('ObservabilityDashboard', () => {
         expect(screen.getByTestId('source-table-accelerated')).toHaveTextContent('gem_accel_user_activity');
         expect(screen.getByText('Accelerated')).toBeInTheDocument();
     });
+
+    it('renders native Cloud Monitoring Engine Telemetry even when BigQuery is unconnected, and surfaces monitoring errors', () => {
+        const { rerender } = render(
+            <ObservabilityDashboard
+                datasetId={undefined}
+                customData={null}
+                engineMonitoring={{
+                    totalRequests: 1420,
+                    errorRequests: 7,
+                    p50LatencyMs: 910,
+                    p95LatencyMs: 3820,
+                    p50TtftMs: 410,
+                    p95TtftMs: 1290,
+                    p50TtfaMs: 650,
+                    p95TtfaMs: 2100,
+                    modelBreakdown: [{ model: 'gemini-2.5-pro', count: 1000 }, { model: 'gemini-2.5-flash', count: 420 }],
+                    hasData: true,
+                }}
+                timeRange={7}
+                setTimeRange={vi.fn()}
+                isLoading={false}
+            />
+        );
+
+        expect(screen.getByTestId('cloud-monitoring-engine-panel')).toBeInTheDocument();
+        expect(screen.getByTestId('cm-total-requests')).toHaveTextContent('1,420');
+        expect(screen.getByTestId('cm-error-rate')).toHaveTextContent('0.49%');
+        expect(screen.getByTestId('cm-e2e-latency')).toHaveTextContent('910ms / 3,820ms');
+        expect(screen.getByTestId('cm-ttft-latency')).toHaveTextContent('410ms / 1,290ms');
+        expect(screen.getByTestId('cm-ttfa-latency')).toHaveTextContent('650ms / 2,100ms');
+        expect(screen.getByText(/gemini-2\.5-pro/i)).toBeInTheDocument();
+
+        rerender(
+            <ObservabilityDashboard
+                datasetId={undefined}
+                customData={null}
+                engineMonitoring={null}
+                engineMonitoringError="403 PERMISSION_DENIED: monitoring.timeSeries.list"
+                timeRange={7}
+                setTimeRange={vi.fn()}
+                isLoading={false}
+            />
+        );
+
+        expect(screen.getByTestId('cloud-monitoring-error')).toHaveTextContent(/403 PERMISSION_DENIED/i);
+    });
 });

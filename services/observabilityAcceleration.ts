@@ -60,6 +60,18 @@ const assertIsoTimestamp = (value: string) => {
 };
 
 /**
+ * Normalizes short (`StreamAssist`) and fully-qualified gRPC (`google.cloud.discoveryengine.v1alpha.AssistantService.StreamAssist`)
+ * methodName values to their canonical short RPC name.
+ */
+export const NORMALIZED_METHOD_NAME_SQL = `REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(jp, '$.logMetadata.methodName'),
+      JSON_VALUE(jp, '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
+  )`;
+
+/**
  * Column projection shared by the raw read path and the acceleration refresh, so both produce
  * identical values. Expects an input relation with columns `jp` (TO_JSON_STRING(jsonPayload)),
  * `event_time`, `trace`, `insertId`. Output column order:
@@ -67,21 +79,28 @@ const assertIsoTimestamp = (value: string) => {
  */
 export const ACTIVITY_PROJECTION_SQL = `
   COALESCE(
-    JSON_VALUE(jp, '$.useriamprincipal'),
-    JSON_VALUE(jp, '$.userIamPrincipal')
+    NULLIF(JSON_VALUE(jp, '$.useriamprincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.userIamPrincipal'), '<elided>'),
+    JSON_VALUE(jp, '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(jp, '$.request.userevent.userpseudoid'),
+    JSON_VALUE(jp, '$.request.userInfo.userId'),
+    JSON_VALUE(jp, '$.request.userinfo.userid')
   ) as user_email,
   event_time,
   trace,
   COALESCE(
-    JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'),
-    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
-    JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.name'),
-    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.displayName'),
-    JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.displayName'),
-    JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.displayname'),
-    JSON_VALUE(jp, '$.response.agentinfo.displayname'),
-    JSON_VALUE(jp, '$.response.agentInfo.displayName'),
-    IF(COALESCE(JSON_VALUE(jp, '$.logMetadata.methodName'), JSON_VALUE(jp, '$.logmetadata.methodname')) = 'Search',
+    NULLIF(JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.name'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentinfo.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentInfo.displayName'), '<elided>'),
+    IF(JSON_VALUE(jp, '$.response.agentInfo.coreAssistant') = 'true' OR JSON_VALUE(jp, '$.response.agentinfo.coreassistant') = 'true',
+       'Core Assistant',
+       NULL),
+    IF(${NORMALIZED_METHOD_NAME_SQL} = 'Search',
        CONCAT('Search (', COALESCE(REGEXP_EXTRACT(COALESCE(JSON_VALUE(jp, '$.request.servingconfig'), JSON_VALUE(jp, '$.request.servingConfig')), r'engines/([^/]+)'), 'default'), ')'),
        NULL)
   ) as agent_name,
@@ -95,7 +114,7 @@ export const ACTIVITY_PROJECTION_SQL = `
     JSON_VALUE(jp, '$.request.userEvent.agentSpaceInfo.agentInfo.agentId'),
     JSON_VALUE(jp, '$.response.agentinfo.agent'),
     JSON_VALUE(jp, '$.response.agentInfo.agent'),
-    IF(COALESCE(JSON_VALUE(jp, '$.logMetadata.methodName'), JSON_VALUE(jp, '$.logmetadata.methodname')) = 'Search', 'search', NULL)
+    IF(${NORMALIZED_METHOD_NAME_SQL} = 'Search', 'search', NULL)
   ) as agent_id,
   COALESCE(
     REGEXP_EXTRACT(
@@ -111,10 +130,7 @@ export const ACTIVITY_PROJECTION_SQL = `
     trace,
     insertId
   ) as session_id,
-  COALESCE(
-    JSON_VALUE(jp, '$.logMetadata.methodName'),
-    JSON_VALUE(jp, '$.logmetadata.methodname')
-  ) as method_name`;
+  ${NORMALIZED_METHOD_NAME_SQL} as method_name`;
 
 /**
  * Picks user-activity sink tables that can contain events at or after `since`: the un-suffixed
@@ -133,7 +149,7 @@ export const selectActivityTablesSince = (tableIds: string[], since: Date): stri
     });
 };
 
-/** One raw sink table, filtered by time and method, and deduplicated on (insertId, event_time) so raw and accelerated reads match. */
+/** One raw sink table, filtered by time and normalized method, and deduplicated on (insertId, event_time) so raw and accelerated reads match. */
 export const buildRawActivitySelect = (
     projectId: string,
     datasetId: string,
@@ -155,10 +171,33 @@ export const buildRawActivitySelect = (
         FROM ${tableRef(projectId, datasetId, tableId)}
         WHERE timestamp >= TIMESTAMP('${startIso}')
       )
-      WHERE COALESCE(
-          JSON_VALUE(jp, '$.logMetadata.methodName'),
-          JSON_VALUE(jp, '$.logmetadata.methodname')
-        ) IN ${ACTIVITY_METHODS_SQL}
+      WHERE ${NORMALIZED_METHOD_NAME_SQL} IN ${ACTIVITY_METHODS_SQL}
+      QUALIFY insertId IS NULL OR ROW_NUMBER() OVER (PARTITION BY insertId, event_time ORDER BY event_time) = 1
+    `;
+};
+
+/** Log Analytics `_AllLogs` linked dataset read matching `gemini_enterprise_user_activity` rows. */
+export const buildAllLogsActivitySelect = (
+    projectId: string,
+    datasetId: string,
+    startIso: string,
+): string => {
+    assertSafeIdentifier(projectId, 'project');
+    assertSafeIdentifier(datasetId, 'dataset');
+    assertIsoTimestamp(startIso);
+    return `
+      SELECT jp, event_time, trace, insertId
+      FROM (
+        SELECT
+          TO_JSON_STRING(json_payload) as jp,
+          timestamp as event_time,
+          trace,
+          insert_id as insertId
+        FROM ${tableRef(projectId, datasetId, '_AllLogs')}
+        WHERE timestamp >= TIMESTAMP('${startIso}')
+          AND log_name LIKE '%gemini_enterprise_user_activity%'
+      )
+      WHERE ${NORMALIZED_METHOD_NAME_SQL} IN ${ACTIVITY_METHODS_SQL}
       QUALIFY insertId IS NULL OR ROW_NUMBER() OVER (PARTITION BY insertId, event_time ORDER BY event_time) = 1
     `;
 };

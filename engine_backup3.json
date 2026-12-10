@@ -1,0 +1,99 @@
+{
+  "name": "projects/471216644420/locations/global/collections/default_collection/engines/global-gemini-enterprise",
+  "displayName": "Gemini Enterprise",
+  "dataStoreIds": [
+    "sobi-byomcp-directory_mcp_data",
+    "jira_1791912473528_jira_issue",
+    "sobi-bq-kb",
+    "sobi-gcs-kb",
+    "o365_1796133123389_enterprise_search",
+    "vertexai_1796421417216_task"
+  ],
+  "solutionType": "SOLUTION_TYPE_SEARCH",
+  "searchEngineConfig": {
+    "searchTier": "SEARCH_TIER_ENTERPRISE",
+    "searchAddOns": [
+      "SEARCH_ADD_ON_LLM"
+    ],
+    "requiredSubscriptionTier": "SUBSCRIPTION_TIER_SEARCH_AND_ASSISTANT"
+  },
+  "industryVertical": "GENERIC",
+  "knowledgeGraphConfig": {
+    "enablePrivateKnowledgeGraph": true,
+    "featureConfig": {}
+  },
+  "appType": "APP_TYPE_INTRANET",
+  "sessionConfig": {
+    "sessionManagementPolicy": "VERTEX_AI_MANAGED"
+  },
+  "features": {
+    "agent-sharing-without-admin-approval": "FEATURE_STATE_OFF",
+    "disable-talk-to-content": "FEATURE_STATE_OFF",
+    "prompt-gallery": "FEATURE_STATE_ON",
+    "disable-welcome-emails": "FEATURE_STATE_OFF",
+    "in-app-notifications": "FEATURE_STATE_ON",
+    "disable-projects": "FEATURE_STATE_ON",
+    "projects": "FEATURE_STATE_OFF",
+    "single-agent-orchestration": "FEATURE_STATE_ON",
+    "sobi": "FEATURE_STATE_ON",
+    "session-sharing": "FEATURE_STATE_OFF",
+    "enable-end-user-sharing-with-groups": "FEATURE_STATE_OFF",
+    "multi-agent-orchestration": "FEATURE_STATE_ON",
+    "license-tier-badge": "FEATURE_STATE_ON",
+    "notebook-lm": "FEATURE_STATE_ON",
+    "skill-sharing": "FEATURE_STATE_ON",
+    "personalization-memory": "FEATURE_STATE_ON",
+    "disable-mobile-app-access": "FEATURE_STATE_OFF",
+    "skills": "FEATURE_STATE_ON",
+    "disable-onedrive-upload": "FEATURE_STATE_OFF",
+    "skill-sharing-without-admin-approval": "FEATURE_STATE_ON",
+    "disable-agent-sharing": "FEATURE_STATE_OFF",
+    "disable-image-generation": "FEATURE_STATE_OFF",
+    "mobile-app-access": "FEATURE_STATE_ON",
+    "enable-qr-code-widget": "FEATURE_STATE_OFF",
+    "disable-google-drive-upload": "FEATURE_STATE_OFF",
+    "skill-security-scan": "FEATURE_STATE_ON",
+    "no-code-agent-builder": "FEATURE_STATE_OFF",
+    "disable-canvas": "FEATURE_STATE_OFF",
+    "agent-gallery": "FEATURE_STATE_ON",
+    "disable-video-generation": "FEATURE_STATE_OFF",
+    "canvas-app-builder": "FEATURE_STATE_OFF",
+    "model-selector": "FEATURE_STATE_ON",
+    "speech-to-text": "FEATURE_STATE_OFF",
+    "workflow-agents": "FEATURE_STATE_OFF"
+  },
+  "modelConfigs": {
+    "gemini-3-pro-image": "MODEL_ENABLED",
+    "gemini-3.1-flash-image": "MODEL_ENABLED",
+    "gemini-4-carbon": "MODEL_ENABLED",
+    "gemini-3.5-flash": "MODEL_DISABLED",
+    "gemini-omni-1.2-flash": "MODEL_ENABLED",
+    "claude-opus-5": "MODEL_ENABLED",
+    "gemini-4-hydrogen": "MODEL_ENABLED",
+    "gemini-4-neon": "MODEL_ENABLED",
+    "gemini-4-argon": "MODEL_ENABLED",
+    "gemini-2.5-flash": "MODEL_DISABLED",
+    "claude-opus-5-5": "MODEL_ENABLED",
+    "gemini-2.5-flash-image": "MODEL_DISABLED",
+    "gemini-3.1-pro": "MODEL_DISABLED",
+    "claude-sonnet-5-5": "MODEL_ENABLED",
+    "gemini-2.5-pro": "MODEL_DISABLED",
+    "gemini-3.6-flash": "MODEL_DISABLED",
+    "gemini-3.7-flash": "MODEL_DISABLED",
+    "gemini-3.1-pro-preview": "MODEL_DISABLED",
+    "gemini-3-pro-image-preview": "MODEL_DISABLED",
+    "gemini-3.1-flash-image-preview": "MODEL_DISABLED",
+    "claude-fable-5-2": "MODEL_DISABLED",
+    "gemini-3.8-flash": "MODEL_DISABLED"
+  },
+  "observabilityConfig": {
+    "observabilityEnabled": true
+  },
+  "agentGatewaySetting": {
+    "defaultEgressAgentGateway": {
+      "name": "projects/ge2-no-vpc-sc/locations/us-central1/agentGateways/agw-egress-ata"
+    }
+  },
+  "marketplaceAgentVisibility": "SHOW_ALL_AGENTS",
+  "associatedAgentRegistry": "//agentregistry.googleapis.com/projects/ge2-no-vpc-sc/locations/us-central1"
+}

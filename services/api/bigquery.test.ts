@@ -346,7 +346,7 @@ QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp D
       'ds',
       new Set(['_AllLogs']),
     );
-    expect(msgSubquery).toContain("WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY) AND ((log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%'))");
+    expect(msgSubquery).toContain("WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY) AND ((log_name LIKE '%gen_ai.user.message%' OR log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%'))");
 
     const choiceSubquery = buildMainTableSubqueryForView(
       'v_consolidated_ai_choices',

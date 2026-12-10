@@ -65,6 +65,17 @@ export const isPublicIamPrincipal = (m: string): boolean => {
   return normalized === 'allusers' || normalized === 'allauthenticatedusers';
 };
 
+export const isCaseInsensitiveIamPrincipal = (m: string): boolean =>
+  /^(user|group|serviceAccount|domain):/i.test(m.trim());
+
+export const iamMembersMatch = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  if (isCaseInsensitiveIamPrincipal(a) && isCaseInsensitiveIamPrincipal(b)) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
+};
+
 export const formatMember = (m: string): string => {
   const trimmed = m.trim();
   const withoutUserPrefix = trimmed.replace(/^user:/i, '');
@@ -74,20 +85,69 @@ export const formatMember = (m: string): string => {
   if (withoutUserPrefix.toLowerCase() === 'allauthenticatedusers') {
     return 'allAuthenticatedUsers';
   }
-  if (
-    trimmed.startsWith('principal://') ||
-    trimmed.startsWith('principalSet://') ||
-    trimmed.startsWith('user:') ||
-    trimmed.startsWith('group:') ||
-    trimmed.startsWith('serviceAccount:') ||
-    trimmed.startsWith('domain:')
-  ) {
-    return trimmed;
+  if (/^principal:\/\//i.test(trimmed)) {
+    return `principal://${trimmed.slice('principal://'.length)}`;
+  }
+  if (/^principalset:\/\//i.test(trimmed)) {
+    return `principalSet://${trimmed.slice('principalSet://'.length)}`;
+  }
+  if (/^user:/i.test(trimmed)) {
+    return `user:${trimmed.slice('user:'.length)}`;
+  }
+  if (/^group:/i.test(trimmed)) {
+    return `group:${trimmed.slice('group:'.length)}`;
+  }
+  if (/^serviceaccount:/i.test(trimmed)) {
+    return `serviceAccount:${trimmed.slice('serviceAccount:'.length)}`;
+  }
+  if (/^domain:/i.test(trimmed)) {
+    return `domain:${trimmed.slice('domain:'.length)}`;
   }
   if (trimmed.includes(':')) {
     return trimmed;
   }
   return `user:${trimmed}`;
+};
+
+/**
+ * Formats an IAM member for pre-filling target principal text inputs.
+ * Strips only the default `user:` prefix while preserving `group:`, `serviceAccount:`,
+ * `domain:`, `principal://`, and `principalSet://` so re-parsing never misclassifies
+ * groups or service accounts as `user:`.
+ */
+export const formatMemberForInput = (m: string): string => {
+  const formatted = formatMember(m);
+  return formatted.replace(/^user:/i, '');
+};
+
+/**
+ * Splits a comma/whitespace-separated principal input string into deduplicated,
+ * canonically formatted IAM members. Collapses accidental whitespace after a
+ * principal prefix (e.g. `group: sales@example.com` -> `group:sales@example.com`).
+ */
+export const parseTargetMembersInput = (rawInput: string): string[] => {
+  if (!rawInput || !rawInput.trim()) return [];
+  const normalizedSpacing = rawInput.replace(
+    /(^|[\s,])(user|group|serviceAccount|domain)\s*:\s+/gi,
+    '$1$2:'
+  );
+  const rawTokens = normalizedSpacing
+    .split(/[\s,]+/)
+    .map(t => t.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const token of rawTokens) {
+    const formatted = formatMember(token);
+    const dedupeKey = isCaseInsensitiveIamPrincipal(formatted)
+      ? formatted.toLowerCase()
+      : formatted;
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      result.push(formatted);
+    }
+  }
+  return result;
 };
 
 export function useDataStorePermissions(
@@ -558,10 +618,11 @@ export function useDataStorePermissions(
     isDryRun: boolean,
     addLog: (msg: string) => void
   ): Promise<boolean> => {
+    const caseInsensitive = isCaseInsensitiveIamPrincipal(member);
     const applyMutation = (current: IamPolicy) =>
       shouldGrant
-        ? addMemberToRoles(current, [role], member)
-        : removeMemberFromRoles(current, (r) => r === role, member);
+        ? addMemberToRoles(current, [role], member, { caseInsensitive })
+        : removeMemberFromRoles(current, (r) => r === role, member, { caseInsensitive });
 
     if (isDryRun) {
       addLog(`[RMW] Fetching IAM policy for ${resourceDesc}...`);
@@ -636,7 +697,7 @@ export function useDataStorePermissions(
     try {
       const vPolicy = await getFn();
       const isStillPresent = vPolicy.bindings?.some(
-        b => b.role === role && b.members?.includes(member)
+        b => b.role === role && b.members?.some(existing => iamMembersMatch(existing, member))
       );
       if (shouldGrant && isStillPresent) {
         addLog(`[VERIFIED ✓] Confirmed '${role}' active for '${member}' on ${resourceDesc}.`);

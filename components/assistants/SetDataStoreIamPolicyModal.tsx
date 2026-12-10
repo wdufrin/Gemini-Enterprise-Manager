@@ -19,7 +19,7 @@ import { Config, IamPolicy, IamBinding } from '../../types';
 import * as api from '../../services/apiService';
 import { toErrorMessage } from '../../utils/errors';
 import { useModalA11y } from '../../hooks/useModalA11y';
-import { formatMember } from '../../hooks/useDataStorePermissions';
+import { formatMember, parseTargetMembersInput } from '../../hooks/useDataStorePermissions';
 
 export type ResourceType = 'engine' | 'datastore' | 'connector' | 'entity';
 
@@ -122,11 +122,7 @@ const SetDataStoreIamPolicyModal: React.FC<SetDataStoreIamPolicyModalProps> = ({
 
   const handleAddMember = (bindingIndex: number, explicitInput?: string) => {
     const rawInput = explicitInput !== undefined ? explicitInput : (newMemberInputs[bindingIndex] || '');
-    const membersToAdd = rawInput
-      .split(/[\s,]+/)
-      .map(m => m.trim())
-      .filter(m => m !== '')
-      .map(formatMember);
+    const membersToAdd = parseTargetMembersInput(rawInput);
 
     if (membersToAdd.length === 0) return;
 

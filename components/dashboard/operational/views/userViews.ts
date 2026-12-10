@@ -41,17 +41,22 @@ export const userViews: Record<string, ViewDefinition> = {
                 return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
 SELECT
   COALESCE(
-    JSON_VALUE(jp, '$.useriamprincipal'),
-    JSON_VALUE(jp, '$.userIamPrincipal')
+    NULLIF(JSON_VALUE(jp, '$.useriamprincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.userIamPrincipal'), '<elided>'),
+    JSON_VALUE(jp, '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(jp, '$.request.userevent.userpseudoid'),
+    JSON_VALUE(jp, '$.request.userInfo.userId'),
+    JSON_VALUE(jp, '$.request.userinfo.userid')
   ) AS user_email,
   timestamp AS event_time,
   COALESCE(
-    JSON_VALUE(jp, '$.response.agentinfo.displayname'),
-    JSON_VALUE(jp, '$.response.agentInfo.displayName'),
-    JSON_VALUE(jp, '$.request.agent.displayname'),
-    JSON_VALUE(jp, '$.request.agent.displayName'),
-    JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'),
-    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentinfo.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentInfo.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.agent.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.agent.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'), '<elided>'),
+    IF(JSON_VALUE(jp, '$.response.agentInfo.coreAssistant') = 'true' OR JSON_VALUE(jp, '$.response.agentinfo.coreassistant') = 'true', 'Core Assistant', NULL),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.request.userevent.engine'), r'/engines/([^/]+)'),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.request.userEvent.engine'), r'/engines/([^/]+)'),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.logmetadata.name'), r'/engines/([^/]+)'),
@@ -69,9 +74,12 @@ SELECT
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.answer.name'), r'sessions/([^/]+)'),
     trace
   ) AS session_id,
-  COALESCE(
-    JSON_VALUE(jp, '$.logmetadata.methodname'),
-    JSON_VALUE(jp, '$.logMetadata.methodName')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(jp, '$.logmetadata.methodname'),
+      JSON_VALUE(jp, '$.logMetadata.methodName')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   insert_id AS insertId
 FROM (
@@ -98,17 +106,22 @@ FROM \`${projectId}.${dataset}.gemini_assist_activity\`;`;
             return `CREATE OR REPLACE VIEW \`${projectId}.${dataset}.v_consolidated_user_activity\` AS
 SELECT
   COALESCE(
-    JSON_VALUE(jp, '$.useriamprincipal'),
-    JSON_VALUE(jp, '$.userIamPrincipal')
+    NULLIF(JSON_VALUE(jp, '$.useriamprincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.userIamPrincipal'), '<elided>'),
+    JSON_VALUE(jp, '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(jp, '$.request.userevent.userpseudoid'),
+    JSON_VALUE(jp, '$.request.userInfo.userId'),
+    JSON_VALUE(jp, '$.request.userinfo.userid')
   ) AS user_email,
   timestamp AS event_time,
   COALESCE(
-    JSON_VALUE(jp, '$.response.agentinfo.displayname'),
-    JSON_VALUE(jp, '$.response.agentInfo.displayName'),
-    JSON_VALUE(jp, '$.request.agent.displayname'),
-    JSON_VALUE(jp, '$.request.agent.displayName'),
-    JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'),
-    JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentinfo.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.response.agentInfo.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.agent.displayname'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.agent.displayName'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userevent.agentspaceinfo.agentinfo.name'), '<elided>'),
+    NULLIF(JSON_VALUE(jp, '$.request.userEvent.agentspaceInfo.agentInfo.name'), '<elided>'),
+    IF(JSON_VALUE(jp, '$.response.agentInfo.coreAssistant') = 'true' OR JSON_VALUE(jp, '$.response.agentinfo.coreassistant') = 'true', 'Core Assistant', NULL),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.request.userevent.engine'), r'/engines/([^/]+)'),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.request.userEvent.engine'), r'/engines/([^/]+)'),
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.logmetadata.name'), r'/engines/([^/]+)'),
@@ -126,9 +139,12 @@ SELECT
     REGEXP_EXTRACT(JSON_VALUE(jp, '$.response.answer.name'), r'sessions/([^/]+)'),
     trace
   ) AS session_id,
-  COALESCE(
-    JSON_VALUE(jp, '$.logmetadata.methodname'),
-    JSON_VALUE(jp, '$.logMetadata.methodName')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(jp, '$.logmetadata.methodname'),
+      JSON_VALUE(jp, '$.logMetadata.methodName')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   insertId
 FROM (
@@ -188,7 +204,7 @@ SELECT
   COALESCE(ARRAY_LENGTH(JSON_QUERY_ARRAY(TO_JSON_STRING(json_payload), '$.content.parts')), 0) AS parts_count,
   FORMAT_TIMESTAMP('%Y%m%d', timestamp) AS table_date
 FROM ${logsSource}
-WHERE (log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%')
+WHERE (log_name LIKE '%gen_ai.user.message%' OR log_name LIKE '%gen_ai.user_message%' OR log_name LIKE '%gen_ai_user_message%')
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
 
@@ -253,12 +269,17 @@ SELECT
   timestamp,
   trace,
   COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
+    NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal'), '<elided>'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userInfo.userId')
   ) AS user_email,
-  COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.query.text'),
@@ -278,9 +299,12 @@ SELECT
   JSON_VALUE(TO_JSON_STRING(json_payload), '$.response.answer.state') AS answer_state
 FROM ${logsSource}
 WHERE log_name LIKE "%gemini_enterprise_user_activity%"
-  AND COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+  AND REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) IN ("StreamAssist", "Assist")
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
@@ -290,12 +314,17 @@ SELECT
   timestamp,
   trace,
   COALESCE(
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.userIamPrincipal'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.useriamprincipal')
+    NULLIF(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.userIamPrincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.useriamprincipal'), '<elided>'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userInfo.userId')
   ) AS user_email,
-  COALESCE(
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query.text'),
@@ -314,9 +343,12 @@ SELECT
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.name') AS answer_name,
   JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.response.answer.state') AS answer_state
 FROM ${sinkActivity.tableRef}
-WHERE COALESCE(
-  JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
-  JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+WHERE REGEXP_EXTRACT(
+  COALESCE(
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+  ),
+  r'([A-Za-z]+)$'
 ) IN ("StreamAssist", "Assist")
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },
@@ -365,12 +397,17 @@ SELECT
   timestamp,
   COALESCE(trace, insert_id) AS trace,
   COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
+    NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal'), '<elided>'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userInfo.userId')
   ) AS user_email,
-  COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.query'),
@@ -389,9 +426,12 @@ SELECT
   ) AS result_ids
 FROM ${logsSource}
 WHERE log_name LIKE "%gemini_enterprise_user_activity%"
-  AND COALESCE(
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+  AND REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) = "Search"
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insert_id, timestamp ORDER BY timestamp DESC) = 1;`;
             }
@@ -401,12 +441,17 @@ SELECT
   timestamp,
   COALESCE(trace, insertId) AS trace,
   COALESCE(
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.userIamPrincipal'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.useriamprincipal')
+    NULLIF(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.userIamPrincipal'), '<elided>'),
+    NULLIF(JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.useriamprincipal'), '<elided>'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userEvent.userPseudoId'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.userInfo.userId')
   ) AS user_email,
-  COALESCE(
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
-    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+  REGEXP_EXTRACT(
+    COALESCE(
+      JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
+      JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+    ),
+    r'([A-Za-z]+)$'
   ) AS method_name,
   COALESCE(
     JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.request.query'),
@@ -424,9 +469,12 @@ SELECT
     FROM UNNEST(JSON_QUERY_ARRAY(TO_JSON_STRING(jsonPayload), '$.response.results')) r
   ) AS result_ids
 FROM ${sinkActivity.tableRef}
-WHERE COALESCE(
-  JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
-  JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+WHERE REGEXP_EXTRACT(
+  COALESCE(
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logMetadata.methodName'),
+    JSON_VALUE(TO_JSON_STRING(jsonPayload), '$.logmetadata.methodname')
+  ),
+  r'([A-Za-z]+)$'
 ) = "Search"
 QUALIFY ROW_NUMBER() OVER(PARTITION BY insertId, timestamp ORDER BY timestamp DESC) = 1;`;
         },

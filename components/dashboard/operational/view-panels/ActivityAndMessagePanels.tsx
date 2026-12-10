@@ -104,16 +104,21 @@ export const ActivityAndMessagePanels: React.FC<ActivityAndMessagePanelsProps> =
     switch (viewId) {
         case 'v_consolidated_user_activity': {
             let totalInteractions = data.length;
-            const uniqueSessions = new Set(
-                data
-                    .map((d) => d.session_id)
-                    .filter((s) => s !== null && s !== undefined && String(s).trim() !== '')
-            ).size;
-            const uniqueUsers = new Set(
-                data
-                    .map((d) => d.user_email)
-                    .filter((u) => u !== null && u !== undefined && String(u).trim() !== '')
-            ).size;
+            const hasFullActivitySummary = Boolean(overviewLiveData?.activitySummary);
+            const uniqueSessions = hasFullActivitySummary
+                ? Number(overviewLiveData.activitySummary.uniqueSessions || 0)
+                : new Set(
+                      data
+                          .map((d) => d.session_id)
+                          .filter((s) => s !== null && s !== undefined && String(s).trim() !== '')
+                  ).size;
+            const uniqueUsers = hasFullActivitySummary
+                ? Number(overviewLiveData.activitySummary.uniqueUsers || 0)
+                : new Set(
+                      data
+                          .map((d) => d.user_email)
+                          .filter((u) => u !== null && u !== undefined && String(u).trim() !== '')
+                  ).size;
 
             const dateMap: Record<string, { sortKey: string; date: string; count: number }> = {};
             const agentMap: Record<string, number> = {};
@@ -133,7 +138,9 @@ export const ActivityAndMessagePanels: React.FC<ActivityAndMessagePanelsProps> =
                 agentMap[agent] = (agentMap[agent] || 0) + 1;
             });
 
-            if (overviewLiveData?.dailyActivity && overviewLiveData.dailyActivity.length > 0) {
+            if (hasFullActivitySummary) {
+                totalInteractions = Number(overviewLiveData.activitySummary.totalInteractions || 0);
+            } else if (overviewLiveData?.dailyActivity && overviewLiveData.dailyActivity.length > 0) {
                 totalInteractions = overviewLiveData.dailyActivity.reduce(
                     (acc: number, d: any) => acc + (d.count || 0),
                     0
@@ -174,14 +181,18 @@ export const ActivityAndMessagePanels: React.FC<ActivityAndMessagePanelsProps> =
                             <div className="text-2xl font-light text-blue-400 mt-1">
                                 {uniqueSessions.toLocaleString()}
                             </div>
-                            <div className="text-[11px] text-gray-400 mt-1">Active conversation threads</div>
+                            <div className="text-[11px] text-gray-400 mt-1">
+                                {hasFullActivitySummary ? '30d active conversation threads' : 'In latest 100 rows'}
+                            </div>
                         </div>
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-4">
                             <div className="text-xs text-gray-400 uppercase tracking-wide">Unique Employees</div>
                             <div className="text-2xl font-light text-purple-400 mt-1">
                                 {uniqueUsers.toLocaleString()}
                             </div>
-                            <div className="text-[11px] text-gray-400 mt-1">Enterprise users</div>
+                            <div className="text-[11px] text-gray-400 mt-1">
+                                {hasFullActivitySummary ? '30d enterprise users' : 'In latest 100 rows'}
+                            </div>
                         </div>
                         <div className="bg-gray-900 border border-gray-700 rounded-lg p-4">
                             <div className="text-xs text-gray-400 uppercase tracking-wide">Top Agent</div>

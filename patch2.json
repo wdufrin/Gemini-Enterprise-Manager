@@ -1,0 +1,26 @@
+{
+  "modelConfigs": {
+    "gemini-2.5-flash": "MODEL_DISABLED",
+    "gemini-2.5-pro": "MODEL_DISABLED",
+    "gemini-4-carbon": "MODEL_ENABLED",
+    "gemini-3.5-flash": "MODEL_DISABLED",
+    "gemini-3.1-pro-preview": "MODEL_DISABLED",
+    "claude-fable-5-2": "MODEL_DISABLED",
+    "claude-sonnet-5-5": "MODEL_ENABLED",
+    "gemini-4-neon": "MODEL_ENABLED",
+    "gemini-3.1-flash-image": "MODEL_ENABLED",
+    "claude-opus-5": "MODEL_ENABLED",
+    "gemini-3.6-flash": "MODEL_DISABLED",
+    "gemini-3.7-flash": "MODEL_DISABLED",
+    "gemini-4-argon": "MODEL_ENABLED",
+    "gemini-4-hydrogen": "MODEL_ENABLED",
+    "claude-opus-5-5": "MODEL_ENABLED",
+    "gemini-2.5-flash-image": "MODEL_DISABLED",
+    "gemini-3-pro-image-preview": "MODEL_DISABLED",
+    "gemini-3.1-pro": "MODEL_DISABLED",
+    "gemini-3.1-flash-image-preview": "MODEL_DISABLED",
+    "gemini-3-pro-image": "MODEL_ENABLED",
+    "gemini-3.8-flash": "MODEL_DISABLED",
+    "gemini-omni-1.2-flash": "MODEL_ENABLED"
+  }
+}

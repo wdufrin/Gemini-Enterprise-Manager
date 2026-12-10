@@ -1,0 +1,73 @@
+{
+  "name": "projects/471216644420/locations/global/agents/sobi-4695998438789188048",
+  "id": "sobi-4695998438789188048",
+  "created": "2026-10-08T13:03:32.132717Z",
+  "updated": "2026-12-07T16:38:00.858076Z",
+  "tools": [
+    {
+      "type": "google_search"
+    },
+    {
+      "type": "url_context"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-d1a9-4899cb110cdc"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-e3b6-cc05af10a6f7"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-0628-8dcdaf39e6bd"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-1826-bddeb3131b46"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-fc14-d3e65f52a106"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-de35-7b969adef3ef"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-a6c0-080b4f9ed79f"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-8921-2d5d5a960f2b"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-30d5-b2dd2c7b4a3b"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-7c7c-79df5df04c64"
+    },
+    {
+      "type": "mcp_server",
+      "name": "projects/471216644420/locations/global/mcpServers/agentregistry-00000000-0000-0000-aaa3-26b83e6c8369"
+    }
+  ],
+  "description": "Spark",
+  "base_agent": "sobi-dogfood",
+  "metadata": {
+    "agent_type": "default_agent"
+  },
+  "object": "agent",
+  "effectiveIdentity": "agents.global.org-942977750288.system.id.goog/resources/aiplatform/projects/471216644420/locations/global/agents/8936846178604023808",
+  "persona": {
+    "displayName": "Spark"
+  },
+  "owner": {
+    "type": "USER",
+    "id": "105904539310127760640"
+  },
+  "aiApplication": "projects/471216644420/locations/global/aiApplications/aiapp-8936846178604023808"
+}

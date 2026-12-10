@@ -66,25 +66,32 @@ WITH unified_calls AS (
     "Search Data Source" AS connector_type
   FROM ${logsSource} t
   WHERE t.log_name LIKE '%gemini_enterprise_user_activity%'${aliasedTimeFilter}
-    AND COALESCE(
-      JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logMetadata.methodName"),
-      JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logmetadata.methodname")
+    AND REGEXP_EXTRACT(
+      COALESCE(
+        JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logMetadata.methodName"),
+        JSON_VALUE(TO_JSON_STRING(t.json_payload), "$.logmetadata.methodname")
+      ),
+      r'([A-Za-z]+)$'
     ) = "Search"
 ),
 user_map AS (
   SELECT
     trace,
     COALESCE(
-      JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'),
-      JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
+      NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'), '<elided>'),
+      NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal'), '<elided>'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.userPseudoId'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userInfo.userId')
     ) AS user_email
   FROM ${logsSource}
   WHERE log_name LIKE "%gemini_enterprise_user_activity%"${unaliasedTimeFilter}
     AND trace IS NOT NULL
     AND trace != ""
     AND COALESCE(
-      JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'),
-      JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal')
+      NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.userIamPrincipal'), '<elided>'),
+      NULLIF(JSON_VALUE(TO_JSON_STRING(json_payload), '$.useriamprincipal'), '<elided>'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userEvent.userPseudoId'),
+      JSON_VALUE(TO_JSON_STRING(json_payload), '$.request.userInfo.userId')
     ) IS NOT NULL
   QUALIFY ROW_NUMBER() OVER(PARTITION BY trace ORDER BY timestamp DESC) = 1
 )
@@ -122,17 +129,22 @@ GROUP BY user_email, connector_name, connector_type;`;
     timestamp,
     insertId,
     trace,
-    COALESCE(
-      JSON_VALUE(payload, "$.logMetadata.methodName"),
-      JSON_VALUE(payload, "$.logmetadata.methodname")
+    REGEXP_EXTRACT(
+      COALESCE(
+        JSON_VALUE(payload, "$.logMetadata.methodName"),
+        JSON_VALUE(payload, "$.logmetadata.methodname")
+      ),
+      r'([A-Za-z]+)$'
     ) AS method_name,
     COALESCE(
       JSON_VALUE(payload, "$.logMetadata.name"),
       JSON_VALUE(payload, "$.logmetadata.name")
     ) AS log_name_val,
     COALESCE(
-      JSON_VALUE(payload, '$.userIamPrincipal'),
-      JSON_VALUE(payload, '$.useriamprincipal')
+      NULLIF(JSON_VALUE(payload, '$.userIamPrincipal'), '<elided>'),
+      NULLIF(JSON_VALUE(payload, '$.useriamprincipal'), '<elided>'),
+      JSON_VALUE(payload, '$.request.userEvent.userPseudoId'),
+      JSON_VALUE(payload, '$.request.userInfo.userId')
     ) AS user_email
   FROM (
     SELECT timestamp, insertId, trace, TO_JSON_STRING(jsonPayload) AS payload
