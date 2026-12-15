@@ -838,3 +838,51 @@ export const revokeSkillPrincipal = async (
     config,
   );
 };
+
+/**
+ * Resolves personal Gemini Agent (`agent-<id>`) owners from public Cloud Logging v2
+ * Admin Activity Audit Logs (`TriggerAgentOnboarding`), returning a map of
+ * `agent-<id>` -> owner email address. Uses only the public `logging.googleapis.com/v2` API.
+ */
+export const fetchGeminiAgentOwners = async (
+  projectId: string,
+): Promise<Record<string, string>> => {
+  const cleanProject = (projectId || "").trim();
+  if (!cleanProject) return {};
+
+  const response = await gapiRequest<{
+    entries?: Array<{
+      protoPayload?: {
+        resourceName?: string;
+        authenticationInfo?: {
+          principalEmail?: string;
+        };
+      };
+    }>;
+  }>(
+    "https://logging.googleapis.com/v2/entries:list",
+    "POST",
+    cleanProject,
+    undefined,
+    {
+      resourceNames: [`projects/${cleanProject}`],
+      filter:
+        'protoPayload.methodName="google.cloud.discoveryengine.v1alpha.AgentManagementService.TriggerAgentOnboarding"',
+      orderBy: "timestamp desc",
+      pageSize: 200,
+    },
+    undefined,
+    true,
+  );
+
+  const owners: Record<string, string> = {};
+  for (const entry of response?.entries || []) {
+    const resourceName = entry?.protoPayload?.resourceName || "";
+    const email = entry?.protoPayload?.authenticationInfo?.principalEmail || "";
+    const match = resourceName.match(/\/agents\/(agent-[^/]+)$/);
+    if (match?.[1] && email && !owners[match[1]]) {
+      owners[match[1]] = email;
+    }
+  }
+  return owners;
+};

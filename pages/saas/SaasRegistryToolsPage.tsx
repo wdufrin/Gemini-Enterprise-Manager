@@ -82,6 +82,45 @@ const getHostLabel = (url?: string): string => {
   }
 };
 
+const extractPersonalAgentKey = (agent: RegistryAgent): string | null => {
+  const idMatch = (agent.agentId || '').match(/:agents:(agent-[^:]+)$/);
+  if (idMatch?.[1]) return idMatch[1];
+  const attrs = agent.attributes as Record<string, Record<string, unknown>> | undefined;
+  const runtimeUri = String(attrs?.['agentregistry.googleapis.com/system/RuntimeReference']?.uri || '');
+  const uriMatch = runtimeUri.match(/\/agents\/(agent-[^/]+)$/);
+  return uriMatch?.[1] || null;
+};
+
+const classifyRegistryAgent = (
+  agent: RegistryAgent,
+): { label: string; badgeClass: string; kind: 'user' | 'platform' | 'scaffold' } => {
+  const attrs = agent.attributes as Record<string, Record<string, unknown>> | undefined;
+  const framework = String(attrs?.['agentregistry.googleapis.com/system/Framework']?.framework || '');
+  if (framework === 'google-managed-agents' || extractPersonalAgentKey(agent)) {
+    return {
+      label: 'User Gemini Agent',
+      badgeClass: 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60',
+      kind: 'user',
+    };
+  }
+  const runtimeUri = String(attrs?.['agentregistry.googleapis.com/system/RuntimeReference']?.uri || '');
+  if (
+    runtimeUri.includes('discoveryengine.googleapis.com') &&
+    (runtimeUri.endsWith('/deep_research') || runtimeUri.endsWith('/core_assistant'))
+  ) {
+    return {
+      label: 'Provisioned Scaffold',
+      badgeClass: 'bg-gray-800 text-gray-400 border-gray-700',
+      kind: 'scaffold',
+    };
+  }
+  return {
+    label: '1P / Registry Agent',
+    badgeClass: 'bg-blue-950/70 text-blue-300 border-blue-800/60',
+    kind: 'platform',
+  };
+};
+
 export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
   projectId,
   projectNumber,
@@ -95,6 +134,7 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [mcpServers, setMcpServers] = useState<RegistryMcpServer[]>([]);
   const [agents, setAgents] = useState<RegistryAgent[]>([]);
+  const [agentOwners, setAgentOwners] = useState<Record<string, string>>({});
   const [endpoints, setEndpoints] = useState<RegistryEndpoint[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -115,10 +155,11 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
     setWarnings([]);
 
     try {
-      const [mcpRes, agentsRes, endpointsRes] = await Promise.allSettled([
+      const [mcpRes, agentsRes, endpointsRes, ownersRes] = await Promise.allSettled([
         api.listRegistryMcpServers(baseConfig),
         api.listRegistryAgents(baseConfig),
         api.listRegistryEndpoints(baseConfig),
+        api.fetchGeminiAgentOwners(effectiveProject),
       ]);
 
       const nextWarnings: string[] = [];
@@ -142,6 +183,12 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
       } else {
         setEndpoints([]);
         nextWarnings.push(`Endpoints: ${toErrorMessage(endpointsRes.reason, 'Failed to list endpoints.')}`);
+      }
+
+      if (ownersRes.status === 'fulfilled' && ownersRes.value) {
+        setAgentOwners(ownersRes.value);
+      } else {
+        setAgentOwners({});
       }
 
       setWarnings(nextWarnings);
@@ -178,13 +225,16 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
     () =>
       agents.filter((a) => {
         if (!query) return true;
+        const personalKey = extractPersonalAgentKey(a);
+        const ownerEmail = personalKey ? agentOwners[personalKey] || '' : '';
         return (
           (a.displayName || '').toLowerCase().includes(query) ||
           (a.agentId || '').toLowerCase().includes(query) ||
-          (a.description || '').toLowerCase().includes(query)
+          (a.description || '').toLowerCase().includes(query) ||
+          ownerEmail.toLowerCase().includes(query)
         );
       }),
-    [agents, query],
+    [agents, agentOwners, query],
   );
 
   const filteredEndpoints = useMemo(
@@ -506,6 +556,17 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
             {filteredAgents.map((agent) => {
               const title = formatCleanTitle(agent.displayName, agent.name);
               const isExpanded = expandedItem === agent.name;
+              const category = classifyRegistryAgent(agent);
+              const personalKey = extractPersonalAgentKey(agent);
+              const ownerEmail = personalKey ? agentOwners[personalKey] : undefined;
+              const createdLabel = agent.createTime
+                ? new Date(agent.createTime).toLocaleDateString(undefined, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                : '';
+
               return (
                 <div
                   key={agent.name}
@@ -515,32 +576,58 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
                 >
                   <div className="p-4 space-y-2.5">
                     <div className="flex items-start gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-emerald-950/80 border border-emerald-800/60 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">
-                        {getMonogram(title)}
+                      <div
+                        className={`w-9 h-9 rounded-lg border font-bold text-xs flex items-center justify-center shrink-0 ${
+                          category.kind === 'user'
+                            ? 'bg-emerald-950/80 border-emerald-800/60 text-emerald-300'
+                            : category.kind === 'scaffold'
+                              ? 'bg-gray-800/80 border-gray-700 text-gray-400'
+                              : 'bg-blue-950/80 border-blue-800/60 text-blue-300'
+                        }`}
+                      >
+                        {getMonogram(ownerEmail ? ownerEmail.split('@')[0] : title)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-sm font-bold text-white truncate">{title}</h3>
-                          {agent.version && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700">
-                              v{agent.version}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-white truncate">
+                            {ownerEmail ? `${title} (${ownerEmail.split('@')[0]})` : title}
+                          </h3>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${category.badgeClass}`}
+                            >
+                              {category.label}
                             </span>
-                          )}
-                        </div>
-                        {agent.agentId && (
-                          <div className="text-[11px] font-mono text-emerald-300/80 truncate mt-0.5" title={agent.agentId}>
-                            {agent.agentId}
+                            {agent.version && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700">
+                                v{agent.version}
+                              </span>
+                            )}
                           </div>
+                        </div>
+                        {ownerEmail && (
+                          <div className="text-xs font-mono text-emerald-300 mt-1 truncate" title={ownerEmail}>
+                            Owner: {ownerEmail}
+                          </div>
+                        )}
+                        {!ownerEmail && personalKey && (
+                          <div className="text-[11px] font-mono text-gray-400 mt-1 truncate">{personalKey}</div>
                         )}
                       </div>
                     </div>
-                    {agent.description && (
+                    {agent.description ? (
                       <p className="text-xs text-gray-400 line-clamp-3 leading-relaxed">{agent.description}</p>
-                    )}
+                    ) : category.kind === 'user' ? (
+                      <p className="text-xs text-gray-500">
+                        Managed personal Gemini Agent runtime{createdLabel ? ` · onboarded ${createdLabel}` : ''}.
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="px-4 py-2.5 bg-gray-950/50 border-t border-gray-800/80 rounded-b-xl flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono text-gray-500 truncate">{agent.name.split('/').pop()}</span>
+                    <span className="text-[10px] font-mono text-gray-500 truncate">
+                      {personalKey || agent.name.split('/').pop()}
+                    </span>
                     <button
                       type="button"
                       onClick={() => toggleExpand(agent.name, 'json')}

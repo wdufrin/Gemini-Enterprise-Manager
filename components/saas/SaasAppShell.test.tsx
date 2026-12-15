@@ -57,7 +57,15 @@ describe('SaasAppShell & SaasOverviewPage', () => {
         displayName: 'Workspace Agent',
         agentId: 'urn:agent:googleapis.com:locations:global:workspaceagent:workspaceagent--a2a',
       },
+      {
+        name: 'projects/project-2f5np15b5t35b/locations/global/agents/ga-1',
+        displayName: 'Gemini',
+        agentId: 'urn:agent:projects-809593899908:projects:809593899908:locations:global:aiplatform:agents:agent-7127406035840057772',
+      },
     ] as never);
+    vi.spyOn(api, 'fetchGeminiAgentOwners').mockResolvedValue({
+      'agent-7127406035840057772': 'wdufrin@wdufrin.altostrat.com',
+    });
     vi.spyOn(api, 'listRegistryEndpoints').mockResolvedValue([] as never);
     vi.spyOn(api, 'listUserLicenses').mockResolvedValue({
       userLicenses: [{ licenseAssignmentState: 'ASSIGNED' }],
@@ -124,6 +132,9 @@ describe('SaasAppShell & SaasOverviewPage', () => {
     expect(await screen.findByTestId('saas-registry-tools-page')).toBeTruthy();
     expect(await screen.findByText('Google Calendar')).toBeTruthy();
     expect(screen.getByText('Import data from your Google Calendar.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Registry Agents/i }));
+    expect(await screen.findByText('Owner: wdufrin@wdufrin.altostrat.com')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Standard GE UI/i }));
     expect(onSwitchToStandardUi).toHaveBeenCalledTimes(1);
