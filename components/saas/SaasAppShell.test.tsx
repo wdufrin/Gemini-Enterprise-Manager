@@ -44,7 +44,21 @@ describe('SaasAppShell & SaasOverviewPage', () => {
     } as never);
 
     vi.spyOn(api, 'listRegistrySkills').mockResolvedValue([{ name: 'skills/s1' }, { name: 'skills/s2' }] as never);
-    vi.spyOn(api, 'listResources').mockResolvedValue({ agents: [{ name: 'agents/deep_research' }] } as never);
+    vi.spyOn(api, 'listRegistryMcpServers').mockResolvedValue([
+      {
+        name: 'projects/project-2f5np15b5t35b/locations/global/mcpServers/cal-1',
+        displayName: 'Google Calendar',
+        description: JSON.stringify({ description: 'Import data from your Google Calendar.', type: 'google-calendar', version: '3.0' }),
+      },
+    ] as never);
+    vi.spyOn(api, 'listRegistryAgents').mockResolvedValue([
+      {
+        name: 'projects/project-2f5np15b5t35b/locations/global/agents/ws-1',
+        displayName: 'Workspace Agent',
+        agentId: 'urn:agent:googleapis.com:locations:global:workspaceagent:workspaceagent--a2a',
+      },
+    ] as never);
+    vi.spyOn(api, 'listRegistryEndpoints').mockResolvedValue([] as never);
     vi.spyOn(api, 'listUserLicenses').mockResolvedValue({
       userLicenses: [{ licenseAssignmentState: 'ASSIGNED' }],
     } as never);
@@ -105,6 +119,11 @@ describe('SaasAppShell & SaasOverviewPage', () => {
         { enableLogSanitizeOperations: true },
       );
     });
+
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Registry & Tools/i }));
+    expect(await screen.findByTestId('saas-registry-tools-page')).toBeTruthy();
+    expect(await screen.findByText('Google Calendar')).toBeTruthy();
+    expect(screen.getByText('Import data from your Google Calendar.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Standard GE UI/i }));
     expect(onSwitchToStandardUi).toHaveBeenCalledTimes(1);

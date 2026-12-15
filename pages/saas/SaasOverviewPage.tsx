@@ -32,7 +32,7 @@ export interface SaasOverviewPageProps {
 const SAAS_ENGINE_ID = 'global-gemini-enterprise';
 const SAAS_ASSISTANT_ID = 'default_assistant';
 
-const FEATURE_LABELS: Record<string, { label: string; description: string }> = {
+const FEATURE_LABELS: Record<string, { label: string; description: string; inverted?: boolean }> = {
   skills: { label: 'Skills', description: 'Allow users to discover and invoke Agent Registry skills.' },
   'skill-sharing': { label: 'Skill Sharing', description: 'Allow skills to be shared across the organization.' },
   'skill-security-scan': { label: 'Skill Security Scan', description: 'Automatically scan skill bundles for security findings.' },
@@ -40,13 +40,24 @@ const FEATURE_LABELS: Record<string, { label: string; description: string }> = {
   'google-browse': { label: 'Google Browse', description: 'Allow agents to browse live web pages.' },
   canvas: { label: 'Canvas', description: 'Enable interactive document/code canvas workspace.' },
   'model-selector': { label: 'Model Selector', description: 'Let users switch between available Gemini models.' },
+  'allow-auto-mode': { label: 'Auto Mode', description: 'Allow Gemini Agent to automatically choose models and tools.' },
   'personalization-memory': { label: 'Personalization Memory', description: 'Enable user-level memory across sessions.' },
   'mobile-app-access': { label: 'Mobile App Access', description: 'Allow sign-in from the Gemini mobile app.' },
   'browser-use': { label: 'Browser Use', description: 'Allow autonomous browser interaction.' },
-  'workflow-agents': { label: 'Workflow Agents', description: 'Enable Workflow Builder agents.' },
-  'no-code-agent-builder': { label: 'No-Code Agent Builder', description: 'Allow employees to build custom no-code agents.' },
-  'notebook-lm': { label: 'NotebookLM Integration', description: 'Enable NotebookLM Enterprise access.' },
   plugins: { label: 'Plugins', description: 'Allow first-party and approved plugins.' },
+  'disable-image-generation': {
+    label: 'Image Generation',
+    description: 'Allow image generation (controls disable-image-generation flag).',
+    inverted: true,
+  },
+  'disable-video-generation': {
+    label: 'Video Generation',
+    description: 'Allow video generation (controls disable-video-generation flag).',
+    inverted: true,
+  },
+  'music-generation': { label: 'Music Generation', description: 'Enable Lyria audio and music generation.' },
+  'speech-generation': { label: 'Speech Generation', description: 'Enable text-to-speech audio generation.' },
+  feedback: { label: 'User Feedback', description: 'Allow users to submit thumbs up/down feedback.' },
 };
 
 const getTemplateSuffix = (name?: string) =>
@@ -92,13 +103,14 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
     const assistantName = `${engineName}/assistants/${SAAS_ASSISTANT_ID}`;
 
     try {
-      const [engineRes, assistantRes, templatesRes, skillsRes, agentsRes, licensesRes, configsRes] =
+      const [engineRes, assistantRes, templatesRes, skillsRes, mcpRes, regAgentsRes, licensesRes, configsRes] =
         await Promise.allSettled([
           api.getEngine(engineName, baseConfig),
           api.getAssistant(assistantName, baseConfig),
           api.fetchModelArmorTemplates(baseConfig),
           api.listRegistrySkills(baseConfig),
-          api.listResources('agents', baseConfig),
+          api.listRegistryMcpServers(baseConfig),
+          api.listRegistryAgents(baseConfig),
           api.listUserLicenses(baseConfig),
           api.listLicenseConfigs(baseConfig),
         ]);
@@ -121,10 +133,11 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
       if (skillsRes.status === 'fulfilled') {
         setSkillsCount(Array.isArray(skillsRes.value) ? skillsRes.value.length : 0);
       }
-      if (agentsRes.status === 'fulfilled') {
-        const resObj = agentsRes.value as { agents?: unknown[] } | unknown[];
-        const list = Array.isArray(resObj) ? resObj : resObj?.agents;
-        setAgentsCount(Array.isArray(list) ? list.length : 0);
+      if (mcpRes.status === 'fulfilled' || regAgentsRes.status === 'fulfilled') {
+        const mcpCount = mcpRes.status === 'fulfilled' && Array.isArray(mcpRes.value) ? mcpRes.value.length : 0;
+        const regAgentCount =
+          regAgentsRes.status === 'fulfilled' && Array.isArray(regAgentsRes.value) ? regAgentsRes.value.length : 0;
+        setAgentsCount(mcpCount + regAgentCount);
       }
       if (licensesRes.status === 'fulfilled' || configsRes.status === 'fulfilled') {
         const userLicenses: UserLicense[] =
@@ -198,9 +211,11 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
     try {
       const updated = await api.updateEngine(engine.name, { features: currentFeatures }, ['features'], baseConfig);
       setEngine(updated);
+      const meta = FEATURE_LABELS[featureKey];
+      const effectiveOn = meta?.inverted ? nextState !== 'FEATURE_STATE_ON' : nextState === 'FEATURE_STATE_ON';
       setActionMessage({
         type: 'success',
-        text: `Set "${featureKey}" to ${nextState === 'FEATURE_STATE_ON' ? 'ON' : 'OFF'} on global-gemini-enterprise.`,
+        text: `Set "${meta?.label || featureKey}" to ${effectiveOn ? 'ON' : 'OFF'} on global-gemini-enterprise.`,
       });
     } catch (err: unknown) {
       setActionMessage({
@@ -384,17 +399,17 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
           </div>
         </div>
 
-        {/* Agents Card */}
+        {/* Registry Tools & Agents Card */}
         <div className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-              Registered Agents
+              Registry Tools &amp; Agents
             </div>
             <div className="mt-2 text-2xl font-bold text-white">
               {agentsCount !== null ? agentsCount : '—'}
             </div>
             <p className="mt-1 text-xs text-gray-400">
-              Agents bound to <code className="text-gray-300">default_assistant</code>.
+              Connected MCP servers, connectors, and A2A agents in Agent Registry.
             </p>
           </div>
           <div className="pt-2 border-t border-gray-800 flex justify-end">
@@ -403,7 +418,7 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
               onClick={() => onNavigateSection('agents')}
               className="text-xs font-semibold text-blue-400 hover:text-blue-300"
             >
-              Manage Agents →
+              Inspect Registry &amp; Tools →
             </button>
           </div>
         </div>
@@ -449,7 +464,8 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {orderedFeatureKeys.map((key) => {
               const meta = FEATURE_LABELS[key];
-              const isOn = engineFeatures[key] === 'FEATURE_STATE_ON';
+              const rawOn = engineFeatures[key] === 'FEATURE_STATE_ON';
+              const isOn = meta.inverted ? !rawOn : rawOn;
               const isBusy = busyKey === `feature-${key}`;
               return (
                 <div

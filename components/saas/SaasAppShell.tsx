@@ -21,10 +21,10 @@ import Spinner from '../Spinner';
 import HeaderProjectInput from '../HeaderProjectInput';
 import AccessTokenInput from '../AccessTokenInput';
 import SaasOverviewPage, { SaasSectionId } from '../../pages/saas/SaasOverviewPage';
+import SaasRegistryToolsPage from '../../pages/saas/SaasRegistryToolsPage';
 
 const ModelArmorPage = React.lazy(() => import('../../pages/ModelArmorPage'));
 const SkillsRegistryPage = React.lazy(() => import('../../pages/SkillsRegistryPage'));
-const AgentsPage = React.lazy(() => import('../../pages/AgentsPage'));
 const LicensePage = React.lazy(() => import('../../pages/LicensePage'));
 const ObservabilityPage = React.lazy(() => import('../../pages/ObservabilityPage'));
 const GEQuotaUsagePage = React.lazy(() => import('../../pages/GEQuotaUsagePage'));
@@ -52,16 +52,16 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    title: 'Guardrails & Skills',
+    title: 'Guardrails, Skills & Registry',
     items: [
       { id: 'guardrails', label: 'Model Armor', description: 'Create blocking templates, apply to all users & logs' },
       { id: 'skills', label: 'Skills Registry', description: 'Publish & push skills to all organization users' },
+      { id: 'agents', label: 'Registry & Tools', description: 'Connected MCP servers, connectors & A2A agents' },
     ],
   },
   {
-    title: 'Agents & Operations (WIP)',
+    title: 'Operations (WIP)',
     items: [
-      { id: 'agents', label: 'Agents', description: 'Registered agents on default_assistant', wip: true },
       { id: 'licenses', label: 'Licenses & Seats', description: 'User assignments & auto-licensing', wip: true },
       { id: 'observability', label: 'Observability', description: 'Live activity & Cloud Logging', wip: true },
       { id: 'quotas', label: 'Quota & Usage', description: 'Discovery Engine quotas', wip: true },
@@ -114,13 +114,9 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
         );
       case 'agents':
         return (
-          <AgentsPage
-            projectNumber={projectNumber}
+          <SaasRegistryToolsPage
             projectId={projectId}
-            setProjectNumber={onSetProjectNumber}
-            context={null}
-            accessToken={accessToken}
-            userProfile={userProfile}
+            projectNumber={projectNumber}
           />
         );
       case 'licenses':
@@ -246,8 +242,8 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
               <div>
                 <span className="font-bold text-amber-300">Work in Progress (GA SaaS):</span>{' '}
                 This section currently reuses the standard Gemini Enterprise module and has not yet been fully tailored
-                for Gemini Agent SaaS (GHP). <strong>Overview &amp; Settings</strong>, <strong>Model Armor</strong>, and{' '}
-                <strong>Skills Registry</strong> are GA SaaS&ndash;verified.
+                for Gemini Agent SaaS (GHP). <strong>Overview &amp; Settings</strong>, <strong>Model Armor</strong>,{' '}
+                <strong>Skills Registry</strong>, and <strong>Registry &amp; Tools</strong> are GA SaaS&ndash;verified.
               </div>
               <button
                 type="button"
