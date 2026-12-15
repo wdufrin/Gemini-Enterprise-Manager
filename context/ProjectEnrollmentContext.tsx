@@ -14,6 +14,10 @@ export interface ProjectEnrollmentContextValue {
     isTrustedTester: boolean;
     isNotebookLmApiUser: boolean;
     isAgentRegistryEnabled: boolean;
+    isGeminiAgentSaas: boolean;
+    geminiAgentSaasEngineName: string | null;
+    showAllSidebarTabs: boolean;
+    setShowAllSidebarTabs: (showAll: boolean) => void;
     refreshEnrollment: () => Promise<ProjectEnrollmentStatus | null>;
     setEnrollment: (status: ProjectEnrollmentStatus | null) => void;
 }
@@ -25,6 +29,10 @@ const DEFAULT_CONTEXT_VALUE: ProjectEnrollmentContextValue = {
     isTrustedTester: false,
     isNotebookLmApiUser: false,
     isAgentRegistryEnabled: false,
+    isGeminiAgentSaas: false,
+    geminiAgentSaasEngineName: null,
+    showAllSidebarTabs: false,
+    setShowAllSidebarTabs: () => {},
     refreshEnrollment: async () => null,
     setEnrollment: () => {},
 };
@@ -52,6 +60,7 @@ export const ProjectEnrollmentProvider: React.FC<ProjectEnrollmentProviderProps>
         return getCachedProjectEnrollment(activeProjectRef);
     });
     const [isProbingEnrollment, setIsProbingEnrollment] = useState(false);
+    const [showAllSidebarTabs, setShowAllSidebarTabs] = useState(false);
 
     const setEnrollment = useCallback((status: ProjectEnrollmentStatus | null) => {
         setEnrollmentState(status);
@@ -102,6 +111,8 @@ export const ProjectEnrollmentProvider: React.FC<ProjectEnrollmentProviderProps>
     const isTrustedTester = Boolean(enrollment?.trustedTester || enrollment?.googleInternal);
     const isNotebookLmApiUser = Boolean(enrollment?.notebookLmApiUser || enrollment?.googleInternal);
     const isAgentRegistryEnabled = Boolean(enrollment?.agentRegistryEnabled);
+    const isGeminiAgentSaas = Boolean(enrollment?.geminiAgentSaas);
+    const geminiAgentSaasEngineName = enrollment?.geminiAgentSaasEngineName || null;
 
     return (
         <ProjectEnrollmentContext.Provider
@@ -112,6 +123,10 @@ export const ProjectEnrollmentProvider: React.FC<ProjectEnrollmentProviderProps>
                 isTrustedTester,
                 isNotebookLmApiUser,
                 isAgentRegistryEnabled,
+                isGeminiAgentSaas,
+                geminiAgentSaasEngineName,
+                showAllSidebarTabs,
+                setShowAllSidebarTabs,
                 refreshEnrollment,
                 setEnrollment,
             }}

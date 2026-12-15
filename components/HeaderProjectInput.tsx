@@ -31,7 +31,7 @@ const HeaderProjectInput: React.FC<HeaderProjectInputProps> = ({ projectId, proj
   const [error, setError] = useState<string | null>(null);
   const [showGatePopover, setShowGatePopover] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const { enrollment, isProbingEnrollment, isGoogleInternal, isTrustedTester, refreshEnrollment } = useProjectEnrollment();
+  const { enrollment, isProbingEnrollment, isGoogleInternal, isTrustedTester, isGeminiAgentSaas, refreshEnrollment } = useProjectEnrollment();
 
   useEffect(() => {
     setInputValue(projectId || projectNumber);
@@ -141,19 +141,23 @@ const HeaderProjectInput: React.FC<HeaderProjectInputProps> = ({ projectId, proj
 
   const tierLabel = isProbingEnrollment
     ? 'Checking Gates...'
-    : isGoogleInternal
-      ? 'Google Internal'
-      : isTrustedTester
-        ? 'Trusted Tester'
-        : 'Customer Tier';
+    : isGeminiAgentSaas
+      ? 'GA SaaS'
+      : isGoogleInternal
+        ? 'Google Internal'
+        : isTrustedTester
+          ? 'Trusted Tester'
+          : 'Customer Tier';
 
   const tierBadgeClasses = isProbingEnrollment
     ? 'bg-gray-800 text-gray-400 border-gray-700'
-    : isGoogleInternal
-      ? 'bg-purple-900/40 text-purple-300 border-purple-700/70 hover:bg-purple-900/60'
-      : isTrustedTester
-        ? 'bg-blue-900/40 text-blue-300 border-blue-700/70 hover:bg-blue-900/60'
-        : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700';
+    : isGeminiAgentSaas
+      ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/70 hover:bg-emerald-900/60'
+      : isGoogleInternal
+        ? 'bg-purple-900/40 text-purple-300 border-purple-700/70 hover:bg-purple-900/60'
+        : isTrustedTester
+          ? 'bg-blue-900/40 text-blue-300 border-blue-700/70 hover:bg-blue-900/60'
+          : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700';
 
   return (
     <div className="relative flex items-center gap-2 min-w-0" ref={popoverRef}>
@@ -183,7 +187,7 @@ const HeaderProjectInput: React.FC<HeaderProjectInputProps> = ({ projectId, proj
           title="View Project Visibility & Allowlist Feature Gates"
           className={`hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${tierBadgeClasses}`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${isGoogleInternal ? 'bg-purple-400' : isTrustedTester ? 'bg-blue-400' : 'bg-gray-400'}`} />
+          <span className={`w-1.5 h-1.5 rounded-full ${isGeminiAgentSaas ? 'bg-emerald-400' : isGoogleInternal ? 'bg-purple-400' : isTrustedTester ? 'bg-blue-400' : 'bg-gray-400'}`} />
           <span>{tierLabel}</span>
         </button>
       )}

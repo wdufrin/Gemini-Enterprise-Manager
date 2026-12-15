@@ -42,6 +42,12 @@ export interface ModelArmorSectionProps {
   showAgentReasoningControl?: boolean;
   agentReasoningHidden?: boolean;
   onAgentReasoningHiddenChange?: (hidden: boolean) => void;
+  onUpdateTemplateEnforcement?: (
+    template: any,
+    nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY',
+  ) => Promise<void>;
+  isUpdatingTemplateEnforcement?: boolean;
+  templateEnforcementMessage?: { type: 'success' | 'error'; text: string } | null;
 }
 
 export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
@@ -64,11 +70,44 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
   showAgentReasoningControl = false,
   agentReasoningHidden = false,
   onAgentReasoningHiddenChange,
+  onUpdateTemplateEnforcement,
+  isUpdatingTemplateEnforcement = false,
+  templateEnforcementMessage = null,
 }) => {
   const [newPhrase, setNewPhrase] = useState('');
   const [newMatchType, setNewMatchType] = useState<BannedPhraseMatchType>('SIMPLE_STRING_MATCH');
   const [newIgnoreDiacritics, setNewIgnoreDiacritics] = useState(false);
   const [bannedPhraseError, setBannedPhraseError] = useState<string | null>(null);
+
+  const getTemplateSuffix = (name?: string) =>
+    (name || '').match(/locations\/[^/]+\/templates\/[^/]+$/)?.[0] || name || '';
+
+  const findTemplateByNameOrSuffix = (name: string) => {
+    if (!name) return undefined;
+    const suffix = getTemplateSuffix(name);
+    return templates.find((t) => t.name === name || getTemplateSuffix(t.name) === suffix);
+  };
+
+  const resolvedInputValue = findTemplateByNameOrSuffix(selectedInputTemplate)?.name || selectedInputTemplate;
+  const resolvedOutputValue = findTemplateByNameOrSuffix(selectedOutputTemplate)?.name || selectedOutputTemplate;
+
+  const selectedTemplateObjects = Array.from(
+    new Map(
+      [selectedInputTemplate, selectedOutputTemplate]
+        .filter(Boolean)
+        .map((name) => {
+          const found = findTemplateByNameOrSuffix(name);
+          return found ? [found.name, found] : null;
+        })
+        .filter((entry): entry is [string, any] => Boolean(entry)),
+    ).values(),
+  );
+  const inspectOnlyTemplates = selectedTemplateObjects.filter(
+    (t) => t.templateMetadata?.enforcementType === 'INSPECT_ONLY',
+  );
+  const blockingTemplates = selectedTemplateObjects.filter(
+    (t) => t.templateMetadata?.enforcementType !== 'INSPECT_ONLY',
+  );
 
   const handleAddClick = () => {
     const added = onAddBannedPhrase(newPhrase, newMatchType, newIgnoreDiacritics);
@@ -128,16 +167,21 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
             </label>
             <select
               id="armorInputTemplate"
-              value={selectedInputTemplate}
+              value={resolvedInputValue}
               onChange={handleInputTemplateChange}
               className="w-full bg-gray-700 border-gray-600 rounded-md shadow-sm text-xs text-white py-2 focus:ring-blue-500 animate-fade-in"
             >
               <option value="">-- No prompt filtering --</option>
+              {resolvedInputValue && !findTemplateByNameOrSuffix(resolvedInputValue) && (
+                <option value={resolvedInputValue}>{resolvedInputValue.split('/').pop()} (attached)</option>
+              )}
               {templates.map(t => {
                 const tId = t.name.split('/').pop();
                 const loc = t.name.split('/')[3];
+                const modeLabel =
+                  t.templateMetadata?.enforcementType === 'INSPECT_ONLY' ? 'INSPECT ONLY' : 'BLOCKING';
                 return (
-                  <option key={t.name} value={t.name}>{tId} ({loc})</option>
+                  <option key={t.name} value={t.name}>{tId} ({loc}) — {modeLabel}</option>
                 );
               })}
             </select>
@@ -149,16 +193,21 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
             </label>
             <select
               id="armorOutputTemplate"
-              value={selectedOutputTemplate}
+              value={resolvedOutputValue}
               onChange={handleOutputTemplateChange}
               className="w-full bg-gray-700 border-gray-600 rounded-md shadow-sm text-xs text-white py-2 focus:ring-blue-500 animate-fade-in"
             >
               <option value="">-- No response filtering --</option>
+              {resolvedOutputValue && !findTemplateByNameOrSuffix(resolvedOutputValue) && (
+                <option value={resolvedOutputValue}>{resolvedOutputValue.split('/').pop()} (attached)</option>
+              )}
               {templates.map(t => {
                 const tId = t.name.split('/').pop();
                 const loc = t.name.split('/')[3];
+                const modeLabel =
+                  t.templateMetadata?.enforcementType === 'INSPECT_ONLY' ? 'INSPECT ONLY' : 'BLOCKING';
                 return (
-                  <option key={t.name} value={t.name}>{tId} ({loc})</option>
+                  <option key={t.name} value={t.name}>{tId} ({loc}) — {modeLabel}</option>
                 );
               })}
             </select>
@@ -180,6 +229,82 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
             </select>
           </div>
         </div>
+
+        {/* Live Template Enforcement Status & 1-Click Inspect & Block Toggle */}
+        {templateEnforcementMessage && (
+          <div
+            className={`rounded-md p-3 text-xs border ${
+              templateEnforcementMessage.type === 'success'
+                ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                : 'bg-red-950/40 border-red-800/60 text-red-200'
+            }`}
+          >
+            {templateEnforcementMessage.text}
+          </div>
+        )}
+
+        {inspectOnlyTemplates.length > 0 && (
+          <div
+            data-testid="model-armor-inspect-only-warning"
+            className="bg-amber-950/40 border border-amber-600/70 rounded-md p-3.5 text-xs text-amber-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="font-bold text-amber-300">
+                Blocking is NOT active — selected template is set to INSPECT_ONLY
+              </div>
+              <p className="text-amber-200/90">
+                {inspectOnlyTemplates.map((t) => t.name.split('/').pop()).join(', ')} currently logs violations
+                without blocking them (even when Failure Mode is <code className="text-amber-100">FAIL_CLOSED</code>).
+              </p>
+            </div>
+            {onUpdateTemplateEnforcement && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                {inspectOnlyTemplates.map((tpl) => {
+                  const tplId = tpl.name.split('/').pop();
+                  return (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      disabled={isUpdatingTemplateEnforcement}
+                      onClick={() => onUpdateTemplateEnforcement(tpl, 'INSPECT_AND_BLOCK')}
+                      className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold border border-emerald-400/60 shadow-sm transition-colors disabled:opacity-50"
+                    >
+                      {isUpdatingTemplateEnforcement
+                        ? 'Enabling Blocking...'
+                        : `Enable Inspect & Block${inspectOnlyTemplates.length > 1 ? ` (${tplId})` : ''}`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {inspectOnlyTemplates.length === 0 && blockingTemplates.length > 0 && (
+          <div
+            data-testid="model-armor-blocking-active-badge"
+            className="bg-emerald-950/30 border border-emerald-700/60 rounded-md px-3.5 py-2.5 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <span>
+                <strong>Enforcement Active:</strong>{' '}
+                {blockingTemplates.map((t) => t.name.split('/').pop()).join(', ')} is configured for{' '}
+                <code className="text-emerald-100 font-semibold">INSPECT_AND_BLOCK</code>.
+              </span>
+            </div>
+            {onUpdateTemplateEnforcement && (
+              <button
+                type="button"
+                disabled={isUpdatingTemplateEnforcement}
+                onClick={() => onUpdateTemplateEnforcement(blockingTemplates[0], 'INSPECT_ONLY')}
+                className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2 disabled:opacity-50"
+              >
+                Switch to Inspect Only
+              </button>
+            )}
+          </div>
+        )}
 
         {armorEnabled && failureMode === 'FAIL_CLOSED' && (
           <div className="bg-gray-900/40 border border-gray-700 rounded-md p-3 text-xs text-gray-300 flex gap-2">

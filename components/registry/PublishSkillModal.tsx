@@ -15,7 +15,7 @@
  */
 
 import React, { useState, useRef } from 'react';
-import { Config, RegistrySkill, SkillScanningPolicy } from '../../types';
+import { Config, RegistrySkill, SkillScanningPolicy, UserProfile } from '../../types';
 import * as api from '../../services/apiService';
 import { useToast } from '../../context/ToastContext';
 import { useModalA11y } from '../../hooks/useModalA11y';
@@ -26,6 +26,7 @@ interface PublishSkillModalProps {
   onClose: () => void;
   config: Config;
   onSkillPublished: () => void;
+  userProfile?: UserProfile | null;
 }
 
 const MAX_SINGLE_FILE_SCAN_BYTES = 1024 * 1024; // 1 MB per-file scan limit
@@ -97,17 +98,30 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
   onClose,
   config,
   onSkillPublished,
+  userProfile,
 }) => {
+  const defaultDomainPrincipal = userProfile?.email?.includes('@')
+    ? `domain:${userProfile.email.split('@')[1]}`
+    : '';
   const containerRef = useRef<HTMLDivElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const [skillId, setSkillId] = useState('company-brand-voice');
   const [displayName, setDisplayName] = useState('Company Brand Voice');
   const [description, setDescription] = useState(TEMPLATES.brandVoice.description);
-  const [sourceMode, setSourceMode] = useState<'INLINE_MARKDOWN' | 'GCS_URI'>('INLINE_MARKDOWN');
+  const [sourceMode, setSourceMode] = useState<'INLINE_MARKDOWN' | 'LOCAL_ZIP' | 'GCS_URI'>('INLINE_MARKDOWN');
   const [instruction, setInstruction] = useState(TEMPLATES.brandVoice.instruction);
   const [gcsUri, setGcsUri] = useState('');
+  const [localZipFileName, setLocalZipFileName] = useState('');
+  const [localZipSizeBytes, setLocalZipSizeBytes] = useState(0);
+  const [localZipBase64, setLocalZipBase64] = useState('');
+  const [localZipEntries, setLocalZipEntries] = useState<string[]>([]);
+  const [localZipHasSkillMd, setLocalZipHasSkillMd] = useState(false);
+  const [isDraggingZip, setIsDraggingZip] = useState(false);
   const [scanningPolicy, setScanningPolicy] = useState<SkillScanningPolicy>('ENABLED_BLOCKING');
   const [targetState, setTargetState] = useState<'TARGET_STATE_ACTIVE' | 'TARGET_STATE_DRAFT'>('TARGET_STATE_ACTIVE');
+  const [shareOnPublish, setShareOnPublish] = useState(false);
+  const [sharePrincipal, setSharePrincipal] = useState(defaultDomainPrincipal);
   const [selectedTemplate, setSelectedTemplate] = useState('brandVoice');
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +156,68 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
     }
   };
 
+  const handleZipFileSelected = async (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      setError('Please select a valid .zip skill package.');
+      return;
+    }
+    setError(null);
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const entries = Object.values(zip.files)
+        .filter((f) => !f.dir)
+        .map((f) => f.name)
+        .sort();
+
+      const skillMdEntry =
+        zip.file('SKILL.md') ||
+        Object.values(zip.files).find((f) => !f.dir && /(?:^|\/)SKILL\.md$/i.test(f.name));
+
+      // Auto-fill metadata from SKILL.md YAML frontmatter when available
+      if (skillMdEntry) {
+        const mdText = await skillMdEntry.async('text');
+        const fmMatch = mdText.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
+        if (fmMatch) {
+          const fm = fmMatch[1];
+          const nameMatch = fm.match(/^name:\s*["']?([^\r\n"']+)["']?/m);
+          const descMatch = fm.match(/^description:\s*["']?([^\r\n"']+)["']?/m);
+          if (nameMatch?.[1]) {
+            const parsedName = nameMatch[1].trim();
+            setSkillId(parsedName);
+            setDisplayName(parsedName.replace(/[-_]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()));
+          }
+          if (descMatch?.[1]) {
+            setDescription(descMatch[1].trim());
+          }
+        }
+      }
+
+      // Convert raw uploaded ZIP bytes to base64
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+      const b64 = btoa(binary);
+
+      setLocalZipFileName(file.name);
+      setLocalZipSizeBytes(file.size);
+      setLocalZipBase64(b64);
+      setLocalZipEntries(entries);
+      setLocalZipHasSkillMd(Boolean(skillMdEntry));
+      setSelectedTemplate('');
+    } catch (zipErr: unknown) {
+      setError(
+        `Could not read ZIP archive "${file.name}": ${
+          zipErr instanceof Error ? zipErr.message : String(zipErr)
+        }`,
+      );
+    }
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!skillId.trim()) {
@@ -167,7 +243,21 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
     }
 
     let initialRevision: RegistrySkill['initialRevision'];
-    if (sourceMode === 'GCS_URI') {
+    if (sourceMode === 'LOCAL_ZIP') {
+      if (!localZipBase64) {
+        setError('Please upload a local .zip skill package first.');
+        return;
+      }
+      if (!localZipHasSkillMd) {
+        setError('The uploaded ZIP package must contain a SKILL.md file.');
+        return;
+      }
+      initialRevision = {
+        archiveUploadSource: {
+          archiveContent: localZipBase64,
+        },
+      };
+    } else if (sourceMode === 'GCS_URI') {
       const trimmedUri = gcsUri.trim();
       if (!trimmedUri.startsWith('gs://') || !trimmedUri.toLowerCase().endsWith('.zip')) {
         setError('Cloud Storage Archive URI must start with gs:// and point to a .zip bundle (e.g. gs://my-bucket/skills/brand-voice.zip).');
@@ -223,6 +313,24 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
         createdSkill?.name && createdSkill.name.includes('/skills/')
           ? createdSkill.name
           : `projects/${config.projectId}/locations/${config.appLocation || 'global'}/skills/private-${sanitizedId}`;
+
+      if (shareOnPublish && sharePrincipal.trim() && typeof api.shareSkillWithPrincipal === 'function') {
+        try {
+          await api.shareSkillWithPrincipal(
+            skillResourceName,
+            sharePrincipal.trim(),
+            'roles/agentregistry.viewer',
+            config,
+          );
+          toast.success(`Shared "${displayName.trim()}" with ${sharePrincipal.trim()} (Agent Registry Viewer).`);
+        } catch (shareErr: unknown) {
+          toast.error(
+            `Skill published, but IAM sharing with ${sharePrincipal.trim()} failed: ${
+              shareErr instanceof Error ? shareErr.message : String(shareErr)
+            }`,
+          );
+        }
+      }
 
       // In Agent Registry v1 GA:
       // - If targetState is TARGET_STATE_ACTIVE and scanningConfig.policy is ENABLED_BLOCKING,
@@ -464,6 +572,18 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="publish-skill-local-zip-tab"
+                  onClick={() => setSourceMode('LOCAL_ZIP')}
+                  className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                    sourceMode === 'LOCAL_ZIP'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-gray-400 hover:text-gray-200'
+                  }`}
+                >
+                  📦 Upload Local ZIP
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSourceMode('GCS_URI')}
                   className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
                     sourceMode === 'GCS_URI'
@@ -490,6 +610,74 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
                   className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-xs font-mono text-gray-200 focus:outline-none focus:border-blue-500 leading-relaxed"
                   required
                 />
+              </div>
+            ) : sourceMode === 'LOCAL_ZIP' ? (
+              <div className="space-y-3">
+                <input
+                  ref={zipInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  data-testid="publish-skill-zip-file-input"
+                  onChange={(e) => void handleZipFileSelected(e.target.files?.[0])}
+                  className="hidden"
+                />
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingZip(true);
+                  }}
+                  onDragLeave={() => setIsDraggingZip(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingZip(false);
+                    void handleZipFileSelected(e.dataTransfer.files?.[0]);
+                  }}
+                  onClick={() => zipInputRef.current?.click()}
+                  className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+                    isDraggingZip
+                      ? 'border-blue-400 bg-blue-950/30'
+                      : 'border-gray-700 bg-gray-900/60 hover:border-blue-500/70 hover:bg-gray-900'
+                  }`}
+                >
+                  <div className="text-sm font-semibold text-gray-200">
+                    {localZipFileName ? `📦 ${localZipFileName}` : 'Drop a packaged skill .zip here, or click to browse'}
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Uploads directly via <code className="font-mono text-blue-300">archiveUploadSource</code> (no Cloud Storage bucket required). Supports{' '}
+                    <code className="font-mono">SKILL.md</code>, <code className="font-mono">scripts/</code>, <code className="font-mono">references/</code>, and <code className="font-mono">assets/</code>.
+                  </p>
+                  {localZipFileName && (
+                    <div className="mt-2 inline-flex items-center gap-2 text-[11px] font-mono text-emerald-300 bg-emerald-950/40 border border-emerald-800/60 px-2.5 py-1 rounded">
+                      <span>{(localZipSizeBytes / 1024).toFixed(1)} KB</span>
+                      <span>·</span>
+                      <span>{localZipEntries.length} file{localZipEntries.length === 1 ? '' : 's'}</span>
+                      <span>·</span>
+                      <span className={localZipHasSkillMd ? 'text-emerald-300' : 'text-red-300'}>
+                        {localZipHasSkillMd ? '✓ SKILL.md found' : '✗ Missing SKILL.md'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {localZipEntries.length > 0 && (
+                  <div className="p-3 rounded-lg bg-gray-900/80 border border-gray-800 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                      Included Package Files ({localZipEntries.length})
+                    </div>
+                    <div className="max-h-28 overflow-y-auto space-y-0.5 font-mono text-[11px] text-gray-300">
+                      {localZipEntries.slice(0, 30).map((entry) => (
+                        <div key={entry} className="truncate">
+                          {entry}
+                        </div>
+                      ))}
+                      {localZipEntries.length > 30 && (
+                        <div className="text-gray-500 italic">
+                          + {localZipEntries.length - 30} more files...
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div>
@@ -569,6 +757,42 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
               <option value="TARGET_STATE_ACTIVE">🟢 Active (Live in Gallery)</option>
               <option value="TARGET_STATE_DRAFT">🟡 Draft (Staging Only)</option>
             </select>
+          </div>
+
+          {/* Push / Share with All Users (Agent Registry Resource IAM) */}
+          <div className="p-3.5 bg-gray-900/60 rounded-lg border border-blue-700/40 space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="publish-skill-share-checkbox"
+                checked={shareOnPublish}
+                onChange={(e) => setShareOnPublish(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-800 text-blue-500 focus:ring-blue-500"
+              />
+              <div>
+                <span className="text-xs font-semibold text-gray-100 block">
+                  Push / Share Skill with All Organization Users (Agent Registry IAM)
+                </span>
+                <span className="text-[11px] text-gray-400">
+                  Grants <code className="font-mono text-blue-300">roles/agentregistry.viewer</code> on this skill so all users in your domain or group can discover and use it in Gemini Agent SaaS.
+                </span>
+              </div>
+            </label>
+            {shareOnPublish && (
+              <div className="pl-6">
+                <label htmlFor="publish-skill-share-principal" className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  Target Principal
+                </label>
+                <input
+                  id="publish-skill-share-principal"
+                  type="text"
+                  value={sharePrincipal}
+                  onChange={(e) => setSharePrincipal(e.target.value)}
+                  placeholder="domain:yourcompany.com or group:all-staff@yourcompany.com"
+                  className="w-full px-3 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
           </div>
         </form>
 

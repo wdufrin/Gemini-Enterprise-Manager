@@ -212,6 +212,9 @@ const AssistantDetailsForm: React.FC<AssistantDetailsFormProps> = ({ assistant, 
           showAgentReasoningControl={form.isGoogleInternal || form.isTrustedTester}
           agentReasoningHidden={form.agentReasoningHidden}
           onAgentReasoningHiddenChange={form.handleAgentReasoningHiddenChange}
+          onUpdateTemplateEnforcement={form.handleUpdateTemplateEnforcement}
+          isUpdatingTemplateEnforcement={form.isUpdatingTemplateEnforcement}
+          templateEnforcementMessage={form.templateEnforcementMessage}
         />
 
         {/* Feature Management & Advanced Config */}
@@ -229,23 +232,34 @@ const AssistantDetailsForm: React.FC<AssistantDetailsFormProps> = ({ assistant, 
         />
 
         {/* App-level IAM Permissions */}
-        <CollapsibleSection title="App-level IAM Permissions">
-          <AssistantIamSection
-            isLoadingIam={form.isLoadingIam}
-            iamError={form.iamError}
-            iamPolicy={form.iamPolicy}
-            memberType={form.memberType}
-            setMemberType={form.setMemberType}
-            appRole={form.appRole}
-            setAppRole={form.setAppRole}
-            projectId={config.projectId}
-            newMember={form.newMember}
-            setNewMember={form.setNewMember}
-            handleAddIamMember={form.handleAddIamMember}
-            handleRemoveIamMember={form.handleRemoveIamMember}
-            dataStoreAccessControlEnabled={form.dataStoreAccessControlEnabled}
-          />
-        </CollapsibleSection>
+        {form.isGeminiAgentSaas ? (
+          <div
+            data-testid="ga-saas-iam-notice"
+            className="rounded-lg border border-gray-700/70 bg-gray-900/40 p-4 text-xs text-gray-400"
+          >
+            <span className="font-semibold text-gray-200">App-level IAM Permissions (Managed by GA SaaS):</span>{' '}
+            Project-level GCP IAM is restricted on Google Hosted Projects (GHP). Manage user access and seat assignments
+            in the <strong>Licenses</strong> tab or Gemini Admin Console.
+          </div>
+        ) : (
+          <CollapsibleSection title="App-level IAM Permissions">
+            <AssistantIamSection
+              isLoadingIam={form.isLoadingIam}
+              iamError={form.iamError}
+              iamPolicy={form.iamPolicy}
+              memberType={form.memberType}
+              setMemberType={form.setMemberType}
+              appRole={form.appRole}
+              setAppRole={form.setAppRole}
+              projectId={config.projectId}
+              newMember={form.newMember}
+              setNewMember={form.setNewMember}
+              handleAddIamMember={form.handleAddIamMember}
+              handleRemoveIamMember={form.handleRemoveIamMember}
+              dataStoreAccessControlEnabled={form.dataStoreAccessControlEnabled}
+            />
+          </CollapsibleSection>
+        )}
 
         {/* Attached Vertex AI Agent Configs */}
         <AgentConfigsSection

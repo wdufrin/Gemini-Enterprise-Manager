@@ -37,6 +37,8 @@ export interface PolicyGeneratorProps {
   engines: EngineArmorState[];
   /** Re-runs the live scan so the user can see the result of an attach. */
   onRefresh: () => void;
+  /** True when the active project is a Gemini Agent SaaS (GHP) instance. */
+  isGeminiAgentSaas?: boolean;
 }
 
 export interface ExclusionRuleDraft {
@@ -56,9 +58,15 @@ export const STANDALONE_TEMPLATE_LOCATIONS = [
   'europe-west1',
 ] as const;
 
-export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, engines, onRefresh }) => {
+export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({
+  projectId,
+  engines,
+  onRefresh,
+  isGeminiAgentSaas = false,
+}) => {
   const [policyName, setPolicyName] = useState('my-safety-policy-input');
-  const [standaloneLocation, setStandaloneLocation] = useState<string>('global');
+  const [standaloneLocation, setStandaloneLocation] = useState<string>(isGeminiAgentSaas ? 'us' : 'global');
+  const [enforcementType, setEnforcementType] = useState<'INSPECT_AND_BLOCK' | 'INSPECT_ONLY'>('INSPECT_AND_BLOCK');
   const [config, setConfig] = useState({
     pii: true,
     hateSpeech: 'HIGH',
@@ -71,9 +79,9 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
     csamConfidence: 'HIGH' as 'HIGH' | 'MEDIUM_AND_ABOVE' | 'LOW_AND_ABOVE',
   });
   const [exclusionRules, setExclusionRules] = useState<ExclusionRuleDraft[]>([]);
-  const [logSanitizeOperations, setLogSanitizeOperations] = useState(false);
+  const [logSanitizeOperations, setLogSanitizeOperations] = useState(true);
   const [selectedEngineIndex, setSelectedEngineIndex] = useState(-1);
-  const [policyType, setPolicyType] = useState<'input' | 'output' | 'both'>('input');
+  const [policyType, setPolicyType] = useState<'input' | 'output' | 'both'>(isGeminiAgentSaas ? 'both' : 'input');
   const [failureMode, setFailureMode] = useState(DEFAULT_FAILURE_MODE);
   const [copySuccess, setCopySuccess] = useState('');
   const [copyAttachSuccess, setCopyAttachSuccess] = useState('');
@@ -221,7 +229,7 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
     if (config.sexuallyExplicit !== 'OFF')
       raiFilters.push({ filterType: 'SEXUALLY_EXPLICIT', confidenceLevel: config.sexuallyExplicit });
     if (config.dangerousContent !== 'OFF')
-      raiFilters.push({ filterType: 'DANGEROUS_CONTENT', confidenceLevel: config.dangerousContent });
+      raiFilters.push({ filterType: 'DANGEROUS', confidenceLevel: config.dangerousContent });
 
     const ruleSetsByFilter: Record<string, Array<{ exclusionRule: Record<string, unknown> }>> = {};
     for (const draft of exclusionRules) {
@@ -286,7 +294,7 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
 
     const templateMetadata: Record<string, unknown> = {
       ignorePartialInvocationFailures: false,
-      enforcementType: 'INSPECT_AND_BLOCK',
+      enforcementType,
       dataResidencyCompliant: true,
     };
     if (logSanitizeOperations || ruleSets.length > 0) {
@@ -297,10 +305,10 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
       filterConfig,
       templateMetadata,
     };
-  }, [config, exclusionRules, logSanitizeOperations]);
+  }, [config, exclusionRules, logSanitizeOperations, enforcementType]);
 
   const selectedEngine = selectedEngineIndex >= 0 ? engines[selectedEngineIndex] ?? null : null;
-  const templateLocation = selectedEngine?.location || standaloneLocation;
+  const templateLocation = standaloneLocation;
   const templateResourceName = `projects/${projectId}/locations/${templateLocation}/templates/${policyName}`;
   const modelArmorHost =
     templateLocation === 'global'
@@ -525,7 +533,28 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
                   id="ma-target-app"
                   aria-label="Target App to Attach To"
                   value={selectedEngineIndex}
-                  onChange={(e) => setSelectedEngineIndex(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextIdx = Number(e.target.value);
+                    setSelectedEngineIndex(nextIdx);
+                    const eng = nextIdx >= 0 ? engines[nextIdx] : null;
+                    if (eng) {
+                      const armorCfg = eng.assistants?.[0]?.customerPolicy?.modelArmorConfig as
+                        | Record<string, unknown>
+                        | undefined;
+                      const existingTpl = armorCfg?.userPromptTemplate || armorCfg?.responseTemplate;
+                      const matchLoc =
+                        typeof existingTpl === 'string'
+                          ? existingTpl.match(/\/locations\/([^/]+)\/templates\//)?.[1]
+                          : null;
+                      if (matchLoc) {
+                        setStandaloneLocation(matchLoc);
+                      } else if (eng.engineId === 'global-gemini-enterprise' || isGeminiAgentSaas) {
+                        setStandaloneLocation('us');
+                      } else if (eng.location) {
+                        setStandaloneLocation(eng.location);
+                      }
+                    }
+                  }}
                   className="w-full bg-gray-900 border border-gray-600 rounded-md px-3 py-2 text-white text-sm focus:ring-blue-500"
                 >
                   <option value={-1}>-- Create template only, do not attach --</option>
@@ -538,26 +567,55 @@ export const PolicyGenerator: React.FC<PolicyGeneratorProps> = ({ projectId, eng
               </div>
             )}
 
-            {selectedEngineIndex === -1 && (
-              <div>
-                <label htmlFor="ma-template-location" className="block text-sm font-medium text-gray-300 mb-2">
-                  Template Location
-                </label>
-                <select
-                  id="ma-template-location"
-                  aria-label="Template Location"
-                  value={standaloneLocation}
-                  onChange={(e) => setStandaloneLocation(e.target.value)}
-                  className="w-full bg-gray-900 border border-gray-600 rounded-md px-3 py-2 text-white text-sm focus:ring-blue-500"
-                >
-                  {STANDALONE_TEMPLATE_LOCATIONS.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div>
+              <label htmlFor="ma-template-location" className="block text-sm font-medium text-gray-300 mb-2">
+                Template Location
+              </label>
+              <select
+                id="ma-template-location"
+                aria-label="Template Location"
+                value={standaloneLocation}
+                onChange={(e) => setStandaloneLocation(e.target.value)}
+                className="w-full bg-gray-900 border border-gray-600 rounded-md px-3 py-2 text-white text-sm focus:ring-blue-500"
+              >
+                {STANDALONE_TEMPLATE_LOCATIONS.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+              {selectedEngine?.engineId === 'global-gemini-enterprise' && (
+                <p className="text-[11px] text-emerald-300/90 mt-1">
+                  Gemini Agent SaaS (<code className="text-emerald-200">global-gemini-enterprise</code>) evaluates{' '}
+                  <code className="text-emerald-200">us</code> templates for all users.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="ma-enforcement-type" className="block text-sm font-medium text-gray-300 mb-2">
+                Enforcement Mode
+              </label>
+              <select
+                id="ma-enforcement-type"
+                aria-label="Enforcement Mode"
+                value={enforcementType}
+                onChange={(e) => setEnforcementType(e.target.value as 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY')}
+                className="w-full bg-gray-900 border border-gray-600 rounded-md px-3 py-2 text-white text-sm focus:ring-blue-500"
+              >
+                <option value="INSPECT_AND_BLOCK">Inspect &amp; Block (Enforce Blocking)</option>
+                <option value="INSPECT_ONLY">Inspect Only (Log Only, Do Not Block)</option>
+              </select>
+              <label className="mt-2 flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={logSanitizeOperations}
+                  onChange={(e) => setLogSanitizeOperations(e.target.checked)}
+                  className="rounded bg-gray-900 border-gray-600 text-blue-600 focus:ring-blue-500"
+                />
+                Log sanitize operations to Cloud Logging
+              </label>
+            </div>
 
             {selectedEngineIndex >= 0 && (
               <div className="md:col-span-2">

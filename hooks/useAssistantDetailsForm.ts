@@ -82,6 +82,7 @@ export function useAssistantDetailsForm(
   const {
     isGoogleInternal: ctxGoogleInternal,
     isTrustedTester: ctxTrustedTester,
+    isGeminiAgentSaas: ctxGeminiAgentSaas,
   } = useProjectEnrollment();
   const cachedEnrollment = config.projectId
     ? getCachedProjectEnrollment(config.projectId)
@@ -91,6 +92,9 @@ export function useAssistantDetailsForm(
   );
   const isTrustedTester = Boolean(
     ctxTrustedTester || cachedEnrollment?.trustedTester,
+  );
+  const isGeminiAgentSaas = Boolean(
+    ctxGeminiAgentSaas || cachedEnrollment?.geminiAgentSaas,
   );
 
   const [formData, setFormData] = useState<AssistantFormData>({
@@ -135,6 +139,11 @@ export function useAssistantDetailsForm(
   // Model Armor & Customer Policy structured state variables
   const [templates, setTemplates] = useState<ModelArmorTemplate[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
+  const [isUpdatingTemplateEnforcement, setIsUpdatingTemplateEnforcement] = useState(false);
+  const [templateEnforcementMessage, setTemplateEnforcementMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [selectedInputTemplate, setSelectedInputTemplate] = useState('');
   const [selectedOutputTemplate, setSelectedOutputTemplate] = useState('');
   const [failureMode, setFailureMode] = useState('FAIL_CLOSED');
@@ -162,6 +171,51 @@ export function useAssistantDetailsForm(
     };
     loadTemplates();
   }, [config.projectId]);
+
+  const handleUpdateTemplateEnforcement = async (
+    template: ModelArmorTemplate,
+    nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY',
+  ) => {
+    if (!config.projectId || !template?.name) return;
+    setIsUpdatingTemplateEnforcement(true);
+    setTemplateEnforcementMessage(null);
+    try {
+      const updated = await api.updateModelArmorTemplateEnforcement(
+        config.projectId,
+        template,
+        nextEnforcement,
+        { enableLogSanitizeOperations: true },
+      );
+      setTemplates((prev) =>
+        prev.map((t) =>
+          t.name === template.name
+            ? {
+                ...t,
+                ...updated,
+                templateMetadata: {
+                  ...t.templateMetadata,
+                  ...updated?.templateMetadata,
+                  enforcementType: nextEnforcement,
+                  logSanitizeOperations: true,
+                },
+              }
+            : t,
+        ),
+      );
+      const tplId = template.name.split('/').pop();
+      setTemplateEnforcementMessage({
+        type: 'success',
+        text: `Updated ${tplId} to ${nextEnforcement} (Cloud Logging enabled).`,
+      });
+    } catch (err: unknown) {
+      setTemplateEnforcementMessage({
+        type: 'error',
+        text: toErrorMessage(err, 'Failed to update Model Armor template enforcement mode.'),
+      });
+    } finally {
+      setIsUpdatingTemplateEnforcement(false);
+    }
+  };
 
   useEffect(() => {
     const policyObj = (assistant.customerPolicy ? { ...assistant.customerPolicy } : {}) as Record<string, unknown>;
@@ -958,8 +1012,12 @@ export function useAssistantDetailsForm(
     success,
     isGoogleInternal,
     isTrustedTester,
+    isGeminiAgentSaas,
     templates,
     isLoadingTemplates,
+    isUpdatingTemplateEnforcement,
+    templateEnforcementMessage,
+    handleUpdateTemplateEnforcement,
     selectedInputTemplate,
     selectedOutputTemplate,
     failureMode,

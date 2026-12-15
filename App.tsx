@@ -23,8 +23,9 @@ import ErrorBoundary from './components/ErrorBoundary';
 import Spinner from './components/Spinner';
 import { pageToRoute, routeToPage } from './utils/routeUtils';
 import { Page, ReasoningEngine, UserProfile, ServiceAgentValidation, UserPermissionsValidation, ProjectEnrollmentStatus } from './types';
-import { ProjectEnrollmentProvider } from './context/ProjectEnrollmentContext';
+import { ProjectEnrollmentProvider, useProjectEnrollment } from './context/ProjectEnrollmentContext';
 import { WorkspaceScopeProvider } from './context/WorkspaceScopeContext';
+import SaasAppShell from './components/saas/SaasAppShell';
 import AccessTokenInput from './components/AccessTokenInput';
 import { initGapiClient } from './services/gapiService';
 import * as api from './services/apiService';
@@ -67,6 +68,51 @@ declare global {
     };
   }
 }
+
+const SaasShellGate: React.FC<{
+  projectId: string;
+  projectNumber: string;
+  accessToken: string;
+  userProfile: UserProfile | null;
+  onSetProjectNumber: (projectNumber: string) => void;
+  onSetAccessToken: (token: string) => void;
+  onSignOut: () => void;
+  onNavigateStandardPage: (page: Page, context?: any) => void;
+  children: React.ReactNode;
+}> = ({
+  projectId,
+  projectNumber,
+  accessToken,
+  userProfile,
+  onSetProjectNumber,
+  onSetAccessToken,
+  onSignOut,
+  onNavigateStandardPage,
+  children,
+}) => {
+  const { isGeminiAgentSaas, showAllSidebarTabs, setShowAllSidebarTabs } = useProjectEnrollment();
+
+  if (isGeminiAgentSaas && !showAllSidebarTabs) {
+    return (
+      <SaasAppShell
+        projectId={projectId}
+        projectNumber={projectNumber}
+        accessToken={accessToken}
+        userProfile={userProfile}
+        onSetProjectNumber={onSetProjectNumber}
+        onSetAccessToken={onSetAccessToken}
+        onSignOut={onSignOut}
+        onSwitchToStandardUi={() => setShowAllSidebarTabs(true)}
+        onNavigateStandardPage={(page, ctx) => {
+          setShowAllSidebarTabs(true);
+          onNavigateStandardPage(page, ctx);
+        }}
+      />
+    );
+  }
+
+  return <>{children}</>;
+};
 
 const InnerApp: React.FC = () => {
   const location = useLocation();
@@ -714,6 +760,16 @@ const InnerApp: React.FC = () => {
       initialEnrollment={projectEnrollment}
     >
       <WorkspaceScopeProvider projectKey={projectId || projectNumber}>
+      <SaasShellGate
+        projectId={projectId}
+        projectNumber={projectNumber}
+        accessToken={accessToken}
+        userProfile={userProfile}
+        onSetProjectNumber={handleSetProjectNumber}
+        onSetAccessToken={handleSetAccessToken}
+        onSignOut={handleSignOut}
+        onNavigateStandardPage={handleNavigation}
+      >
       <div className="flex h-screen w-full overflow-hidden bg-[#0b0f19] text-gray-100 font-sans">
         <a
           href="#main-workspace"
@@ -832,6 +888,7 @@ const InnerApp: React.FC = () => {
           </main>
         </div>
       </div>
+      </SaasShellGate>
 
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}

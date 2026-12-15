@@ -59,7 +59,7 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
   projectId = '',
   setProjectNumber: _setProjectNumber,
   accessToken: _accessToken,
-  userProfile: _userProfile,
+  userProfile,
 }) => {
   const { toast } = useToast();
   const {
@@ -720,6 +720,7 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
         onClose={() => setIsPublishModalOpen(false)}
         config={currentConfig}
         onSkillPublished={fetchSkills}
+        userProfile={userProfile}
       />
 
       {/* Export Skills Modal */}
@@ -738,6 +739,7 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
         onClose={() => setInspectingSkill(null)}
         config={currentConfig}
         onSkillUpdated={fetchSkills}
+        userProfile={userProfile}
       />
 
       {/* cURL API Reference Modal */}

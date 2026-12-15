@@ -39,6 +39,10 @@ export const CloneTemplateModal: React.FC<CloneTemplateModalProps> = ({
   const [targetProjectId, setTargetProjectId] = useState(currentProjectId);
   const [targetLocation, setTargetLocation] = useState(sourceLocation);
   const [targetTemplateId, setTargetTemplateId] = useState(`${sourceTemplateId}-clone`);
+  const [enforcementType, setEnforcementType] = useState<'INSPECT_AND_BLOCK' | 'INSPECT_ONLY'>('INSPECT_AND_BLOCK');
+  const [logSanitizeOperations, setLogSanitizeOperations] = useState<boolean>(
+    template.templateMetadata?.logSanitizeOperations ?? true
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,6 +68,8 @@ export const CloneTemplateModal: React.FC<CloneTemplateModalProps> = ({
         filterConfig: template.filterConfig,
         templateMetadata: {
           ...template.templateMetadata,
+          enforcementType,
+          logSanitizeOperations,
           dataResidencyCompliant: template.templateMetadata?.dataResidencyCompliant ?? true,
         },
       };
@@ -175,6 +181,30 @@ export const CloneTemplateModal: React.FC<CloneTemplateModalProps> = ({
                 onChange={(e) => setTargetTemplateId(e.target.value)}
                 className="w-full bg-gray-900 border border-gray-650 rounded px-3 py-2 text-white text-sm focus:ring-blue-500 font-mono"
               />
+            </div>
+            <div className="col-span-2">
+              <label htmlFor="clone-enforcement-type" className="block text-xs font-semibold text-gray-400 mb-1.5">
+                Enforcement Mode
+              </label>
+              <select
+                id="clone-enforcement-type"
+                aria-label="Enforcement Mode"
+                value={enforcementType}
+                onChange={(e) => setEnforcementType(e.target.value as 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY')}
+                className="w-full bg-gray-900 border border-gray-650 rounded px-3 py-2 text-white text-sm focus:ring-blue-500"
+              >
+                <option value="INSPECT_AND_BLOCK">Inspect &amp; Block (Enforce Blocking)</option>
+                <option value="INSPECT_ONLY">Inspect Only (Audit / Dry Run)</option>
+              </select>
+              <label className="mt-2.5 flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={logSanitizeOperations}
+                  onChange={(e) => setLogSanitizeOperations(e.target.checked)}
+                  className="rounded bg-gray-900 border-gray-600 text-blue-600 focus:ring-blue-500"
+                />
+                Enable Cloud Logging for sanitize operations
+              </label>
             </div>
             <div className="col-span-2">
               <p className="text-[10px] text-gray-500 italic mt-0.5 leading-relaxed">

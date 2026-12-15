@@ -56,6 +56,30 @@ describe('Project Enrollment Gate Check & Allowlist Visibility Guards', () => {
     expect(getCachedProjectEnrollment('internal-proj')?.googleInternal).toBe(true);
   });
 
+  it('detects Gemini Agent SaaS (GHP) when global-gemini-enterprise engine with sobi feature is present', async () => {
+    vi.spyOn(core, 'gapiRequest').mockImplementation(async (url: string) => {
+      if (url.endsWith('/engines/global-gemini-enterprise')) {
+        return {
+          name: 'projects/809593899908/locations/global/collections/default_collection/engines/global-gemini-enterprise',
+          features: { sobi: 'FEATURE_STATE_ON', skills: 'FEATURE_STATE_ON' },
+        } as never;
+      }
+      if (url.includes('/services/agentregistry.googleapis.com')) {
+        return { state: 'ENABLED' } as never;
+      }
+      if (url.endsWith('/v1alpha/projects/project-2f5np15b5t35b')) {
+        return { name: 'projects/809593899908' } as never;
+      }
+      throw new Error('403 PERMISSION_DENIED');
+    });
+
+    const status = await probeProjectEnrollment('project-2f5np15b5t35b');
+
+    expect(status.geminiAgentSaas).toBe(true);
+    expect(status.geminiAgentSaasEngineName).toContain('/engines/global-gemini-enterprise');
+    expect(status.categories.some((c) => c.id === 'geminiAgentSaas' && c.enrolled)).toBe(true);
+  });
+
   it('gates all restricted categories to false for an external customer project even when public experienceState is returned', async () => {
     vi.spyOn(core, 'gapiRequest').mockImplementation(async (url: string) => {
       if (url.endsWith('/v1alpha/projects/customer-proj')) {

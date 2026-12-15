@@ -11,6 +11,8 @@ import {
   getRegistryFinding,
   scanSkillMarkdownViaRegistry,
   getEffectiveScanningPolicy,
+  shareSkillWithPrincipal,
+  revokeSkillPrincipal,
 } from './registry';
 import { ensureSkillSharingOnEngine } from './discovery/agents';
 import { Config } from '../../types';
@@ -415,6 +417,61 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
       ),
     ).rejects.toThrow(/Invalid skill revision resource name/);
 
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('shareSkillWithPrincipal merges new domain binding while preserving etag and existing bindings, and revokeSkillPrincipal removes it', async () => {
+    const skillName = 'projects/customer-prod-123/locations/global/skills/private-brand';
+    let storedPolicy: { etag: string; bindings?: Array<{ role: string; members: string[] }> } = {
+      etag: 'etag-v1',
+      bindings: [{ role: 'roles/agentregistry.editor', members: ['user:admin@example.com'] }],
+    };
+
+    const spy = vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method, _proj, _q, body) => {
+      if (url.endsWith(':getIamPolicy') && method === 'GET') {
+        return storedPolicy as never;
+      }
+      if (url.endsWith(':setIamPolicy') && method === 'POST') {
+        const nextPolicy = (body as { policy: typeof storedPolicy }).policy;
+        storedPolicy = { ...nextPolicy, etag: 'etag-v2' };
+        return storedPolicy as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    const afterShare = await shareSkillWithPrincipal(
+      skillName,
+      'domain:example.com',
+      'roles/agentregistry.viewer',
+      mockConfig,
+    );
+    expect(afterShare.bindings).toEqual([
+      { role: 'roles/agentregistry.editor', members: ['user:admin@example.com'] },
+      { role: 'roles/agentregistry.viewer', members: ['domain:example.com'] },
+    ]);
+
+    const afterRevoke = await revokeSkillPrincipal(
+      skillName,
+      'domain:example.com',
+      'roles/agentregistry.viewer',
+      mockConfig,
+    );
+    expect(afterRevoke.bindings).toEqual([
+      { role: 'roles/agentregistry.editor', members: ['user:admin@example.com'] },
+    ]);
+    expect(spy).toHaveBeenCalledTimes(4);
+  });
+
+  it('shareSkillWithPrincipal rejects empty principal without calling the API', async () => {
+    const spy = vi.spyOn(core, 'gapiRequest');
+    await expect(
+      shareSkillWithPrincipal(
+        'projects/customer-prod-123/locations/global/skills/private-brand',
+        '   ',
+        'roles/agentregistry.viewer',
+        mockConfig,
+      ),
+    ).rejects.toThrow(/principal/i);
     expect(spy).not.toHaveBeenCalled();
   });
 });

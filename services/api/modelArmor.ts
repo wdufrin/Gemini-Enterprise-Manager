@@ -222,6 +222,22 @@ export const createModelArmorTemplate = async (
   return gapiRequest<ModelArmorTemplate>(url, "POST", projectId, undefined, payload);
 };
 
+export const deleteModelArmorTemplate = async (
+  projectId: string,
+  templateName: string,
+): Promise<Record<string, unknown>> => {
+  const cleanTemplate = (templateName || "").trim().replace(/^\/+/, "");
+  if (!TEMPLATE_RESOURCE_REGEX.test(cleanTemplate)) {
+    throw new Error(
+      `Invalid Model Armor template resource name: "${templateName}". Expected projects/{project}/locations/{location}/templates/{template}.`,
+    );
+  }
+  const location = extractModelArmorLocation(cleanTemplate);
+  const host = getModelArmorHost(location);
+  const url = `https://${host}/v1/${cleanTemplate}`;
+  return gapiRequest<Record<string, unknown>>(url, "DELETE", projectId);
+};
+
 export const getFloorSetting = async (
   projectId: string,
   location: string = "global",
@@ -428,6 +444,48 @@ export const mergeExclusionRuleIntoSettings = (
   return {
     ruleSets: existingRuleSets,
   };
+};
+
+export const updateModelArmorTemplateEnforcement = async (
+  projectId: string,
+  template: ModelArmorTemplate,
+  enforcementType: "INSPECT_AND_BLOCK" | "INSPECT_ONLY",
+  options?: {
+    enableLogSanitizeOperations?: boolean;
+    enforceDataResidencyCompliance?: boolean;
+  },
+): Promise<ModelArmorTemplate> => {
+  if (!template.name) {
+    throw new Error("Template resource name is required to update enforcement type.");
+  }
+
+  const location = extractModelArmorLocation(template.name);
+  const host = getModelArmorHost(location);
+
+  const updateMaskPaths = ["templateMetadata.enforcementType"];
+  const updatedMetadata: Record<string, unknown> = {
+    ...template.templateMetadata,
+    enforcementType,
+  };
+
+  const shouldEnforceDataResidency = options?.enforceDataResidencyCompliance ?? true;
+  if (shouldEnforceDataResidency) {
+    updateMaskPaths.push("templateMetadata.dataResidencyCompliant");
+    updatedMetadata.dataResidencyCompliant = true;
+  }
+
+  if (options?.enableLogSanitizeOperations !== undefined) {
+    updateMaskPaths.push("templateMetadata.logSanitizeOperations");
+    updatedMetadata.logSanitizeOperations = options.enableLogSanitizeOperations;
+  }
+
+  const payload: ModelArmorTemplate = {
+    templateMetadata: updatedMetadata,
+  };
+
+  const updateMask = updateMaskPaths.join(",");
+  const url = `https://${host}/v1/${template.name}?updateMask=${updateMask}`;
+  return gapiRequest<ModelArmorTemplate>(url, "PATCH", projectId, undefined, payload);
 };
 
 export const updateModelArmorTemplateExclusionRules = async (

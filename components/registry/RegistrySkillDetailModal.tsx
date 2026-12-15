@@ -23,6 +23,8 @@ import {
   SkillScanningPolicy,
   AppEngine,
   Agent,
+  IamPolicy,
+  UserProfile,
 } from '../../types';
 import * as api from '../../services/apiService';
 import { restoreRegistrySkillRevision as restoreRegistrySkillRevisionDirect } from '../../services/api/registry';
@@ -44,6 +46,7 @@ interface RegistrySkillDetailModalProps {
   onClose: () => void;
   config: Config;
   onSkillUpdated: () => void;
+  userProfile?: UserProfile | null;
 }
 
 const resolveEffectivePolicy = (
@@ -86,11 +89,22 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
   onClose,
   config,
   onSkillUpdated,
+  userProfile,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mdFileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState<'overview' | 'revisions' | 'findings' | 'json'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'revisions' | 'findings' | 'access' | 'json'>('overview');
+  const [iamPolicy, setIamPolicy] = useState<IamPolicy | null>(null);
+  const [isLoadingIam, setIsLoadingIam] = useState(false);
+  const [iamError, setIamError] = useState<string | null>(null);
+  const [isUpdatingIam, setIsUpdatingIam] = useState(false);
+  const [newPrincipal, setNewPrincipal] = useState(
+    userProfile?.email?.includes('@') ? `domain:${userProfile.email.split('@')[1]}` : '',
+  );
+  const [newRole, setNewRole] = useState<'roles/agentregistry.viewer' | 'roles/agentregistry.editor'>(
+    'roles/agentregistry.viewer',
+  );
   const [revisions, setRevisions] = useState<RegistrySkillRevision[]>([]);
   const [isLoadingRevisions, setIsLoadingRevisions] = useState(false);
   const [findings, setFindings] = useState<RegistrySkillFinding[]>([]);
@@ -860,6 +874,34 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
           <button
             type="button"
             role="tab"
+            id="reg-tab-access"
+            data-testid="registry-skill-access-tab"
+            aria-selected={activeTab === 'access'}
+            onClick={async () => {
+              setActiveTab('access');
+              if (!skill?.name) return;
+              setIsLoadingIam(true);
+              setIamError(null);
+              try {
+                const policy = await api.getSkillIamPolicy(skill.name, config);
+                setIamPolicy(policy);
+              } catch (err: unknown) {
+                setIamError(toErrorMessage(err, 'Failed to load skill IAM policy.'));
+              } finally {
+                setIsLoadingIam(false);
+              }
+            }}
+            className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors ${
+              activeTab === 'access'
+                ? 'border-blue-500 text-blue-400'
+                : 'border-transparent text-gray-400 hover:text-gray-300'
+            }`}
+          >
+            👥 Share &amp; Push to Users
+          </button>
+          <button
+            type="button"
+            role="tab"
             id="reg-tab-json"
             aria-selected={activeTab === 'json'}
             onClick={() => setActiveTab('json')}
@@ -1358,6 +1400,149 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'access' && (
+            <div role="tabpanel" aria-labelledby="reg-tab-access" className="space-y-4">
+              <div className="p-4 rounded-lg bg-blue-950/30 border border-blue-800/50 space-y-2">
+                <h4 className="text-sm font-bold text-blue-200">
+                  Push Skill to Users (Agent Registry Resource IAM)
+                </h4>
+                <p className="text-xs text-gray-300">
+                  Grant <code className="text-blue-200">roles/agentregistry.viewer</code> to your organization domain (e.g.{' '}
+                  <code className="text-blue-200">domain:example.com</code>) or a Google Group so all users in Gemini Agent SaaS can discover and invoke this skill.
+                </p>
+              </div>
+
+              {iamError && (
+                <div className="p-3 rounded-lg bg-red-950/30 border border-red-800/60 text-xs text-red-300">
+                  {iamError}
+                </div>
+              )}
+
+              <div className="p-4 rounded-lg bg-gray-900/70 border border-gray-700 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="skill-iam-principal" className="block text-xs font-semibold text-gray-300 mb-1">
+                      Principal (domain:, group:, user:, or allAuthenticatedUsers)
+                    </label>
+                    <input
+                      id="skill-iam-principal"
+                      type="text"
+                      value={newPrincipal}
+                      onChange={(e) => setNewPrincipal(e.target.value)}
+                      placeholder="domain:yourcompany.com"
+                      className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="skill-iam-role" className="block text-xs font-semibold text-gray-300 mb-1">
+                      Role
+                    </label>
+                    <select
+                      id="skill-iam-role"
+                      value={newRole}
+                      onChange={(e) =>
+                        setNewRole(e.target.value as 'roles/agentregistry.viewer' | 'roles/agentregistry.editor')
+                      }
+                      className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="roles/agentregistry.viewer">Viewer (Use &amp; Discover)</option>
+                      <option value="roles/agentregistry.editor">Editor (Manage &amp; Update)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isUpdatingIam || !newPrincipal.trim()}
+                    onClick={async () => {
+                      if (!skill?.name || !newPrincipal.trim()) return;
+                      setIsUpdatingIam(true);
+                      setIamError(null);
+                      try {
+                        const updated = await api.shareSkillWithPrincipal(
+                          skill.name,
+                          newPrincipal.trim(),
+                          newRole,
+                          config,
+                        );
+                        setIamPolicy(updated);
+                        toast.success(`Granted ${newRole} to ${newPrincipal.trim()}.`);
+                      } catch (err: unknown) {
+                        setIamError(toErrorMessage(err, 'Failed to update skill IAM policy.'));
+                      } finally {
+                        setIsUpdatingIam(false);
+                      }
+                    }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {isUpdatingIam ? 'Updating Access...' : 'Grant Access / Push Skill'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-lg bg-gray-900/50 border border-gray-700/80 space-y-2">
+                <div className="text-xs font-semibold text-gray-300 uppercase tracking-wider">
+                  Current Resource-Level IAM Bindings
+                </div>
+                {isLoadingIam ? (
+                  <div className="text-xs text-gray-400 py-3">Loading IAM policy...</div>
+                ) : !iamPolicy?.bindings || iamPolicy.bindings.length === 0 ? (
+                  <div className="text-xs text-gray-500 italic py-2">
+                    No resource-level IAM bindings configured yet (only project-level admins/editors have access).
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {iamPolicy.bindings.map((binding) => (
+                      <div
+                        key={binding.role}
+                        className="p-3 rounded bg-gray-800/70 border border-gray-700 space-y-1.5"
+                      >
+                        <div className="text-xs font-mono font-semibold text-blue-300">{binding.role}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(binding.members || []).map((member) => (
+                            <span
+                              key={`${binding.role}-${member}`}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-gray-900 border border-gray-700 text-xs font-mono text-gray-200"
+                            >
+                              {member}
+                              <button
+                                type="button"
+                                disabled={isUpdatingIam}
+                                onClick={async () => {
+                                  if (!skill?.name) return;
+                                  setIsUpdatingIam(true);
+                                  setIamError(null);
+                                  try {
+                                    const updated = await api.revokeSkillPrincipal(
+                                      skill.name,
+                                      member,
+                                      binding.role,
+                                      config,
+                                    );
+                                    setIamPolicy(updated);
+                                    toast.info(`Removed ${member} from ${binding.role}.`);
+                                  } catch (err: unknown) {
+                                    setIamError(toErrorMessage(err, 'Failed to revoke skill access.'));
+                                  } finally {
+                                    setIsUpdatingIam(false);
+                                  }
+                                }}
+                                aria-label={`Remove ${member}`}
+                                className="text-gray-400 hover:text-red-400 font-bold"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

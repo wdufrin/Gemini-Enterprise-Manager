@@ -28,6 +28,11 @@ export interface ActivePoliciesViewerProps {
   error: string | null;
   onRefresh: () => void;
   onClone: (template: any) => void;
+  onToggleEnforcement?: (template: any, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => Promise<void>;
+  onApplyToAllUsers?: (template: any) => Promise<void>;
+  onDelete?: (template: any) => void;
+  hasTargetEngine?: boolean;
+  actionBusyTemplate?: string | null;
 }
 
 export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
@@ -39,6 +44,11 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
   error,
   onRefresh,
   onClone,
+  onToggleEnforcement,
+  onApplyToAllUsers,
+  onDelete,
+  hasTargetEngine = false,
+  actionBusyTemplate = null,
 }) => {
   const [expandedTemplates, setExpandedTemplates] = useState<Record<string, boolean>>({});
 
@@ -118,15 +128,37 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
                   associations[temp.name] ||
                   (templateSuffix ? associations[templateSuffix] : undefined) ||
                   [];
+                const enforcementType = temp.templateMetadata?.enforcementType || 'INSPECT_AND_BLOCK';
+                const isInspectOnly = enforcementType === 'INSPECT_ONLY';
+                const isRowBusy = actionBusyTemplate === temp.name;
 
                 return (
                   <React.Fragment key={temp.name}>
                     <tr className="hover:bg-gray-800/20 transition-colors">
-                      <td className="py-4 pl-3 max-w-[200px] truncate">
+                      <td className="py-4 pl-3 max-w-[220px]">
                         <div className="font-mono font-semibold text-white truncate" title={templateId}>
                           {templateId}
                         </div>
-                        <div className="text-xs text-gray-500 font-mono mt-0.5">{location}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="text-xs text-gray-500 font-mono">{location}</span>
+                          {isInspectOnly ? (
+                            <span
+                              data-testid={`enforcement-badge-${templateId}`}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-900/60 text-amber-200 border border-amber-700/60"
+                              title="INSPECT_ONLY: Violations are logged but NOT blocked"
+                            >
+                              INSPECT ONLY
+                            </span>
+                          ) : (
+                            <span
+                              data-testid={`enforcement-badge-${templateId}`}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-900/60 text-emerald-200 border border-emerald-700/60"
+                              title="INSPECT_AND_BLOCK: Violations are actively blocked"
+                            >
+                              BLOCKING
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-4">
                         <div className="flex flex-wrap gap-1.5">
@@ -258,21 +290,67 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
                         )}
                       </td>
                       <td className="py-4 pr-3 text-right">
-                        <button
-                          onClick={() => onClone(temp)}
-                          className="px-2.5 py-1 bg-gray-700 hover:bg-gray-650 text-xs font-semibold rounded text-white border border-gray-650 flex items-center justify-center gap-1 ml-auto transition-colors"
-                          title="Clone this template to another location or project"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="2"
-                              d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"
-                            />
-                          </svg>
-                          Clone
-                        </button>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {onToggleEnforcement && (
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() =>
+                                onToggleEnforcement(temp, isInspectOnly ? 'INSPECT_AND_BLOCK' : 'INSPECT_ONLY')
+                              }
+                              className={`px-2.5 py-1 text-xs font-semibold rounded border transition-colors disabled:opacity-50 ${
+                                isInspectOnly
+                                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-500'
+                                  : 'bg-amber-900/50 hover:bg-amber-800/60 text-amber-200 border-amber-700/70'
+                              }`}
+                              title={
+                                isInspectOnly
+                                  ? 'Switch this template to INSPECT_AND_BLOCK so matching prompts/responses are blocked'
+                                  : 'Switch this template to INSPECT_ONLY (audit without blocking)'
+                              }
+                            >
+                              {isInspectOnly ? 'Enable Blocking' : 'Set Inspect Only'}
+                            </button>
+                          )}
+                          {onApplyToAllUsers && hasTargetEngine && (
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() => onApplyToAllUsers(temp)}
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-xs font-semibold rounded text-white border border-blue-500 transition-colors disabled:opacity-50"
+                              title="Attach this template to default_assistant (both prompt & response, FAIL_CLOSED) to enforce for all users"
+                            >
+                              Apply to All Users
+                            </button>
+                          )}
+                          <button
+                            onClick={() => onClone(temp)}
+                            disabled={isRowBusy}
+                            className="px-2.5 py-1 bg-gray-700 hover:bg-gray-650 text-xs font-semibold rounded text-white border border-gray-650 flex items-center justify-center gap-1 transition-colors disabled:opacity-50"
+                            title="Clone this template to another location or project"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="2"
+                                d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"
+                              />
+                            </svg>
+                            Clone
+                          </button>
+                          {onDelete && associationsComplete && apps.length === 0 && (
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() => onDelete(temp)}
+                              className="px-2.5 py-1 bg-red-950/60 hover:bg-red-800/80 text-xs font-semibold rounded text-red-200 border border-red-800/70 transition-colors disabled:opacity-50"
+                              title="Delete this unused Model Armor template"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     {ex.hasExclusionRules && isExpanded && (

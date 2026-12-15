@@ -536,7 +536,61 @@ export const probeProjectEnrollment = async (
     ? "agentregistry.googleapis.com is enabled on this project."
     : "agentregistry.googleapis.com is disabled on this project.";
 
+  // 5. Gemini Agent SaaS (GHP / SOBI) detection via global-gemini-enterprise engine
+  let geminiAgentSaas = false;
+  let geminiAgentSaasProbed = false;
+  let geminiAgentSaasEngineName: string | undefined;
+  let geminiAgentSaasReason =
+    "Standard customer-hosted GCP project (no global-gemini-enterprise SaaS engine detected).";
+
+  try {
+    const saasEngine = await gapiRequest<Record<string, unknown>>(
+      `https://discoveryengine.googleapis.com/v1alpha/projects/${projectId}/locations/global/collections/default_collection/engines/global-gemini-enterprise`,
+      "GET",
+      projectId,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    geminiAgentSaasProbed = true;
+    const features = saasEngine?.features as Record<string, string> | undefined;
+    const isSobiEnabled = features?.sobi === "FEATURE_STATE_ON";
+    const isGhpProject = /^project-[a-z0-9]{10,}$/i.test(projectId.trim());
+    if (saasEngine?.name && (isSobiEnabled || isGhpProject)) {
+      geminiAgentSaas = true;
+      geminiAgentSaasEngineName = String(saasEngine.name);
+      const signals: string[] = ["engines/global-gemini-enterprise"];
+      if (isSobiEnabled) signals.push("features.sobi=FEATURE_STATE_ON");
+      if (isGhpProject) signals.push("GHP project ID");
+      geminiAgentSaasReason = `Detected Gemini Agent SaaS (GHP) instance via ${signals.join(", ")}.`;
+    }
+  } catch (err: unknown) {
+    // 404 or 403 expected on standard GCP projects without global-gemini-enterprise.
+    geminiAgentSaasProbed = true;
+    geminiAgentSaas = false;
+    geminiAgentSaasReason = `Not a Gemini Agent SaaS (GHP) project (${toErrorMessage(err)}).`;
+  }
+
   const categories: ProjectEnrollmentCategory[] = [
+    ...(geminiAgentSaas
+      ? [
+          {
+            id: "geminiAgentSaas" as const,
+            label: "Gemini Agent SaaS (Google Hosted Project)",
+            visibilityTag: "GEMINI_AGENT_SAAS",
+            enrolled: geminiAgentSaas,
+            probed: geminiAgentSaasProbed,
+            reason: geminiAgentSaasReason,
+            gatedFeatures: [
+              "Streamlined Gemini Agent SaaS Control Plane",
+              "Model Armor Templates (us) & All-User Blocking Enforcement",
+              "Agent Registry Skills Push to All Organization Users",
+              "Managed License & Observability Controls",
+            ],
+          },
+        ]
+      : []),
     {
       id: "googleInternal",
       label: "Google Internal (GOOGLE_INTERNAL)",
@@ -597,6 +651,8 @@ export const probeProjectEnrollment = async (
     trustedTester,
     notebookLmApiUser,
     agentRegistryEnabled,
+    geminiAgentSaas,
+    geminiAgentSaasEngineName,
     categories,
   };
 

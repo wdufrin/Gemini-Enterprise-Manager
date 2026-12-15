@@ -22,12 +22,14 @@ import PageShell from '../components/layout/PageShell';
 import PageHeader from '../components/layout/PageHeader';
 import { Tabs } from '../components/common/Tabs';
 import { useModelArmorPolicies } from '../hooks/useModelArmorPolicies';
+import { useProjectEnrollment } from '../context/ProjectEnrollmentContext';
 import { SanitizationAuditTab } from '../components/model-armor/SanitizationAuditTab';
 import { ActivePoliciesViewer } from '../components/model-armor/ActivePoliciesViewer';
 import { AttachedProtectionPanel } from '../components/model-armor/AttachedProtectionPanel';
 import { PolicyGenerator } from '../components/model-armor/PolicyGenerator';
 import { CloneTemplateModal } from '../components/model-armor/CloneTemplateModal';
 import { FloorSettingsAndSanitizeTester } from '../components/model-armor/FloorSettingsAndSanitizeTester';
+import DestructiveConfirmModal from '../components/DestructiveConfirmModal';
 
 const ShieldIcon = () => (
   <svg
@@ -53,6 +55,7 @@ export interface ModelArmorPageProps {
 }
 
 const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectId }) => {
+  const { isGeminiAgentSaas } = useProjectEnrollment();
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +64,9 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
   const [filterExclusionsOnly, setFilterExclusionsOnly] = useState(false);
   const [daysFilter, setDaysFilter] = useState(7);
   const [activeTab, setActiveTab] = useState<'logs' | 'policies' | 'floor_and_tester'>('logs');
+  const [actionBusyTemplate, setActionBusyTemplate] = useState<string | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState<any | null>(null);
+  const [policyActionMessage, setPolicyActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const policyState = useModelArmorPolicies(
     projectNumber,
@@ -77,6 +83,121 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
     }),
     [projectNumber]
   );
+
+  const primaryTargetEngine = useMemo(() => {
+    const okEngines = policyState.enginesList.filter((e) => e.status === 'ok' && e.assistants.length > 0);
+    return (
+      okEngines.find((e) => e.engineId === 'global-gemini-enterprise') ||
+      okEngines[0] ||
+      null
+    );
+  }, [policyState.enginesList]);
+
+  const handleToggleEnforcement = useCallback(
+    async (template: any, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => {
+      const targetProject = projectId || projectNumber;
+      if (!targetProject || !template?.name) return;
+      setActionBusyTemplate(template.name);
+      setPolicyActionMessage(null);
+      try {
+        await api.updateModelArmorTemplateEnforcement(targetProject, template, nextEnforcement, {
+          enableLogSanitizeOperations: true,
+        });
+        const tplId = template.name.split('/').pop();
+        setPolicyActionMessage({
+          type: 'success',
+          text: `Updated ${tplId} to ${nextEnforcement} (Cloud Logging enabled).`,
+        });
+        await policyState.fetchPoliciesAndAssociations();
+      } catch (err: unknown) {
+        setPolicyActionMessage({
+          type: 'error',
+          text: toErrorMessage(err, 'Failed to update template enforcement mode.'),
+        });
+      } finally {
+        setActionBusyTemplate(null);
+      }
+    },
+    [projectId, projectNumber, policyState],
+  );
+
+  const handleApplyToAllUsers = useCallback(
+    async (template: any) => {
+      const targetProject = projectId || projectNumber;
+      if (!targetProject || !template?.name || !primaryTargetEngine) return;
+      const targetAssistant =
+        primaryTargetEngine.assistants.find((a) => a.assistantId === 'default_assistant') ||
+        primaryTargetEngine.assistants[0];
+      if (!targetAssistant) return;
+
+      setActionBusyTemplate(template.name);
+      setPolicyActionMessage(null);
+      try {
+        const nextPolicy: Record<string, unknown> = { ...targetAssistant.customerPolicy };
+        const existingArmor = (targetAssistant.customerPolicy.modelArmorConfig as Record<string, unknown>) ?? {};
+        nextPolicy.modelArmorConfig = {
+          ...existingArmor,
+          userPromptTemplate: template.name,
+          responseTemplate: template.name,
+          failureMode: 'FAIL_CLOSED',
+        };
+        await api.updateAssistant(
+          targetAssistant.name,
+          { customerPolicy: nextPolicy },
+          ['customerPolicy'],
+          {
+            projectId: targetProject,
+            appLocation: primaryTargetEngine.location,
+            collectionId: 'default_collection',
+            appId: primaryTargetEngine.engineId,
+            assistantId: targetAssistant.assistantId,
+          },
+        );
+        const tplId = template.name.split('/').pop();
+        const isInspectOnly = template.templateMetadata?.enforcementType === 'INSPECT_ONLY';
+        setPolicyActionMessage({
+          type: 'success',
+          text: `Applied ${tplId} to ${primaryTargetEngine.displayName || primaryTargetEngine.engineId} (${targetAssistant.assistantId}) for all users (Prompts + Responses, FAIL_CLOSED).${
+            isInspectOnly ? ' Note: this template is currently INSPECT_ONLY — click "Enable Blocking" to block violations.' : ''
+          }`,
+        });
+        await policyState.fetchPoliciesAndAssociations();
+      } catch (err: unknown) {
+        setPolicyActionMessage({
+          type: 'error',
+          text: toErrorMessage(err, 'Failed to attach template to Gemini Agent SaaS assistant.'),
+        });
+      } finally {
+        setActionBusyTemplate(null);
+      }
+    },
+    [projectId, projectNumber, primaryTargetEngine, policyState],
+  );
+
+  const handleConfirmDeleteTemplate = useCallback(async () => {
+    const targetProject = projectId || projectNumber;
+    if (!targetProject || !deletingTemplate?.name) return;
+    const tplName = deletingTemplate.name;
+    const tplId = tplName.split('/').pop();
+    setActionBusyTemplate(tplName);
+    setPolicyActionMessage(null);
+    try {
+      await api.deleteModelArmorTemplate(targetProject, tplName);
+      setDeletingTemplate(null);
+      setPolicyActionMessage({
+        type: 'success',
+        text: `Deleted unused Model Armor template "${tplId}".`,
+      });
+      await policyState.fetchPoliciesAndAssociations();
+    } catch (err: unknown) {
+      setPolicyActionMessage({
+        type: 'error',
+        text: toErrorMessage(err, `Failed to delete template "${tplId}".`),
+      });
+    } finally {
+      setActionBusyTemplate(null);
+    }
+  }, [projectId, projectNumber, deletingTemplate, policyState]);
 
   const handleFetchLogs = useCallback(async () => {
     if (!projectNumber) {
@@ -173,7 +294,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
         items={[
           { id: 'logs', label: 'Activity Logs' },
           { id: 'policies', label: 'Policy Configuration' },
-          { id: 'floor_and_tester', label: 'Floor Settings & Live Tester' },
+          { id: 'floor_and_tester', label: isGeminiAgentSaas ? 'Live Sanitize Tester' : 'Floor Settings & Live Tester' },
         ]}
       />
 
@@ -209,6 +330,26 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
       {/* Policies View */}
       {activeTab === 'policies' && (
         <div className="space-y-6 animate-fade-in-up">
+          {isGeminiAgentSaas && (
+            <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-700/50 text-sm text-emerald-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <span className="font-semibold text-emerald-300">Gemini Agent SaaS (All-User Protection):</span>{' '}
+                Templates attached to <code className="text-emerald-200">global-gemini-enterprise / default_assistant</code> apply to all users. Ensure the active template shows{' '}
+                <span className="font-bold text-emerald-300">BLOCKING</span> (<code className="text-emerald-200">INSPECT_AND_BLOCK</code>) — the Google-provisioned default (<code className="text-emerald-200">sobi_default_template</code>) starts in <code className="text-amber-300">INSPECT_ONLY</code> mode.
+              </div>
+            </div>
+          )}
+          {policyActionMessage && (
+            <div
+              className={`p-3.5 rounded-lg border text-sm ${
+                policyActionMessage.type === 'success'
+                  ? 'bg-emerald-950/30 border-emerald-700/60 text-emerald-200'
+                  : 'bg-red-950/30 border-red-800/60 text-red-300'
+              }`}
+            >
+              {policyActionMessage.text}
+            </div>
+          )}
           <ActivePoliciesViewer
             templates={policyState.templates}
             associations={policyState.associations}
@@ -218,6 +359,11 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             error={policyState.policiesError}
             onRefresh={policyState.fetchPoliciesAndAssociations}
             onClone={policyState.setCloningTemplate}
+            onToggleEnforcement={handleToggleEnforcement}
+            onApplyToAllUsers={handleApplyToAllUsers}
+            onDelete={setDeletingTemplate}
+            hasTargetEngine={Boolean(primaryTargetEngine)}
+            actionBusyTemplate={actionBusyTemplate}
           />
           <AttachedProtectionPanel
             engines={policyState.enginesList}
@@ -227,6 +373,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             projectId={projectId || projectNumber || '[YOUR_PROJECT_ID]'}
             engines={policyState.enginesList}
             onRefresh={policyState.fetchPoliciesAndAssociations}
+            isGeminiAgentSaas={isGeminiAgentSaas}
           />
           {policyState.cloningTemplate && (
             <CloneTemplateModal
@@ -237,6 +384,31 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
                 policyState.setCloningTemplate(null);
                 policyState.fetchPoliciesAndAssociations();
               }}
+            />
+          )}
+          {deletingTemplate && (
+            <DestructiveConfirmModal
+              isOpen={true}
+              onClose={() => {
+                if (!actionBusyTemplate) setDeletingTemplate(null);
+              }}
+              onConfirm={handleConfirmDeleteTemplate}
+              title="Delete Unused Model Armor Template"
+              resourceType="Model Armor Template"
+              resources={[
+                {
+                  name: deletingTemplate.name.split('/').pop() || deletingTemplate.name,
+                  details: deletingTemplate.name,
+                },
+              ]}
+              confirmKeyword={deletingTemplate.name.split('/').pop() || 'DELETE'}
+              confirmButtonText="Delete Template"
+              description={`Permanently delete unused template "${deletingTemplate.name.split('/').pop()}" from Google Cloud Model Armor.`}
+              consequences={[
+                'This template will be permanently removed from Model Armor.',
+                'Any external app or script still referencing this template path would fail closed if it tries to invoke it.',
+              ]}
+              isLoading={actionBusyTemplate === deletingTemplate.name}
             />
           )}
         </div>

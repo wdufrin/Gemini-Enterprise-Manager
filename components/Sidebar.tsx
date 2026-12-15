@@ -17,6 +17,7 @@
 import React, { useEffect, useState } from 'react';
 import { Page, UserProfile } from '../types';
 import { useGlobalDebug, ApiHistoryItem } from '../context/GlobalDebugContext';
+import { useProjectEnrollment } from '../context/ProjectEnrollmentContext';
 import CurlDetailsModal from './CurlDetailsModal';
 
 interface SubNavLink {
@@ -285,6 +286,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
 }) => {
   const { showCurlPreview, setShowCurlPreview, apiHistory, clearHistory } = useGlobalDebug();
+  const { isGeminiAgentSaas, showAllSidebarTabs, setShowAllSidebarTabs } = useProjectEnrollment();
+  const isCompactSaasMode = isGeminiAgentSaas && !showAllSidebarTabs;
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ApiHistoryItem | null>(null);
   const [filterGet, setFilterGet] = useState(false);
   const [expandedPages, setExpandedPages] = useState<Set<Page>>(() => new Set([currentPage]));
@@ -308,7 +311,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const filteredHistory = apiHistory.filter((item) => !filterGet || item.method !== 'GET');
 
-  const navCategories: Array<{
+  const fullNavCategories: Array<{
     title: string;
     items: Array<{ page: Page; icon: React.ReactElement; subLinks?: SubNavLink[]; badge?: string }>;
   }> = [
@@ -404,6 +407,95 @@ const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const iconByPage = new Map<Page, React.ReactElement>();
+  for (const cat of fullNavCategories) {
+    for (const item of cat.items) {
+      iconByPage.set(item.page, item.icon);
+    }
+  }
+
+  const saasNavCategories: typeof fullNavCategories = [
+    {
+      title: 'Guardrails & Skills',
+      items: [
+        {
+          page: Page.MODEL_ARMOR,
+          icon: iconByPage.get(Page.MODEL_ARMOR)!,
+          subLinks: [
+            { label: 'Policy Configuration', route: '/model-armor?tab=policies', isDefault: true },
+            { label: 'Activity Logs', route: '/model-armor?tab=logs' },
+            { label: 'Live Sanitize Tester', route: '/model-armor?tab=floor_and_tester' },
+          ],
+        },
+        {
+          page: Page.SKILLS_REGISTRY,
+          icon: iconByPage.get(Page.SKILLS_REGISTRY)!,
+        },
+      ],
+    },
+    {
+      title: 'Gemini Agent SaaS',
+      items: [
+        {
+          page: Page.AGENTS,
+          icon: iconByPage.get(Page.AGENTS)!,
+          subLinks: [
+            { label: 'Registered Agents', route: '/agents?tab=list', isDefault: true },
+          ],
+        },
+        {
+          page: Page.ASSISTANT,
+          icon: iconByPage.get(Page.ASSISTANT)!,
+          subLinks: [
+            { label: 'Engine & Assistant', route: '/assistant', isDefault: true },
+          ],
+        },
+        {
+          page: Page.DATA_STORES,
+          icon: iconByPage.get(Page.DATA_STORES)!,
+          subLinks: [
+            { label: 'Data Stores', route: '/datastores?tab=datastores', isDefault: true },
+          ],
+        },
+        {
+          page: Page.AUTHORIZATIONS,
+          icon: iconByPage.get(Page.AUTHORIZATIONS)!,
+          subLinks: [
+            { label: 'OAuth Credentials', route: '/authorizations?tab=credentials', isDefault: true },
+          ],
+        },
+      ],
+    },
+    {
+      title: 'Operations',
+      items: [
+        {
+          page: Page.LICENSE,
+          icon: iconByPage.get(Page.LICENSE)!,
+          subLinks: [
+            { label: 'User Assignments', route: '/licenses?tab=user_licenses', isDefault: true },
+            { label: 'Allocations (Billing)', route: '/licenses?tab=allocations' },
+            { label: 'Auto-Licensing', route: '/licenses?tab=user_store_policy' },
+          ],
+        },
+        {
+          page: Page.OBSERVABILITY,
+          icon: iconByPage.get(Page.OBSERVABILITY)!,
+          subLinks: [
+            { label: 'Live Activity', route: '/observability?tab=live', isDefault: true },
+            { label: 'Policy & Governance', route: '/observability?tab=policy' },
+          ],
+        },
+        {
+          page: Page.GE_QUOTA_USAGE,
+          icon: iconByPage.get(Page.GE_QUOTA_USAGE)!,
+        },
+      ],
+    },
+  ];
+
+  const navCategories = isCompactSaasMode ? saasNavCategories : fullNavCategories;
+
   return (
     <>
       {isMobileOpen && (
@@ -446,10 +538,10 @@ const Sidebar: React.FC<SidebarProps> = ({
             {(!isCollapsed || isMobileOpen) && (
               <div className="flex flex-col ml-2.5 min-w-0 justify-center animate-fadeIn">
                 <span className="text-sm xl:text-base font-display font-bold text-gray-100 tracking-tight leading-none truncate">
-                  Gemini Enterprise
+                  {isGeminiAgentSaas ? 'Gemini Agent SaaS' : 'Gemini Enterprise'}
                 </span>
                 <span className="text-[10px] text-gray-400 font-mono mt-1">
-                  Control Plane · v0.1215.421
+                  {isGeminiAgentSaas ? 'GHP Control Plane' : 'Control Plane · v0.1215.422'}
                 </span>
               </div>
             )}
@@ -475,6 +567,26 @@ const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar px-2.5 py-3">
+          {isGeminiAgentSaas && (!isCollapsed || isMobileOpen) && (
+            <div
+              data-testid="ga-saas-mode-banner"
+              className="mb-3 px-2.5 py-2 rounded-lg bg-emerald-950/50 border border-emerald-700/50 flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                <span className="text-[11px] font-semibold text-emerald-200 truncate">
+                  GA SaaS Detected
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllSidebarTabs(!showAllSidebarTabs)}
+                className="text-[10px] font-semibold text-emerald-300 hover:text-white underline underline-offset-2 shrink-0"
+              >
+                {showAllSidebarTabs ? 'GA SaaS UI' : 'Show All'}
+              </button>
+            </div>
+          )}
           <nav aria-label="Primary Navigation" className="space-y-3.5">
             {navCategories.map((group) => (
               <div key={group.title} className="space-y-1">

@@ -28,6 +28,7 @@ import {
   RegistryMcpServer,
   RegistryAgent,
   RegistryEndpoint,
+  IamPolicy,
 } from "../../types";
 import {
   buildSkillMarkdownDocument,
@@ -737,4 +738,103 @@ export const listRegistryEndpoints = async (config: Config): Promise<RegistryEnd
   }
 
   return allEndpoints;
+};
+
+/**
+ * Fetches the resource-level IAM policy for a standalone Agent Registry Skill.
+ */
+export const getSkillIamPolicy = async (
+  skillName: string,
+  config: Config,
+): Promise<IamPolicy> => {
+  const { projectId, appLocation = "global" } = config;
+  const fullName = skillName.startsWith("projects/")
+    ? skillName
+    : `projects/${projectId}/locations/${appLocation}/skills/${skillName}`;
+  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${fullName}:getIamPolicy`;
+  return gapiRequest<IamPolicy>(url, "GET", projectId);
+};
+
+/**
+ * Sets the resource-level IAM policy for a standalone Agent Registry Skill.
+ */
+export const setSkillIamPolicy = async (
+  skillName: string,
+  policy: IamPolicy,
+  config: Config,
+): Promise<IamPolicy> => {
+  const { projectId, appLocation = "global" } = config;
+  const fullName = skillName.startsWith("projects/")
+    ? skillName
+    : `projects/${projectId}/locations/${appLocation}/skills/${skillName}`;
+  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${fullName}:setIamPolicy`;
+  return gapiRequest<IamPolicy>(url, "POST", projectId, undefined, { policy });
+};
+
+/**
+ * Grants an IAM role (default: `roles/agentregistry.viewer`) to a principal
+ * (e.g. `domain:example.com`, `group:eng@example.com`, `user:alice@example.com`)
+ * on an Agent Registry Skill while preserving existing bindings and `etag`.
+ */
+export const shareSkillWithPrincipal = async (
+  skillName: string,
+  member: string,
+  role: string = "roles/agentregistry.viewer",
+  config: Config,
+): Promise<IamPolicy> => {
+  const cleanMember = member.trim();
+  if (!cleanMember) {
+    throw new Error("A principal (e.g. domain:example.com, group:..., user:...) is required.");
+  }
+  const current = await getSkillIamPolicy(skillName, config);
+  const bindings = Array.isArray(current?.bindings)
+    ? current.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
+    : [];
+
+  const existingBinding = bindings.find((b) => b.role === role);
+  if (existingBinding) {
+    if (!existingBinding.members.includes(cleanMember)) {
+      existingBinding.members.push(cleanMember);
+    }
+  } else {
+    bindings.push({ role, members: [cleanMember] });
+  }
+
+  return setSkillIamPolicy(
+    skillName,
+    {
+      ...current,
+      bindings,
+    },
+    config,
+  );
+};
+
+/**
+ * Revokes an IAM role from a principal on an Agent Registry Skill while preserving other bindings.
+ */
+export const revokeSkillPrincipal = async (
+  skillName: string,
+  member: string,
+  role: string,
+  config: Config,
+): Promise<IamPolicy> => {
+  const cleanMember = member.trim();
+  const current = await getSkillIamPolicy(skillName, config);
+  const bindings = (current?.bindings || [])
+    .map((b) =>
+      b.role === role
+        ? { ...b, members: (b.members || []).filter((m) => m !== cleanMember) }
+        : { ...b, members: [...(b.members || [])] },
+    )
+    .filter((b) => b.members.length > 0);
+
+  return setSkillIamPolicy(
+    skillName,
+    {
+      ...current,
+      bindings,
+    },
+    config,
+  );
 };

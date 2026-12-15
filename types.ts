@@ -1504,7 +1504,8 @@ export type EnrollmentCategoryId =
   | 'googleInternal'
   | 'trustedTester'
   | 'notebookLmApiUser'
-  | 'agentRegistryEnabled';
+  | 'agentRegistryEnabled'
+  | 'geminiAgentSaas';
 
 export interface ProjectEnrollmentCategory {
   id: EnrollmentCategoryId;
@@ -1523,6 +1524,8 @@ export interface ProjectEnrollmentStatus {
   trustedTester: boolean;
   notebookLmApiUser: boolean;
   agentRegistryEnabled: boolean;
+  geminiAgentSaas?: boolean;
+  geminiAgentSaasEngineName?: string;
   categories: ProjectEnrollmentCategory[];
 }
 
