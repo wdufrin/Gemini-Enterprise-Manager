@@ -202,6 +202,81 @@ export const resolveVertexAiRegion = (location?: string): string => {
   return "us-central1";
 };
 
+export interface DlpInfoType {
+  name: string;
+}
+
+export interface DlpCustomInfoType {
+  infoType: { name: string };
+  likelihood?: "VERY_UNLIKELY" | "UNLIKELY" | "POSSIBLE" | "LIKELY" | "VERY_LIKELY" | string;
+  regex?: { pattern: string };
+  dictionary?: { wordList?: { words: string[] } };
+}
+
+export interface DlpInspectTemplate {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  createTime?: string;
+  updateTime?: string;
+  inspectConfig?: {
+    infoTypes?: DlpInfoType[];
+    customInfoTypes?: DlpCustomInfoType[];
+    minLikelihood?: "POSSIBLE" | "LIKELY" | "VERY_LIKELY" | "UNLIKELY" | "VERY_UNLIKELY" | string;
+    includeQuote?: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export const listDlpInspectTemplates = async (
+  hostProjectId: string,
+  location: string = "us",
+): Promise<{ inspectTemplates?: DlpInspectTemplate[] }> => {
+  const cleanProject = (hostProjectId || "").trim();
+  if (!cleanProject) {
+    throw new Error("A GCP Project ID is required to list SDP Inspect Templates.");
+  }
+  const loc = (location || "us").trim().toLowerCase();
+  const url = `https://dlp.googleapis.com/v2/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(loc)}/inspectTemplates`;
+  return gapiRequest<{ inspectTemplates?: DlpInspectTemplate[] }>(url, "GET", cleanProject);
+};
+
+export const createDlpInspectTemplate = async (
+  hostProjectId: string,
+  location: string,
+  templateId: string,
+  inspectTemplate: DlpInspectTemplate,
+): Promise<DlpInspectTemplate> => {
+  const cleanProject = (hostProjectId || "").trim();
+  const cleanId = (templateId || "").trim();
+  if (!cleanProject) {
+    throw new Error("A GCP Project ID is required to create an SDP Inspect Template.");
+  }
+  if (!cleanId) {
+    throw new Error("Template ID is required.");
+  }
+  const loc = (location || "us").trim().toLowerCase();
+  const url = `https://dlp.googleapis.com/v2/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(loc)}/inspectTemplates`;
+  return gapiRequest<DlpInspectTemplate>(url, "POST", cleanProject, undefined, {
+    templateId: cleanId,
+    inspectTemplate,
+  });
+};
+
+export const deleteDlpInspectTemplate = async (
+  hostProjectId: string,
+  templateName: string,
+): Promise<Record<string, unknown>> => {
+  const cleanProject = (hostProjectId || "").trim();
+  const cleanName = (templateName || "").trim().replace(/^\/+/, "");
+  if (!cleanProject || !cleanName) {
+    throw new Error("Host Project ID and Inspect Template resource name are required.");
+  }
+  const url = `https://dlp.googleapis.com/v2/${cleanName}`;
+  return gapiRequest<Record<string, unknown>>(url, "DELETE", cleanProject);
+};
+
 export const fetchModelArmorTemplates = async (
   config: Omit<Config, "accessToken">,
 ): Promise<{ templates?: ModelArmorTemplate[] }> => {
@@ -444,6 +519,25 @@ export const mergeExclusionRuleIntoSettings = (
   return {
     ruleSets: existingRuleSets,
   };
+};
+
+export const updateModelArmorTemplate = async (
+  projectId: string,
+  templateName: string,
+  payload: ModelArmorTemplate,
+  updateMask: string[],
+): Promise<ModelArmorTemplate> => {
+  const cleanTemplate = (templateName || "").trim().replace(/^\/+/, "");
+  if (!TEMPLATE_RESOURCE_REGEX.test(cleanTemplate)) {
+    throw new Error(
+      `Invalid Model Armor template resource name: "${templateName}". Expected projects/{project}/locations/{location}/templates/{template}.`,
+    );
+  }
+  const location = extractModelArmorLocation(cleanTemplate);
+  const host = getModelArmorHost(location);
+  const maskParam = updateMask.filter(Boolean).join(",");
+  const url = `https://${host}/v1/${cleanTemplate}${maskParam ? `?updateMask=${encodeURIComponent(maskParam)}` : ""}`;
+  return gapiRequest<ModelArmorTemplate>(url, "PATCH", projectId, undefined, payload);
 };
 
 export const updateModelArmorTemplateEnforcement = async (

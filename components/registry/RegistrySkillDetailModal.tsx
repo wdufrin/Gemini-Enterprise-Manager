@@ -104,9 +104,9 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
   const [newPrincipal, setNewPrincipal] = useState(
     userProfile?.email?.includes('@') ? `domain:${userProfile.email.split('@')[1]}` : '',
   );
-  const [newRole, setNewRole] = useState<'roles/agentregistry.viewer' | 'roles/agentregistry.editor'>(
-    'roles/agentregistry.viewer',
-  );
+  const [newRole, setNewRole] = useState<
+    'roles/agentregistry.viewer' | 'roles/agentregistry.editor' | 'roles/agentregistry.admin'
+  >('roles/agentregistry.viewer');
   const [revisions, setRevisions] = useState<RegistrySkillRevision[]>([]);
   const [isLoadingRevisions, setIsLoadingRevisions] = useState(false);
   const [findings, setFindings] = useState<RegistrySkillFinding[]>([]);
@@ -1413,7 +1413,10 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                 </h4>
                 <p className="text-xs text-gray-300">
                   Grant <code className="text-blue-200">roles/agentregistry.viewer</code> to your organization domain (e.g.{' '}
-                  <code className="text-blue-200">domain:example.com</code>) or a Google Group so all users in Gemini Agent SaaS can discover and invoke this skill.
+                  <code className="text-blue-200">domain:example.com</code>) or a Google Group so users can discover this skill.
+                  For non-admin users to click <strong>Activate</strong> in Gemini Agent SaaS, also grant{' '}
+                  <code className="text-blue-200">roles/agentregistry.admin</code> to your project&apos;s Discovery Engine service agent
+                  (<code className="text-blue-200">serviceAccount:service-&lt;project-number&gt;@gcp-sa-discoveryengine.iam.gserviceaccount.com</code>).
                 </p>
               </div>
 
@@ -1446,16 +1449,50 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                       id="skill-iam-role"
                       value={newRole}
                       onChange={(e) =>
-                        setNewRole(e.target.value as 'roles/agentregistry.viewer' | 'roles/agentregistry.editor')
+                        setNewRole(
+                          e.target.value as
+                            | 'roles/agentregistry.viewer'
+                            | 'roles/agentregistry.editor'
+                            | 'roles/agentregistry.admin',
+                        )
                       }
                       className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="roles/agentregistry.viewer">Viewer (Use &amp; Discover)</option>
                       <option value="roles/agentregistry.editor">Editor (Manage &amp; Update)</option>
+                      <option value="roles/agentregistry.admin">Admin (Manage, Share &amp; User Activation)</option>
                     </select>
                   </div>
                 </div>
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={isUpdatingIam}
+                    onClick={async () => {
+                      if (!skill?.name) return;
+                      setIsUpdatingIam(true);
+                      setIamError(null);
+                      try {
+                        const { policy, serviceAgent } = await api.grantDiscoveryEngineSkillActivation(
+                          skill.name,
+                          config,
+                        );
+                        setIamPolicy(policy);
+                        toast.success(
+                          `Enabled user self-activation: granted roles/agentregistry.admin to ${serviceAgent}.`,
+                        );
+                      } catch (err: unknown) {
+                        setIamError(
+                          toErrorMessage(err, 'Failed to grant Discovery Engine service agent activation role.'),
+                        );
+                      } finally {
+                        setIsUpdatingIam(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {isUpdatingIam ? 'Updating Access...' : '⚡ Enable User Self-Activation (Discovery Engine SA)'}
+                  </button>
                   <button
                     type="button"
                     disabled={isUpdatingIam || !newPrincipal.trim()}
@@ -1585,24 +1622,50 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
               <button
                 type="button"
                 data-testid="ga-saas-share-skill-footer-btn"
+                disabled={isUpdatingIam}
                 onClick={async () => {
                   setActiveTab('access');
                   if (!skill?.name) return;
-                  setIsLoadingIam(true);
+                  const orgDomain = userProfile?.email?.includes('@')
+                    ? `domain:${userProfile.email.split('@')[1]}`
+                    : newPrincipal.trim();
+                  if (!orgDomain) {
+                    setIsLoadingIam(true);
+                    setIamError(null);
+                    try {
+                      const policy = await api.getSkillIamPolicy(skill.name, config);
+                      setIamPolicy(policy);
+                    } catch (err: unknown) {
+                      setIamError(toErrorMessage(err, 'Failed to load skill IAM policy.'));
+                    } finally {
+                      setIsLoadingIam(false);
+                    }
+                    return;
+                  }
+                  setIsUpdatingIam(true);
                   setIamError(null);
                   try {
-                    const policy = await api.getSkillIamPolicy(skill.name, config);
+                    await api.shareSkillWithPrincipal(
+                      skill.name,
+                      orgDomain,
+                      'roles/agentregistry.viewer',
+                      config,
+                    );
+                    const { policy } = await api.grantDiscoveryEngineSkillActivation(skill.name, config);
                     setIamPolicy(policy);
+                    toast.success(
+                      `Shared "${skill.displayName || skill.name}" with ${orgDomain} and enabled user self-activation.`,
+                    );
                   } catch (err: unknown) {
-                    setIamError(toErrorMessage(err, 'Failed to load skill IAM policy.'));
+                    setIamError(toErrorMessage(err, 'Failed to share skill with organization users.'));
                   } finally {
-                    setIsLoadingIam(false);
+                    setIsUpdatingIam(false);
                   }
                 }}
-                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0"
-                title="Share this skill with your organization domain or groups via Agent Registry IAM"
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                title="Grant roles/agentregistry.viewer to your org domain and enable user self-activation via the Discovery Engine service agent"
               >
-                <span>👥 Share with Org Users</span>
+                <span>{isUpdatingIam ? 'Sharing...' : '👥 Share with Org Users'}</span>
               </button>
             ) : (
               <>

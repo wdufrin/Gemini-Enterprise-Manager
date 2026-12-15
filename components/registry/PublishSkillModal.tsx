@@ -322,7 +322,12 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
             'roles/agentregistry.viewer',
             config,
           );
-          toast.success(`Shared "${displayName.trim()}" with ${sharePrincipal.trim()} (Agent Registry Viewer).`);
+          if (typeof api.grantDiscoveryEngineSkillActivation === 'function') {
+            await api.grantDiscoveryEngineSkillActivation(skillResourceName, config);
+          }
+          toast.success(
+            `Shared "${displayName.trim()}" with ${sharePrincipal.trim()} and enabled user self-activation.`,
+          );
         } catch (shareErr: unknown) {
           toast.error(
             `Skill published, but IAM sharing with ${sharePrincipal.trim()} failed: ${

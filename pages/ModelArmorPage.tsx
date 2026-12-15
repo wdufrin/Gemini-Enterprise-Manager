@@ -29,7 +29,9 @@ import { ActivePoliciesViewer } from '../components/model-armor/ActivePoliciesVi
 import { AttachedProtectionPanel } from '../components/model-armor/AttachedProtectionPanel';
 import { PolicyGenerator } from '../components/model-armor/PolicyGenerator';
 import { CloneTemplateModal } from '../components/model-armor/CloneTemplateModal';
+import { EditTemplateModal } from '../components/model-armor/EditTemplateModal';
 import { FloorSettingsAndSanitizeTester } from '../components/model-armor/FloorSettingsAndSanitizeTester';
+import { SdpTemplatesTab } from '../components/model-armor/SdpTemplatesTab';
 import DestructiveConfirmModal from '../components/DestructiveConfirmModal';
 
 const ShieldIcon = () => (
@@ -64,8 +66,9 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
   const [filterBlockedOnly, setFilterBlockedOnly] = useState(false);
   const [filterExclusionsOnly, setFilterExclusionsOnly] = useState(false);
   const [daysFilter, setDaysFilter] = useState(7);
-  const [activeTab, setActiveTab] = useState<'logs' | 'policies' | 'floor_and_tester'>('logs');
+  const [activeTab, setActiveTab] = useState<'logs' | 'policies' | 'sdp_templates' | 'floor_and_tester'>('logs');
   const [actionBusyTemplate, setActionBusyTemplate] = useState<string | null>(null);
+  const [editingTemplate, setEditingTemplate] = useState<ModelArmorTemplate | null>(null);
   const [deletingTemplate, setDeletingTemplate] = useState<ModelArmorTemplate | null>(null);
   const [policyActionMessage, setPolicyActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -295,6 +298,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
         items={[
           { id: 'logs', label: 'Activity Logs' },
           { id: 'policies', label: 'Policy Configuration' },
+          { id: 'sdp_templates', label: 'SDP Templates (WIP)' },
           { id: 'floor_and_tester', label: isGeminiAgentSaas ? 'Live Sanitize Tester' : 'Floor Settings & Live Tester' },
         ]}
       />
@@ -359,6 +363,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             isLoading={policyState.isPoliciesLoading}
             error={policyState.policiesError}
             onRefresh={policyState.fetchPoliciesAndAssociations}
+            onEdit={setEditingTemplate}
             onClone={policyState.setCloningTemplate}
             onToggleEnforcement={handleToggleEnforcement}
             onApplyToAllUsers={handleApplyToAllUsers}
@@ -376,6 +381,22 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             onRefresh={policyState.fetchPoliciesAndAssociations}
             isGeminiAgentSaas={isGeminiAgentSaas}
           />
+          {editingTemplate && (
+            <EditTemplateModal
+              template={editingTemplate}
+              projectId={projectId || projectNumber || ''}
+              onClose={() => setEditingTemplate(null)}
+              onSuccess={(updated) => {
+                const tplId = (updated?.name || editingTemplate.name || '').split('/').pop();
+                setEditingTemplate(null);
+                setPolicyActionMessage({
+                  type: 'success',
+                  text: `Updated Model Armor template "${tplId}".`,
+                });
+                policyState.fetchPoliciesAndAssociations();
+              }}
+            />
+          )}
           {policyState.cloningTemplate && (
             <CloneTemplateModal
               template={policyState.cloningTemplate}
@@ -417,6 +438,17 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             );
           })()}
         </div>
+      )}
+
+      {/* Custom SDP Templates View */}
+      {activeTab === 'sdp_templates' && (
+        <SdpTemplatesTab
+          projectId={projectId || projectNumber}
+          projectNumber={projectNumber}
+          isGeminiAgentSaas={isGeminiAgentSaas}
+          modelArmorTemplates={policyState.templates}
+          onModelArmorUpdated={policyState.fetchPoliciesAndAssociations}
+        />
       )}
 
       {/* Floor Settings & Live Sanitize Tester View */}

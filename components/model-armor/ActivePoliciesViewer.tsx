@@ -28,6 +28,7 @@ export interface ActivePoliciesViewerProps {
   isLoading: boolean;
   error: string | null;
   onRefresh: () => void;
+  onEdit?: (template: ModelArmorTemplate) => void;
   onClone: (template: ModelArmorTemplate) => void;
   onToggleEnforcement?: (template: ModelArmorTemplate, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => Promise<void>;
   onApplyToAllUsers?: (template: ModelArmorTemplate) => Promise<void>;
@@ -44,6 +45,7 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
   isLoading,
   error,
   onRefresh,
+  onEdit,
   onClone,
   onToggleEnforcement,
   onApplyToAllUsers,
@@ -323,6 +325,17 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
                               title="Attach this template to default_assistant (both prompt & response, FAIL_CLOSED) to enforce for all users"
                             >
                               Apply to All Users
+                            </button>
+                          )}
+                          {onEdit && (
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() => onEdit(temp)}
+                              className="px-2.5 py-1 bg-indigo-900/60 hover:bg-indigo-800/80 text-xs font-semibold rounded text-indigo-100 border border-indigo-700/70 transition-colors disabled:opacity-50"
+                              title="Edit RAI, PI & Jailbreak, Malicious URIs, CSAM, and SDP (Basic or Custom Inspect Template) settings"
+                            >
+                              Edit
                             </button>
                           )}
                           <button

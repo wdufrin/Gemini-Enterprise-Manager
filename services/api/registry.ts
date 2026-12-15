@@ -840,6 +840,45 @@ export const revokeSkillPrincipal = async (
 };
 
 /**
+ * Grants `roles/agentregistry.admin` on a skill to the project's Discovery Engine
+ * service agent (`service-<projectNumber>@gcp-sa-discoveryengine.iam.gserviceaccount.com`).
+ * Required in Gemini Agent SaaS so non-admin users get `canEnable: true` and can
+ * click "Activate" on org-shared skills in Customize -> Skills.
+ */
+export const grantDiscoveryEngineSkillActivation = async (
+  skillName: string,
+  config: Config,
+): Promise<{ policy: IamPolicy; serviceAgent: string }> => {
+  const rawProject = (config.projectId || "").trim();
+  if (!rawProject) {
+    throw new Error("A GCP project ID or number is required.");
+  }
+
+  let projectNumber = /^\d+$/.test(rawProject) ? rawProject : "";
+  if (!projectNumber) {
+    const projRes = await gapiRequest<{ name?: string }>(
+      `https://cloudresourcemanager.googleapis.com/v3/projects/${encodeURIComponent(rawProject)}`,
+      "GET",
+      rawProject,
+    );
+    const match = (projRes?.name || "").match(/^projects\/(\d+)$/);
+    if (!match?.[1]) {
+      throw new Error(`Could not resolve project number for ${rawProject}.`);
+    }
+    projectNumber = match[1];
+  }
+
+  const serviceAgent = `serviceAccount:service-${projectNumber}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
+  const policy = await shareSkillWithPrincipal(
+    skillName,
+    serviceAgent,
+    "roles/agentregistry.admin",
+    config,
+  );
+  return { policy, serviceAgent };
+};
+
+/**
  * Resolves personal Gemini Agent (`agent-<id>`) owners from public Cloud Logging v2
  * Admin Activity Audit Logs (`TriggerAgentOnboarding`), returning a map of
  * `agent-<id>` -> owner email address. Uses only the public `logging.googleapis.com/v2` API.

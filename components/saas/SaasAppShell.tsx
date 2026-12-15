@@ -22,12 +22,12 @@ import HeaderProjectInput from '../HeaderProjectInput';
 import AccessTokenInput from '../AccessTokenInput';
 import SaasOverviewPage, { SaasSectionId } from '../../pages/saas/SaasOverviewPage';
 import SaasRegistryToolsPage from '../../pages/saas/SaasRegistryToolsPage';
+import SaasLicensesPage from '../../pages/saas/SaasLicensesPage';
+import SaasObservabilityPage from '../../pages/saas/SaasObservabilityPage';
+import SaasQuotasPage from '../../pages/saas/SaasQuotasPage';
 
 const ModelArmorPage = React.lazy(() => import('../../pages/ModelArmorPage'));
 const SkillsRegistryPage = React.lazy(() => import('../../pages/SkillsRegistryPage'));
-const LicensePage = React.lazy(() => import('../../pages/LicensePage'));
-const ObservabilityPage = React.lazy(() => import('../../pages/ObservabilityPage'));
-const GEQuotaUsagePage = React.lazy(() => import('../../pages/GEQuotaUsagePage'));
 
 export interface SaasAppShellProps {
   projectId: string;
@@ -60,11 +60,11 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    title: 'Operations (WIP)',
+    title: 'Operations',
     items: [
-      { id: 'licenses', label: 'Licenses & Seats', description: 'User assignments & auto-licensing', wip: true },
-      { id: 'observability', label: 'Observability', description: 'Live activity & Cloud Logging', wip: true },
-      { id: 'quotas', label: 'Quota & Usage', description: 'Discovery Engine quotas', wip: true },
+      { id: 'licenses', label: 'Licenses & Seats', description: 'User assignments & auto-licensing' },
+      { id: 'observability', label: 'Observability', description: 'Model Armor verdicts & admin audit logs' },
+      { id: 'quotas', label: 'Quota & Usage', description: 'Live Discovery Engine, Model Armor & Registry quotas' },
     ],
   },
 ];
@@ -121,22 +121,20 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
         );
       case 'licenses':
         return (
-          <LicensePage
+          <SaasLicensesPage
             projectNumber={projectNumber}
             projectId={projectId}
-            setProjectNumber={onSetProjectNumber}
           />
         );
       case 'observability':
         return (
-          <ObservabilityPage
+          <SaasObservabilityPage
             projectNumber={projectNumber}
             projectId={projectId}
-            setProjectNumber={onSetProjectNumber}
           />
         );
       case 'quotas':
-        return <GEQuotaUsagePage projectNumber={projectNumber} projectId={projectId} />;
+        return <SaasQuotasPage projectNumber={projectNumber} projectId={projectId} />;
       default:
         return null;
     }
