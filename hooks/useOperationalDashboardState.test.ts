@@ -521,12 +521,12 @@ describe('useOperationalDashboardState hook', () => {
         const sqls = vi.mocked(apiService.runBigQueryQuery).mock.calls.map((c) => c[1]);
         const lookback = 'TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)';
         const overviewQueries = sqls.filter((q) => !q.includes('CREATE OR REPLACE VIEW'));
-        // 2 user activity + 2 telemetry + 1 choices + 1 feedback
-        expect(overviewQueries).toHaveLength(6);
+        // 3 user activity (daily + agentPopularity + activitySummary) + 2 telemetry + 1 choices + 1 feedback
+        expect(overviewQueries).toHaveLength(7);
         for (const q of overviewQueries) {
             expect(q, q).toContain(lookback);
         }
-        expect(overviewQueries.filter((q) => q.includes(`event_time >= ${lookback}`))).toHaveLength(3);
+        expect(overviewQueries.filter((q) => q.includes(`event_time >= ${lookback}`))).toHaveLength(4);
         expect(overviewQueries.filter((q) => q.includes(`timestamp >= ${lookback}`))).toHaveLength(3);
     });
 

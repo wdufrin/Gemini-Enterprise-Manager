@@ -287,7 +287,6 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { showCurlPreview, setShowCurlPreview, apiHistory, clearHistory } = useGlobalDebug();
   const { isGeminiAgentSaas, showAllSidebarTabs, setShowAllSidebarTabs } = useProjectEnrollment();
-  const isCompactSaasMode = isGeminiAgentSaas && !showAllSidebarTabs;
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ApiHistoryItem | null>(null);
   const [filterGet, setFilterGet] = useState(false);
   const [expandedPages, setExpandedPages] = useState<Set<Page>>(() => new Set([currentPage]));
@@ -311,7 +310,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const filteredHistory = apiHistory.filter((item) => !filterGet || item.method !== 'GET');
 
-  const fullNavCategories: Array<{
+  const navCategories: Array<{
     title: string;
     items: Array<{ page: Page; icon: React.ReactElement; subLinks?: SubNavLink[]; badge?: string }>;
   }> = [
@@ -407,95 +406,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const iconByPage = new Map<Page, React.ReactElement>();
-  for (const cat of fullNavCategories) {
-    for (const item of cat.items) {
-      iconByPage.set(item.page, item.icon);
-    }
-  }
-
-  const saasNavCategories: typeof fullNavCategories = [
-    {
-      title: 'Guardrails & Skills',
-      items: [
-        {
-          page: Page.MODEL_ARMOR,
-          icon: iconByPage.get(Page.MODEL_ARMOR)!,
-          subLinks: [
-            { label: 'Policy Configuration', route: '/model-armor?tab=policies', isDefault: true },
-            { label: 'Activity Logs', route: '/model-armor?tab=logs' },
-            { label: 'Live Sanitize Tester', route: '/model-armor?tab=floor_and_tester' },
-          ],
-        },
-        {
-          page: Page.SKILLS_REGISTRY,
-          icon: iconByPage.get(Page.SKILLS_REGISTRY)!,
-        },
-      ],
-    },
-    {
-      title: 'Gemini Agent SaaS',
-      items: [
-        {
-          page: Page.AGENTS,
-          icon: iconByPage.get(Page.AGENTS)!,
-          subLinks: [
-            { label: 'Registered Agents', route: '/agents?tab=list', isDefault: true },
-          ],
-        },
-        {
-          page: Page.ASSISTANT,
-          icon: iconByPage.get(Page.ASSISTANT)!,
-          subLinks: [
-            { label: 'Engine & Assistant', route: '/assistant', isDefault: true },
-          ],
-        },
-        {
-          page: Page.DATA_STORES,
-          icon: iconByPage.get(Page.DATA_STORES)!,
-          subLinks: [
-            { label: 'Data Stores', route: '/datastores?tab=datastores', isDefault: true },
-          ],
-        },
-        {
-          page: Page.AUTHORIZATIONS,
-          icon: iconByPage.get(Page.AUTHORIZATIONS)!,
-          subLinks: [
-            { label: 'OAuth Credentials', route: '/authorizations?tab=credentials', isDefault: true },
-          ],
-        },
-      ],
-    },
-    {
-      title: 'Operations',
-      items: [
-        {
-          page: Page.LICENSE,
-          icon: iconByPage.get(Page.LICENSE)!,
-          subLinks: [
-            { label: 'User Assignments', route: '/licenses?tab=user_licenses', isDefault: true },
-            { label: 'Allocations (Billing)', route: '/licenses?tab=allocations' },
-            { label: 'Auto-Licensing', route: '/licenses?tab=user_store_policy' },
-          ],
-        },
-        {
-          page: Page.OBSERVABILITY,
-          icon: iconByPage.get(Page.OBSERVABILITY)!,
-          subLinks: [
-            { label: 'Live Activity', route: '/observability?tab=live', isDefault: true },
-            { label: 'Policy & Governance', route: '/observability?tab=policy' },
-          ],
-        },
-        {
-          page: Page.GE_QUOTA_USAGE,
-          icon: iconByPage.get(Page.GE_QUOTA_USAGE)!,
-        },
-      ],
-    },
-  ];
-
-  const navCategories = isCompactSaasMode ? saasNavCategories : fullNavCategories;
-
   return (
     <>
       {isMobileOpen && (
@@ -541,7 +451,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   {isGeminiAgentSaas ? 'Gemini Agent SaaS' : 'Gemini Enterprise'}
                 </span>
                 <span className="text-[10px] text-gray-400 font-mono mt-1">
-                  {isGeminiAgentSaas ? 'GHP Control Plane' : 'Control Plane · v0.1215.422'}
+                  {isGeminiAgentSaas ? 'GHP Control Plane' : 'Control Plane · v0.1215.423'}
                 </span>
               </div>
             )}

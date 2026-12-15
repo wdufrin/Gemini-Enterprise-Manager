@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import * as api from '../../services/apiService';
-import { AppEngine, Assistant, Config } from '../../types';
+import { AppEngine, Assistant, Config, LicenseConfig, UserLicense } from '../../types';
 import { ModelArmorTemplate } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
@@ -72,13 +72,16 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [retentionDays, setRetentionDays] = useState<string>('30');
 
-  const baseConfig: Config = {
-    projectId: effectiveProject,
-    appLocation: 'global',
-    collectionId: 'default_collection',
-    appId: SAAS_ENGINE_ID,
-    assistantId: SAAS_ASSISTANT_ID,
-  };
+  const baseConfig: Config = useMemo(
+    () => ({
+      projectId: effectiveProject,
+      appLocation: 'global',
+      collectionId: 'default_collection',
+      appId: SAAS_ENGINE_ID,
+      assistantId: SAAS_ASSISTANT_ID,
+    }),
+    [effectiveProject],
+  );
 
   const loadWorkspace = useCallback(async () => {
     if (!effectiveProject) return;
@@ -102,7 +105,8 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
 
       if (engineRes.status === 'fulfilled') {
         setEngine(engineRes.value);
-        const days = (engineRes.value as any)?.sessionConfig?.sessionTtl?.days;
+        const sessionCfg = engineRes.value?.sessionConfig as { sessionTtl?: { days?: number } } | undefined;
+        const days = sessionCfg?.sessionTtl?.days;
         if (days !== undefined) setRetentionDays(String(days));
       } else {
         setError(toErrorMessage(engineRes.reason, 'Failed to load global-gemini-enterprise engine.'));
@@ -118,35 +122,34 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
         setSkillsCount(Array.isArray(skillsRes.value) ? skillsRes.value.length : 0);
       }
       if (agentsRes.status === 'fulfilled') {
-        const list = (agentsRes.value as any)?.agents || agentsRes.value;
+        const resObj = agentsRes.value as { agents?: unknown[] } | unknown[];
+        const list = Array.isArray(resObj) ? resObj : resObj?.agents;
         setAgentsCount(Array.isArray(list) ? list.length : 0);
       }
       if (licensesRes.status === 'fulfilled' || configsRes.status === 'fulfilled') {
-        const assigned =
+        const userLicenses: UserLicense[] =
           licensesRes.status === 'fulfilled'
-            ? ((licensesRes.value as any)?.userLicenses || []).filter(
-                (l: any) => l.licenseAssignmentState === 'ASSIGNED',
-              ).length
-            : 0;
-        const total =
+            ? ((licensesRes.value as { userLicenses?: UserLicense[] })?.userLicenses || [])
+            : [];
+        const assigned = userLicenses.filter((l) => l.licenseAssignmentState === 'ASSIGNED').length;
+        const licenseConfigs: LicenseConfig[] =
           configsRes.status === 'fulfilled'
-            ? ((configsRes.value as any)?.licenseConfigs || []).reduce(
-                (acc: number, c: any) => acc + Number(c.licenseCount || 0),
-                0,
-              )
-            : 0;
+            ? ((configsRes.value as { licenseConfigs?: LicenseConfig[] })?.licenseConfigs || [])
+            : [];
+        const total = licenseConfigs.reduce((acc, c) => acc + Number(c.licenseCount || 0), 0);
         setLicenseSummary({ assigned, total });
       }
     } finally {
       setIsLoading(false);
     }
-  }, [effectiveProject]);
+  }, [effectiveProject, baseConfig]);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
 
-  const armorConfig = (assistant?.customerPolicy as any)?.modelArmorConfig as
+  const customerPolicyObj = assistant?.customerPolicy as Record<string, unknown> | undefined;
+  const armorConfig = customerPolicyObj?.modelArmorConfig as
     | { userPromptTemplate?: string; responseTemplate?: string; failureMode?: string }
     | undefined;
   const activePromptTplPath = armorConfig?.userPromptTemplate || '';
@@ -223,7 +226,7 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
         engine.name,
         {
           sessionConfig: {
-            ...((engine as any).sessionConfig || {}),
+            ...((engine.sessionConfig as Record<string, unknown>) || {}),
             sessionTtl: { days: daysNum },
           },
         },

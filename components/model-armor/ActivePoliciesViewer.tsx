@@ -17,9 +17,10 @@
 import React, { useState } from 'react';
 import Spinner from '../Spinner';
 import { getTemplateFilters, formatConfidenceLevel } from './types';
+import { ModelArmorTemplate } from '../../services/api/modelArmor';
 
 export interface ActivePoliciesViewerProps {
-  templates: any[];
+  templates: ModelArmorTemplate[];
   associations: Record<string, string[]>;
   /** False when at least one app lookup failed, so "no association" is unproven. */
   associationsComplete: boolean;
@@ -27,10 +28,10 @@ export interface ActivePoliciesViewerProps {
   isLoading: boolean;
   error: string | null;
   onRefresh: () => void;
-  onClone: (template: any) => void;
-  onToggleEnforcement?: (template: any, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => Promise<void>;
-  onApplyToAllUsers?: (template: any) => Promise<void>;
-  onDelete?: (template: any) => void;
+  onClone: (template: ModelArmorTemplate) => void;
+  onToggleEnforcement?: (template: ModelArmorTemplate, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => Promise<void>;
+  onApplyToAllUsers?: (template: ModelArmorTemplate) => Promise<void>;
+  onDelete?: (template: ModelArmorTemplate) => void;
   hasTargetEngine?: boolean;
   actionBusyTemplate?: string | null;
 }
@@ -118,22 +119,23 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
             </thead>
             <tbody className="divide-y divide-gray-800 text-sm text-gray-300">
               {templates.map((temp) => {
-                const templateId = temp.name.split('/').pop();
-                const location = temp.name.split('/')[3];
+                const tempName = temp.name || '';
+                const templateId = tempName.split('/').pop() || tempName;
+                const location = tempName.split('/')[3] || 'global';
                 const filters = getTemplateFilters(temp);
                 const ex = filters.exclusions;
-                const isExpanded = Boolean(expandedTemplates[temp.name]);
-                const templateSuffix = temp.name.match(/locations\/[^/]+\/templates\/[^/]+$/)?.[0];
+                const isExpanded = Boolean(expandedTemplates[tempName]);
+                const templateSuffix = tempName.match(/locations\/[^/]+\/templates\/[^/]+$/)?.[0];
                 const apps =
-                  associations[temp.name] ||
+                  associations[tempName] ||
                   (templateSuffix ? associations[templateSuffix] : undefined) ||
                   [];
                 const enforcementType = temp.templateMetadata?.enforcementType || 'INSPECT_AND_BLOCK';
                 const isInspectOnly = enforcementType === 'INSPECT_ONLY';
-                const isRowBusy = actionBusyTemplate === temp.name;
+                const isRowBusy = actionBusyTemplate === tempName;
 
                 return (
-                  <React.Fragment key={temp.name}>
+                  <React.Fragment key={tempName}>
                     <tr className="hover:bg-gray-800/20 transition-colors">
                       <td className="py-4 pl-3 max-w-[220px]">
                         <div className="font-mono font-semibold text-white truncate" title={templateId}>
@@ -250,7 +252,7 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
                               </span>
                               <button
                                 type="button"
-                                onClick={() => toggleExpanded(temp.name)}
+                                onClick={() => toggleExpanded(tempName)}
                                 className="text-blue-400 hover:text-blue-300 underline font-medium"
                               >
                                 {isExpanded ? 'Hide Details' : 'Inspect Rules'}

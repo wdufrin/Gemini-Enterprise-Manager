@@ -77,7 +77,7 @@ const SaasShellGate: React.FC<{
   onSetProjectNumber: (projectNumber: string) => void;
   onSetAccessToken: (token: string) => void;
   onSignOut: () => void;
-  onNavigateStandardPage: (page: Page, context?: any) => void;
+  onNavigateStandardPage: (page: Page, context?: unknown) => void;
   children: React.ReactNode;
 }> = ({
   projectId,

@@ -38,12 +38,12 @@ export interface SaasAppShellProps {
   onSetAccessToken: (token: string) => void;
   onSignOut: () => void;
   onSwitchToStandardUi: () => void;
-  onNavigateStandardPage: (page: Page, context?: any) => void;
+  onNavigateStandardPage?: (page: Page, context?: unknown) => void;
 }
 
 const NAV_GROUPS: Array<{
   title: string;
-  items: Array<{ id: SaasSectionId; label: string; description: string }>;
+  items: Array<{ id: SaasSectionId; label: string; description: string; wip?: boolean }>;
 }> = [
   {
     title: 'Workspace',
@@ -59,12 +59,12 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    title: 'Agents & Operations',
+    title: 'Agents & Operations (WIP)',
     items: [
-      { id: 'agents', label: 'Agents', description: 'Registered agents on default_assistant' },
-      { id: 'licenses', label: 'Licenses & Seats', description: 'User assignments & auto-licensing' },
-      { id: 'observability', label: 'Observability', description: 'Live activity & Cloud Logging' },
-      { id: 'quotas', label: 'Quota & Usage', description: 'Discovery Engine quotas' },
+      { id: 'agents', label: 'Agents', description: 'Registered agents on default_assistant', wip: true },
+      { id: 'licenses', label: 'Licenses & Seats', description: 'User assignments & auto-licensing', wip: true },
+      { id: 'observability', label: 'Observability', description: 'Live activity & Cloud Logging', wip: true },
+      { id: 'quotas', label: 'Quota & Usage', description: 'Discovery Engine quotas', wip: true },
     ],
   },
 ];
@@ -78,7 +78,6 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
   onSetAccessToken,
   onSignOut,
   onSwitchToStandardUi,
-  onNavigateStandardPage,
 }) => {
   const [activeSection, setActiveSection] = useState<SaasSectionId>('overview');
 
@@ -187,7 +186,14 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
                         : 'text-gray-300 hover:bg-gray-800/70 hover:text-white border border-transparent'
                     }`}
                   >
-                    <div className="text-xs">{item.label}</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs truncate">{item.label}</span>
+                      {item.wip && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-950/80 text-amber-300 border border-amber-700/60 shrink-0">
+                          WIP
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[10px] text-gray-400 truncate mt-0.5">{item.description}</div>
                   </button>
                 );
@@ -232,6 +238,26 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
         </header>
 
         <main className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar p-4 xl:p-6">
+          {activeMeta.wip && (
+            <div
+              data-testid="saas-wip-banner"
+              className="mb-4 px-4 py-2.5 rounded-xl bg-amber-950/35 border border-amber-700/60 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div>
+                <span className="font-bold text-amber-300">Work in Progress (GA SaaS):</span>{' '}
+                This section currently reuses the standard Gemini Enterprise module and has not yet been fully tailored
+                for Gemini Agent SaaS (GHP). <strong>Overview &amp; Settings</strong>, <strong>Model Armor</strong>, and{' '}
+                <strong>Skills Registry</strong> are GA SaaS&ndash;verified.
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSection('overview')}
+                className="text-[11px] font-semibold text-amber-300 hover:text-white underline underline-offset-2 shrink-0"
+              >
+                Back to Overview
+              </button>
+            </div>
+          )}
           <ErrorBoundary boundaryName={`saas-${activeSection}`} resetKey={activeSection}>
             <React.Suspense
               fallback={

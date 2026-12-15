@@ -17,6 +17,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { Config, LogEntry, Page } from '../types';
 import * as api from '../services/apiService';
+import { ModelArmorTemplate } from '../services/api/modelArmor';
 import { toErrorMessage } from '../utils/errors';
 import PageShell from '../components/layout/PageShell';
 import PageHeader from '../components/layout/PageHeader';
@@ -65,7 +66,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
   const [daysFilter, setDaysFilter] = useState(7);
   const [activeTab, setActiveTab] = useState<'logs' | 'policies' | 'floor_and_tester'>('logs');
   const [actionBusyTemplate, setActionBusyTemplate] = useState<string | null>(null);
-  const [deletingTemplate, setDeletingTemplate] = useState<any | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState<ModelArmorTemplate | null>(null);
   const [policyActionMessage, setPolicyActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const policyState = useModelArmorPolicies(
@@ -94,7 +95,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
   }, [policyState.enginesList]);
 
   const handleToggleEnforcement = useCallback(
-    async (template: any, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => {
+    async (template: ModelArmorTemplate, nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY') => {
       const targetProject = projectId || projectNumber;
       if (!targetProject || !template?.name) return;
       setActionBusyTemplate(template.name);
@@ -122,7 +123,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
   );
 
   const handleApplyToAllUsers = useCallback(
-    async (template: any) => {
+    async (template: ModelArmorTemplate) => {
       const targetProject = projectId || projectNumber;
       if (!targetProject || !template?.name || !primaryTargetEngine) return;
       const targetAssistant =
@@ -386,31 +387,35 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
               }}
             />
           )}
-          {deletingTemplate && (
-            <DestructiveConfirmModal
-              isOpen={true}
-              onClose={() => {
-                if (!actionBusyTemplate) setDeletingTemplate(null);
-              }}
-              onConfirm={handleConfirmDeleteTemplate}
-              title="Delete Unused Model Armor Template"
-              resourceType="Model Armor Template"
-              resources={[
-                {
-                  name: deletingTemplate.name.split('/').pop() || deletingTemplate.name,
-                  details: deletingTemplate.name,
-                },
-              ]}
-              confirmKeyword={deletingTemplate.name.split('/').pop() || 'DELETE'}
-              confirmButtonText="Delete Template"
-              description={`Permanently delete unused template "${deletingTemplate.name.split('/').pop()}" from Google Cloud Model Armor.`}
-              consequences={[
-                'This template will be permanently removed from Model Armor.',
-                'Any external app or script still referencing this template path would fail closed if it tries to invoke it.',
-              ]}
-              isLoading={actionBusyTemplate === deletingTemplate.name}
-            />
-          )}
+          {deletingTemplate && (() => {
+            const delName = deletingTemplate.name || '';
+            const delId = delName.split('/').pop() || delName || 'DELETE';
+            return (
+              <DestructiveConfirmModal
+                isOpen={true}
+                onClose={() => {
+                  if (!actionBusyTemplate) setDeletingTemplate(null);
+                }}
+                onConfirm={handleConfirmDeleteTemplate}
+                title="Delete Unused Model Armor Template"
+                resourceType="Model Armor Template"
+                resources={[
+                  {
+                    name: delId,
+                    details: delName,
+                  },
+                ]}
+                confirmKeyword={delId}
+                confirmButtonText="Delete Template"
+                description={`Permanently delete unused template "${delId}" from Google Cloud Model Armor.`}
+                consequences={[
+                  'This template will be permanently removed from Model Armor.',
+                  'Any external app or script still referencing this template path would fail closed if it tries to invoke it.',
+                ]}
+                isLoading={actionBusyTemplate === delName}
+              />
+            );
+          })()}
         </div>
       )}
 

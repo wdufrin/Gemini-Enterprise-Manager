@@ -17,11 +17,12 @@
 import React, { useState } from 'react';
 import InfoTooltip from '../../InfoTooltip';
 import { BannedPhraseItem, BannedPhraseMatchType } from './types';
+import { ModelArmorTemplate } from '../../../services/api/modelArmor';
 
 export interface ModelArmorSectionProps {
   customerPolicy: string;
   handleChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => void;
-  templates: any[];
+  templates: ModelArmorTemplate[];
   selectedInputTemplate: string;
   selectedOutputTemplate: string;
   failureMode: string;
@@ -43,7 +44,7 @@ export interface ModelArmorSectionProps {
   agentReasoningHidden?: boolean;
   onAgentReasoningHiddenChange?: (hidden: boolean) => void;
   onUpdateTemplateEnforcement?: (
-    template: any,
+    template: ModelArmorTemplate,
     nextEnforcement: 'INSPECT_AND_BLOCK' | 'INSPECT_ONLY',
   ) => Promise<void>;
   isUpdatingTemplateEnforcement?: boolean;
@@ -99,7 +100,7 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
           const found = findTemplateByNameOrSuffix(name);
           return found ? [found.name, found] : null;
         })
-        .filter((entry): entry is [string, any] => Boolean(entry)),
+        .filter((entry): entry is [string, ModelArmorTemplate] => Boolean(entry)),
     ).values(),
   );
   const inspectOnlyTemplates = selectedTemplateObjects.filter(
@@ -176,12 +177,13 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
                 <option value={resolvedInputValue}>{resolvedInputValue.split('/').pop()} (attached)</option>
               )}
               {templates.map(t => {
-                const tId = t.name.split('/').pop();
-                const loc = t.name.split('/')[3];
+                const tName = t.name || '';
+                const tId = tName.split('/').pop() || tName;
+                const loc = tName.split('/')[3] || 'global';
                 const modeLabel =
                   t.templateMetadata?.enforcementType === 'INSPECT_ONLY' ? 'INSPECT ONLY' : 'BLOCKING';
                 return (
-                  <option key={t.name} value={t.name}>{tId} ({loc}) — {modeLabel}</option>
+                  <option key={tName} value={tName}>{tId} ({loc}) — {modeLabel}</option>
                 );
               })}
             </select>
@@ -202,12 +204,13 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
                 <option value={resolvedOutputValue}>{resolvedOutputValue.split('/').pop()} (attached)</option>
               )}
               {templates.map(t => {
-                const tId = t.name.split('/').pop();
-                const loc = t.name.split('/')[3];
+                const tName = t.name || '';
+                const tId = tName.split('/').pop() || tName;
+                const loc = tName.split('/')[3] || 'global';
                 const modeLabel =
                   t.templateMetadata?.enforcementType === 'INSPECT_ONLY' ? 'INSPECT ONLY' : 'BLOCKING';
                 return (
-                  <option key={t.name} value={t.name}>{tId} ({loc}) — {modeLabel}</option>
+                  <option key={tName} value={tName}>{tId} ({loc}) — {modeLabel}</option>
                 );
               })}
             </select>
@@ -253,17 +256,18 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
                 Blocking is NOT active — selected template is set to INSPECT_ONLY
               </div>
               <p className="text-amber-200/90">
-                {inspectOnlyTemplates.map((t) => t.name.split('/').pop()).join(', ')} currently logs violations
+                {inspectOnlyTemplates.map((t) => (t.name || '').split('/').pop()).join(', ')} currently logs violations
                 without blocking them (even when Failure Mode is <code className="text-amber-100">FAIL_CLOSED</code>).
               </p>
             </div>
             {onUpdateTemplateEnforcement && (
               <div className="flex flex-wrap gap-2 shrink-0">
                 {inspectOnlyTemplates.map((tpl) => {
-                  const tplId = tpl.name.split('/').pop();
+                  const tplName = tpl.name || '';
+                  const tplId = tplName.split('/').pop() || tplName;
                   return (
                     <button
-                      key={tpl.name}
+                      key={tplName}
                       type="button"
                       disabled={isUpdatingTemplateEnforcement}
                       onClick={() => onUpdateTemplateEnforcement(tpl, 'INSPECT_AND_BLOCK')}
@@ -289,7 +293,7 @@ export const ModelArmorSection: React.FC<ModelArmorSectionProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
               <span>
                 <strong>Enforcement Active:</strong>{' '}
-                {blockingTemplates.map((t) => t.name.split('/').pop()).join(', ')} is configured for{' '}
+                {blockingTemplates.map((t) => (t.name || '').split('/').pop()).join(', ')} is configured for{' '}
                 <code className="text-emerald-100 font-semibold">INSPECT_AND_BLOCK</code>.
               </span>
             </div>
