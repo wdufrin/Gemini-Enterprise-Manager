@@ -115,6 +115,8 @@ const InnerApp: React.FC = () => {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const userEmailRef = useRef<string | null>(null);
   const accessTokenRef = useRef<string>('');
+  const projectNumberRef = useRef<string>(projectNumber);
+  const projectIdRef = useRef<string>(projectId);
   const tokenClient = useRef<GoogleTokenClient | null>(null);
   const tokenExpiryRef = useRef<number | null>(null);
   const isRenewingRef = useRef<boolean>(false);
@@ -122,6 +124,11 @@ const InnerApp: React.FC = () => {
   useEffect(() => {
     accessTokenRef.current = accessToken;
   }, [accessToken]);
+
+  useEffect(() => {
+    projectNumberRef.current = projectNumber;
+    projectIdRef.current = projectId;
+  }, [projectNumber, projectId]);
 
   // Load client ID from storage, env variables, or config.json
   useEffect(() => {
@@ -418,6 +425,45 @@ const InnerApp: React.FC = () => {
       }
     }
   }, []);
+
+  // Dev-only in-memory tab sync (never persisted to storage, tree-shaken out of production builds):
+  // allows fresh local-dev tabs in the same browser profile to inherit an active signed-in session.
+  useEffect(() => {
+    const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+    if (!isDev || typeof BroadcastChannel === 'undefined') return;
+
+    const channel = new BroadcastChannel('gem-dev-session-sync');
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event.data as
+        | { type?: string; accessToken?: string; projectNumber?: string; projectId?: string }
+        | undefined;
+      if (!data?.type) return;
+      if (data.type === 'REQUEST_DEV_SESSION' && accessTokenRef.current) {
+        channel.postMessage({
+          type: 'DEV_SESSION',
+          accessToken: accessTokenRef.current,
+          projectNumber: projectNumberRef.current,
+          projectId: projectIdRef.current,
+        });
+      } else if (data.type === 'DEV_SESSION' && data.accessToken && !accessTokenRef.current) {
+        void handleSetAccessToken(data.accessToken);
+        if (data.projectNumber) {
+          setProjectNumber(data.projectNumber);
+          sessionStorage.setItem('agentspace-projectNumber', data.projectNumber);
+        }
+        if (data.projectId) {
+          setProjectId(data.projectId);
+          sessionStorage.setItem('agentspace-projectId', data.projectId);
+        }
+      }
+    };
+
+    if (!accessTokenRef.current) {
+      channel.postMessage({ type: 'REQUEST_DEV_SESSION' });
+    }
+
+    return () => channel.close();
+  }, [handleSetAccessToken]);
 
   // Proactive background token renewal before expiration (within 5 minutes)
   useEffect(() => {
