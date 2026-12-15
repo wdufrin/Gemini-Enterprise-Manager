@@ -32,6 +32,7 @@ import JSZip from 'jszip';
 import DestructiveConfirmModal from '../DestructiveConfirmModal';
 import ExportSkillsModal from '../assistants/ExportSkillsModal';
 import { useToast } from '../../context/ToastContext';
+import { useProjectEnrollment } from '../../context/ProjectEnrollmentContext';
 import { toErrorMessage } from '../../utils/errors';
 import { useModalA11y } from '../../hooks/useModalA11y';
 import {
@@ -94,6 +95,7 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const mdFileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
+  const { isGeminiAgentSaas } = useProjectEnrollment();
   const [activeTab, setActiveTab] = useState<'overview' | 'revisions' | 'findings' | 'access' | 'json'>('overview');
   const [iamPolicy, setIamPolicy] = useState<IamPolicy | null>(null);
   const [isLoadingIam, setIsLoadingIam] = useState(false);
@@ -1579,70 +1581,97 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            {availableEngines.length > 0 && (
-              <div
-                className="flex items-center bg-gray-900 border border-gray-700 rounded-lg px-2 py-1 max-w-[200px]"
-                title="Target Gemini Enterprise App"
+            {isGeminiAgentSaas ? (
+              <button
+                type="button"
+                data-testid="ga-saas-share-skill-footer-btn"
+                onClick={async () => {
+                  setActiveTab('access');
+                  if (!skill?.name) return;
+                  setIsLoadingIam(true);
+                  setIamError(null);
+                  try {
+                    const policy = await api.getSkillIamPolicy(skill.name, config);
+                    setIamPolicy(policy);
+                  } catch (err: unknown) {
+                    setIamError(toErrorMessage(err, 'Failed to load skill IAM policy.'));
+                  } finally {
+                    setIsLoadingIam(false);
+                  }
+                }}
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0"
+                title="Share this skill with your organization domain or groups via Agent Registry IAM"
               >
-                <span className="text-[11px] text-gray-400 font-semibold mr-1.5 shrink-0">App:</span>
+                <span>👥 Share with Org Users</span>
+              </button>
+            ) : (
+              <>
+                {availableEngines.length > 0 && (
+                  <div
+                    className="flex items-center bg-gray-900 border border-gray-700 rounded-lg px-2 py-1 max-w-[200px]"
+                    title="Target Gemini Enterprise App"
+                  >
+                    <span className="text-[11px] text-gray-400 font-semibold mr-1.5 shrink-0">App:</span>
+                    <select
+                      aria-label="Target Gemini Enterprise App"
+                      value={selectedEngineId}
+                      onChange={(e) => setSelectedEngineId(e.target.value)}
+                      className="bg-transparent text-xs text-blue-300 font-bold focus:outline-none cursor-pointer truncate max-w-[140px]"
+                    >
+                      {availableEngines.map((eng: AppEngine) => {
+                        const id = eng.name ? eng.name.split('/').pop() : (eng.id as string | undefined);
+                        const label = eng.displayName || id || '';
+                        return (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
                 <select
-                  aria-label="Target Gemini Enterprise App"
-                  value={selectedEngineId}
-                  onChange={(e) => setSelectedEngineId(e.target.value)}
-                  className="bg-transparent text-xs text-blue-300 font-bold focus:outline-none cursor-pointer truncate max-w-[140px]"
+                  aria-label="Gemini Enterprise deployment mode"
+                  data-testid="ge-deploy-mode-select"
+                  value={deployMode}
+                  onChange={(e) => setDeployMode(e.target.value as 'LINKED_REGISTRY' | 'INLINE_COPY')}
+                  className="px-2.5 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-xs text-gray-200 font-semibold focus:outline-none focus:border-blue-500"
+                  title="Choose whether to link directly to this Agent Registry resource or copy inline SKILL.md instructions"
                 >
-                  {availableEngines.map((eng: AppEngine) => {
-                    const id = eng.name ? eng.name.split('/').pop() : (eng.id as string | undefined);
-                    const label = eng.displayName || id || '';
-                    return (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    );
-                  })}
+                  <option value="LINKED_REGISTRY">🔗 Link Registry Skill</option>
+                  <option value="INLINE_COPY">📄 Copy Inline SKILL.md</option>
                 </select>
-              </div>
+
+                <label
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-xs cursor-pointer transition-colors ${
+                    preinstallOnGeDeploy
+                      ? 'bg-emerald-950/50 border-emerald-600/80 text-emerald-200 font-semibold'
+                      : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-600'
+                  }`}
+                  title="Automatically pre-install and enable this skill for all users after publishing (defaultAgentUserData.installed = true)"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="ge-deploy-preinstall-checkbox"
+                    checked={preinstallOnGeDeploy}
+                    onChange={(e) => setPreinstallOnGeDeploy(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-gray-600 bg-gray-900 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <span>⚡ Pre-install for all</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleDeployToGeEngine}
+                  disabled={isUpdating}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0"
+                  title="Publishes this skill into the selected Gemini Enterprise App's Browse skills gallery (+ Install)"
+                >
+                  <span>{deploySuccess ? '✓ Published to Gallery!' : '🚀 Publish to GE Gallery'}</span>
+                </button>
+              </>
             )}
-
-            <select
-              aria-label="Gemini Enterprise deployment mode"
-              data-testid="ge-deploy-mode-select"
-              value={deployMode}
-              onChange={(e) => setDeployMode(e.target.value as 'LINKED_REGISTRY' | 'INLINE_COPY')}
-              className="px-2.5 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-xs text-gray-200 font-semibold focus:outline-none focus:border-blue-500"
-              title="Choose whether to link directly to this Agent Registry resource or copy inline SKILL.md instructions"
-            >
-              <option value="LINKED_REGISTRY">🔗 Link Registry Skill</option>
-              <option value="INLINE_COPY">📄 Copy Inline SKILL.md</option>
-            </select>
-
-            <label
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-xs cursor-pointer transition-colors ${
-                preinstallOnGeDeploy
-                  ? 'bg-emerald-950/50 border-emerald-600/80 text-emerald-200 font-semibold'
-                  : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-600'
-              }`}
-              title="Automatically pre-install and enable this skill for all users after publishing (defaultAgentUserData.installed = true)"
-            >
-              <input
-                type="checkbox"
-                data-testid="ge-deploy-preinstall-checkbox"
-                checked={preinstallOnGeDeploy}
-                onChange={(e) => setPreinstallOnGeDeploy(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-gray-600 bg-gray-900 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
-              />
-              <span>⚡ Pre-install for all</span>
-            </label>
-
-            <button
-              type="button"
-              onClick={handleDeployToGeEngine}
-              disabled={isUpdating}
-              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0"
-              title="Publishes this skill into the selected Gemini Enterprise App's Browse skills gallery (+ Install)"
-            >
-              <span>{deploySuccess ? '✓ Published to Gallery!' : '🚀 Publish to GE Gallery'}</span>
-            </button>
 
             {!isFirstPartySkill &&
               (skill.state !== 'STATE_ACTIVE' ? (

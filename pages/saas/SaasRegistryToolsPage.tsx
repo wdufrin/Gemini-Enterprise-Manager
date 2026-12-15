@@ -55,6 +55,33 @@ const parseDescriptionField = (raw?: string): ParsedDescription => {
   return { text: trimmed };
 };
 
+/**
+ * Strips noisy internal connector instance suffixes like " - google_calendar_pfe_1ae57189f321"
+ * while keeping the clean human-readable connector title.
+ */
+const formatCleanTitle = (displayName?: string, fallbackName?: string): string => {
+  const raw = (displayName || fallbackName?.split('/').pop() || 'Unnamed Resource').trim();
+  const stripped = raw.replace(/\s+-\s+[a-z0-9_]+_pfe_[a-f0-9]+$/i, '').trim();
+  return stripped || raw;
+};
+
+const getMonogram = (title: string): string => {
+  const words = title.split(/[\s._-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  return title.slice(0, 2).toUpperCase();
+};
+
+const getHostLabel = (url?: string): string => {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+};
+
 export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
   projectId,
   projectNumber,
@@ -63,6 +90,7 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
   const [activeTab, setActiveTab] = useState<RegistrySubTab>('mcp');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
+  const [expandedMode, setExpandedMode] = useState<'tools' | 'json'>('tools');
 
   const [isLoading, setIsLoading] = useState(true);
   const [mcpServers, setMcpServers] = useState<RegistryMcpServer[]>([]);
@@ -128,6 +156,11 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
 
   const query = searchQuery.trim().toLowerCase();
 
+  const totalToolsCount = useMemo(
+    () => mcpServers.reduce((acc, s) => acc + (Array.isArray(s.tools) ? s.tools.length : 0), 0),
+    [mcpServers],
+  );
+
   const filteredMcp = useMemo(
     () =>
       mcpServers.filter((m) => {
@@ -167,10 +200,19 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
     [endpoints, query],
   );
 
+  const toggleExpand = (resourceName: string, mode: 'tools' | 'json') => {
+    if (expandedItem === resourceName && expandedMode === mode) {
+      setExpandedItem(null);
+      return;
+    }
+    setExpandedItem(resourceName);
+    setExpandedMode(mode);
+  };
+
   return (
-    <div data-testid="saas-registry-tools-page" className="max-w-7xl mx-auto space-y-6">
+    <div data-testid="saas-registry-tools-page" className="max-w-7xl mx-auto space-y-5">
       {/* Header */}
-      <div className="rounded-2xl bg-gray-900/80 border border-gray-800 p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="rounded-2xl bg-gradient-to-r from-gray-900 via-gray-900 to-blue-950/40 border border-gray-800 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/40">
@@ -180,19 +222,36 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">Registry &amp; Connected Tools</h1>
           <p className="text-xs text-gray-400 max-w-2xl">
-            Live MCP servers, connected Workspace/3P connectors, A2A agents, and endpoints registered in{' '}
-            <code className="text-gray-300">agentregistry.googleapis.com/v1</code> for this Gemini Agent SaaS workspace.
-            *(Per-user VMaaS sandboxes are ephemeral and not exposed via public APIs.)*
+            Live MCP servers, connected Workspace &amp; third-party connectors, A2A agents, and endpoints available to
+            this Gemini Agent SaaS workspace.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadRegistry()}
-          disabled={isLoading}
-          className="px-3.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors disabled:opacity-50 shrink-0"
-        >
-          {isLoading ? 'Refreshing...' : 'Refresh Registry'}
-        </button>
+
+        {/* Compact KPI Strip + Refresh */}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex items-center divide-x divide-gray-800 rounded-xl bg-gray-950/70 border border-gray-800 px-3 py-2 text-center">
+            <div className="px-3">
+              <div className="text-base font-bold text-white leading-none">{mcpServers.length}</div>
+              <div className="text-[10px] text-gray-400 mt-1">Connectors</div>
+            </div>
+            <div className="px-3">
+              <div className="text-base font-bold text-emerald-300 leading-none">{totalToolsCount}</div>
+              <div className="text-[10px] text-gray-400 mt-1">MCP Tools</div>
+            </div>
+            <div className="px-3">
+              <div className="text-base font-bold text-blue-300 leading-none">{agents.length}</div>
+              <div className="text-[10px] text-gray-400 mt-1">Agents</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadRegistry()}
+            disabled={isLoading}
+            className="px-3.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors disabled:opacity-50"
+          >
+            {isLoading ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       {warnings.length > 0 && (
@@ -209,27 +268,42 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
         <div className="inline-flex bg-gray-900 p-1 rounded-lg border border-gray-800">
           <button
             type="button"
-            onClick={() => setActiveTab('mcp')}
+            onClick={() => {
+              setActiveTab('mcp');
+              setExpandedItem(null);
+            }}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-              activeTab === 'mcp' ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50' : 'text-gray-400 hover:text-white'
+              activeTab === 'mcp'
+                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50'
+                : 'text-gray-400 hover:text-white border border-transparent'
             }`}
           >
             MCP Servers &amp; Connectors ({mcpServers.length})
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('agents')}
+            onClick={() => {
+              setActiveTab('agents');
+              setExpandedItem(null);
+            }}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-              activeTab === 'agents' ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50' : 'text-gray-400 hover:text-white'
+              activeTab === 'agents'
+                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50'
+                : 'text-gray-400 hover:text-white border border-transparent'
             }`}
           >
             Registry Agents ({agents.length})
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('endpoints')}
+            onClick={() => {
+              setActiveTab('endpoints');
+              setExpandedItem(null);
+            }}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-              activeTab === 'endpoints' ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50' : 'text-gray-400 hover:text-white'
+              activeTab === 'endpoints'
+                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50'
+                : 'text-gray-400 hover:text-white border border-transparent'
             }`}
           >
             Endpoints ({endpoints.length})
@@ -240,7 +314,7 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Filter by name, ID, or description..."
+          placeholder="Search connectors, tools, or agents..."
           aria-label="Filter registry resources"
           className="w-full sm:w-72 px-3 py-1.5 bg-gray-900 border border-gray-700 rounded-lg text-xs text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500"
         />
@@ -257,68 +331,165 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
             No MCP servers or connectors found{query ? ` matching "${searchQuery}"` : ''}.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filteredMcp.map((server) => {
               const parsed = parseDescriptionField(server.description);
+              const title = formatCleanTitle(server.displayName, server.name);
+              const tools = Array.isArray(server.tools) ? server.tools : [];
+              const interfaces = Array.isArray(server.interfaces) ? server.interfaces : [];
               const isExpanded = expandedItem === server.name;
-              const toolCount = Array.isArray(server.tools) ? server.tools.length : 0;
+
               return (
                 <div
                   key={server.name}
-                  className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 space-y-2.5"
+                  className={`rounded-xl bg-gray-900/80 border transition-colors flex flex-col justify-between ${
+                    isExpanded
+                      ? 'md:col-span-2 xl:col-span-3 border-emerald-700/70'
+                      : 'border-gray-800 hover:border-gray-700'
+                  }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-white">
-                          {server.displayName || server.name.split('/').pop()}
-                        </span>
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-blue-950/80 border border-blue-800/60 text-blue-300 font-bold text-xs flex items-center justify-center shrink-0">
+                        {getMonogram(title)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-white truncate" title={server.displayName || title}>
+                            {title}
+                          </h3>
+                          {parsed.version && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700 shrink-0">
+                              v{parsed.version}
+                            </span>
+                          )}
+                        </div>
                         {parsed.connectorType && (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-900/60 text-indigo-200 border border-indigo-700/60">
+                          <div className="text-[11px] font-mono text-indigo-300/90 truncate mt-0.5">
                             {parsed.connectorType}
-                          </span>
-                        )}
-                        {parsed.version && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700">
-                            v{parsed.version}
-                          </span>
-                        )}
-                        {toolCount > 0 && (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-900/50 text-emerald-200 border border-emerald-700/60">
-                            {toolCount} tool{toolCount === 1 ? '' : 's'}
-                          </span>
+                          </div>
                         )}
                       </div>
-                      {parsed.text && <p className="text-xs text-gray-300">{parsed.text}</p>}
-                      <div className="text-[11px] font-mono text-gray-500 break-all">{server.name}</div>
+                    </div>
+
+                    {parsed.text && (
+                      <p className="text-xs text-gray-400 line-clamp-2 leading-relaxed">{parsed.text}</p>
+                    )}
+                  </div>
+
+                  {/* Card Footer */}
+                  <div className="px-4 py-2.5 bg-gray-950/50 border-t border-gray-800/80 rounded-b-xl flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(server.name, 'tools')}
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                          isExpanded && expandedMode === 'tools'
+                            ? 'bg-emerald-600/30 text-emerald-200 border-emerald-500/60'
+                            : 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'
+                        }`}
+                      >
+                        {tools.length} tool{tools.length === 1 ? '' : 's'}
+                      </button>
+                      {interfaces[0]?.url && (
+                        <span
+                          className="text-[10px] font-mono text-gray-500 truncate hidden sm:inline"
+                          title={interfaces[0].url}
+                        >
+                          {getHostLabel(interfaces[0].url)}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"
-                      onClick={() => setExpandedItem(isExpanded ? null : server.name)}
-                      className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-semibold text-gray-300 shrink-0"
+                      onClick={() => toggleExpand(server.name, 'json')}
+                      className="text-[11px] font-semibold text-gray-400 hover:text-white shrink-0"
                     >
-                      {isExpanded ? 'Hide JSON' : 'Inspect JSON'}
+                      {isExpanded && expandedMode === 'json' ? 'Close JSON' : 'JSON'}
                     </button>
                   </div>
 
-                  {Array.isArray(server.interfaces) && server.interfaces.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {server.interfaces.map((iface, idx) => (
-                        <span
-                          key={`${server.name}-iface-${idx}`}
-                          className="text-[11px] font-mono px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-blue-300 break-all"
-                        >
-                          {iface.protocolBinding ? `${iface.protocolBinding}: ` : ''}
-                          {iface.url}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
+                  {/* Expanded Drawer */}
                   {isExpanded && (
-                    <pre className="mt-2 p-3 rounded-lg bg-gray-950 border border-gray-800 text-[11px] font-mono text-gray-300 overflow-x-auto max-h-72">
-                      {JSON.stringify(server, null, 2)}
-                    </pre>
+                    <div className="p-4 border-t border-gray-800 bg-gray-950/70 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-gray-400">
+                        <span className="break-all">{server.name}</span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMode('tools')}
+                            className={`px-2 py-0.5 rounded ${
+                              expandedMode === 'tools' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            Tools &amp; Endpoints
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMode('json')}
+                            className={`px-2 py-0.5 rounded ${
+                              expandedMode === 'json' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            Raw JSON
+                          </button>
+                        </div>
+                      </div>
+
+                      {expandedMode === 'tools' ? (
+                        <div className="space-y-3">
+                          {interfaces.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                Interfaces
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {interfaces.map((iface, idx) => (
+                                  <span
+                                    key={`${server.name}-iface-${idx}`}
+                                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-gray-900 border border-gray-800 text-blue-300 break-all"
+                                  >
+                                    {iface.protocolBinding ? `${iface.protocolBinding}: ` : ''}
+                                    {iface.url}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {tools.length > 0 ? (
+                            <div className="space-y-1.5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                Exposed MCP Tools ({tools.length})
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                                {tools.map((tool, idx) => (
+                                  <div
+                                    key={`${server.name}-tool-${tool.name || idx}`}
+                                    className="p-2.5 rounded-lg bg-gray-900/90 border border-gray-800"
+                                  >
+                                    <div className="text-xs font-mono font-semibold text-emerald-300 truncate">
+                                      {tool.name || `tool_${idx}`}
+                                    </div>
+                                    {tool.description && (
+                                      <div className="text-[11px] text-gray-400 mt-0.5 line-clamp-2">
+                                        {tool.description}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-xs text-gray-500 italic">No individual tool metadata published.</div>
+                          )}
+                        </div>
+                      ) : (
+                        <pre className="p-3 rounded-lg bg-gray-900 border border-gray-800 text-[11px] font-mono text-gray-300 overflow-x-auto max-h-72">
+                          {JSON.stringify(server, null, 2)}
+                        </pre>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -331,45 +502,60 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
             No Registry agents found{query ? ` matching "${searchQuery}"` : ''}.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredAgents.map((agent) => {
+              const title = formatCleanTitle(agent.displayName, agent.name);
               const isExpanded = expandedItem === agent.name;
               return (
                 <div
                   key={agent.name}
-                  className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 space-y-2.5"
+                  className={`rounded-xl bg-gray-900/80 border transition-colors flex flex-col justify-between ${
+                    isExpanded ? 'md:col-span-2 border-emerald-700/70' : 'border-gray-800 hover:border-gray-700'
+                  }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-white">
-                          {agent.displayName || agent.name.split('/').pop()}
-                        </span>
-                        {agent.version && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700">
-                            v{agent.version}
-                          </span>
+                  <div className="p-4 space-y-2.5">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-emerald-950/80 border border-emerald-800/60 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">
+                        {getMonogram(title)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-white truncate">{title}</h3>
+                          {agent.version && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-300 border border-gray-700">
+                              v{agent.version}
+                            </span>
+                          )}
+                        </div>
+                        {agent.agentId && (
+                          <div className="text-[11px] font-mono text-emerald-300/80 truncate mt-0.5" title={agent.agentId}>
+                            {agent.agentId}
+                          </div>
                         )}
                       </div>
-                      {agent.description && <p className="text-xs text-gray-300">{agent.description}</p>}
-                      {agent.agentId && (
-                        <div className="text-[11px] font-mono text-emerald-300/90 break-all">{agent.agentId}</div>
-                      )}
-                      <div className="text-[11px] font-mono text-gray-500 break-all">{agent.name}</div>
                     </div>
+                    {agent.description && (
+                      <p className="text-xs text-gray-400 line-clamp-3 leading-relaxed">{agent.description}</p>
+                    )}
+                  </div>
+
+                  <div className="px-4 py-2.5 bg-gray-950/50 border-t border-gray-800/80 rounded-b-xl flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-gray-500 truncate">{agent.name.split('/').pop()}</span>
                     <button
                       type="button"
-                      onClick={() => setExpandedItem(isExpanded ? null : agent.name)}
-                      className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-semibold text-gray-300 shrink-0"
+                      onClick={() => toggleExpand(agent.name, 'json')}
+                      className="text-[11px] font-semibold text-gray-400 hover:text-white shrink-0"
                     >
                       {isExpanded ? 'Hide JSON' : 'Inspect JSON'}
                     </button>
                   </div>
 
                   {isExpanded && (
-                    <pre className="mt-2 p-3 rounded-lg bg-gray-950 border border-gray-800 text-[11px] font-mono text-gray-300 overflow-x-auto max-h-72">
-                      {JSON.stringify(agent, null, 2)}
-                    </pre>
+                    <div className="p-4 border-t border-gray-800 bg-gray-950/70">
+                      <pre className="p-3 rounded-lg bg-gray-900 border border-gray-800 text-[11px] font-mono text-gray-300 overflow-x-auto max-h-72">
+                        {JSON.stringify(agent, null, 2)}
+                      </pre>
+                    </div>
                   )}
                 </div>
               );
@@ -381,25 +567,26 @@ export const SaasRegistryToolsPage: React.FC<SaasRegistryToolsPageProps> = ({
           No Agent Registry endpoints configured{query ? ` matching "${searchQuery}"` : ''}.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredEndpoints.map((ep) => {
+            const title = formatCleanTitle(ep.displayName, ep.name);
             const isExpanded = expandedItem === ep.name;
             return (
-              <div key={ep.name} className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 space-y-2">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+              <div
+                key={ep.name}
+                className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
-                    <div className="text-sm font-bold text-white">
-                      {ep.displayName || ep.name.split('/').pop()}
-                    </div>
-                    {ep.description && <p className="text-xs text-gray-300">{ep.description}</p>}
-                    <div className="text-[11px] font-mono text-gray-500 break-all">{ep.name}</div>
+                    <div className="text-sm font-bold text-white truncate">{title}</div>
+                    {ep.description && <p className="text-xs text-gray-400">{ep.description}</p>}
                   </div>
                   <button
                     type="button"
-                    onClick={() => setExpandedItem(isExpanded ? null : ep.name)}
-                    className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-semibold text-gray-300 shrink-0"
+                    onClick={() => toggleExpand(ep.name, 'json')}
+                    className="text-[11px] font-semibold text-gray-400 hover:text-white shrink-0"
                   >
-                    {isExpanded ? 'Hide JSON' : 'Inspect JSON'}
+                    {isExpanded ? 'Hide JSON' : 'JSON'}
                   </button>
                 </div>
                 {isExpanded && (

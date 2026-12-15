@@ -451,7 +451,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   {isGeminiAgentSaas ? 'Gemini Agent SaaS' : 'Gemini Enterprise'}
                 </span>
                 <span className="text-[10px] text-gray-400 font-mono mt-1">
-                  {isGeminiAgentSaas ? 'GHP Control Plane' : 'Control Plane · v0.1215.424'}
+                  {isGeminiAgentSaas ? 'GHP Control Plane' : 'Control Plane · v0.1215.425'}
                 </span>
               </div>
             )}
