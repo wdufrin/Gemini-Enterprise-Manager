@@ -26,7 +26,28 @@ export interface PublishSkillDraft {
   displayName: string;
   description: string;
   instruction: string;
+  mcpServerUrn?: string;
+  connectorLabel?: string;
 }
+
+const injectMcpServerUrnIntoSkillMd = (mdText: string, urn: string): string => {
+  const cleanUrn = urn.trim();
+  if (!cleanUrn) return mdText;
+  const fmMatch = mdText.match(/^(---\s*\r?\n)([\s\S]*?)(\r?\n---)/);
+  if (!fmMatch) {
+    return `---\nmetadata:\n  mcp_server_urn: ${cleanUrn}\n---\n\n${mdText}`;
+  }
+  const [, open, body, close] = fmMatch;
+  if (/^\s*mcp_server_urn:/m.test(body)) {
+    const updatedBody = body.replace(/^(\s*mcp_server_urn:).*$/m, `$1 ${cleanUrn}`);
+    return mdText.replace(fmMatch[0], `${open}${updatedBody}${close}`);
+  }
+  if (/^metadata:\s*$/m.test(body)) {
+    const updatedBody = body.replace(/^metadata:\s*$/m, `metadata:\n  mcp_server_urn: ${cleanUrn}`);
+    return mdText.replace(fmMatch[0], `${open}${updatedBody}${close}`);
+  }
+  return mdText.replace(fmMatch[0], `${open}${body}\nmetadata:\n  mcp_server_urn: ${cleanUrn}${close}`);
+};
 
 interface PublishSkillModalProps {
   isOpen: boolean;
@@ -131,6 +152,9 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
   const [targetState, setTargetState] = useState<'TARGET_STATE_ACTIVE' | 'TARGET_STATE_DRAFT'>('TARGET_STATE_ACTIVE');
   const [shareOnPublish, setShareOnPublish] = useState(false);
   const [sharePrincipal, setSharePrincipal] = useState(defaultDomainPrincipal);
+  const [bindToConnector, setBindToConnector] = useState(false);
+  const [mcpServerUrn, setMcpServerUrn] = useState('');
+  const [connectorLabel, setConnectorLabel] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('brandVoice');
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +165,9 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       setDisplayName(initialDraft.displayName);
       setDescription(initialDraft.description);
       setInstruction(initialDraft.instruction);
+      setMcpServerUrn(initialDraft.mcpServerUrn || '');
+      setConnectorLabel(initialDraft.connectorLabel || '');
+      setBindToConnector(Boolean(initialDraft.mcpServerUrn));
       setSelectedTemplate('');
       setSourceMode('INLINE_MARKDOWN');
       setError(null);
@@ -291,6 +318,7 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       return;
     }
 
+    const effectiveMcpUrn = bindToConnector ? mcpServerUrn.trim() : '';
     let initialRevision: RegistrySkill['initialRevision'];
     if (sourceMode === 'LOCAL_ZIP') {
       if (!localZipBase64) {
@@ -301,9 +329,21 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
         setError('The uploaded ZIP package must contain a SKILL.md file.');
         return;
       }
+      let finalZipB64 = localZipBase64;
+      if (effectiveMcpUrn) {
+        const repacked = await JSZip.loadAsync(localZipBase64, { base64: true });
+        const mdEntry =
+          repacked.file('SKILL.md') ||
+          Object.values(repacked.files).find((f) => !f.dir && /(?:^|\/)SKILL\.md$/i.test(f.name));
+        if (mdEntry) {
+          const origMd = await mdEntry.async('text');
+          repacked.file(mdEntry.name, injectMcpServerUrnIntoSkillMd(origMd, effectiveMcpUrn));
+          finalZipB64 = await repacked.generateAsync({ type: 'base64' });
+        }
+      }
       initialRevision = {
         archiveUploadSource: {
-          archiveContent: localZipBase64,
+          archiveContent: finalZipB64,
         },
       };
     } else if (sourceMode === 'GCS_URI') {
@@ -318,9 +358,10 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
         },
       };
     } else {
-      const skillMd =
+      const rawSkillMd =
         instruction.trim() ||
         `---\nname: ${sanitizedId}\ndescription: ${description.trim()}\n---\n\n# ${displayName.trim()}\n\n${description.trim()}`;
+      const skillMd = effectiveMcpUrn ? injectMcpServerUrnIntoSkillMd(rawSkillMd, effectiveMcpUrn) : rawSkillMd;
 
       if (scanningPolicy !== 'DISABLED') {
         const mdBytes = new TextEncoder().encode(skillMd).length;
@@ -346,9 +387,15 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
     setError(null);
 
     try {
+      const trimmedDesc = description.trim();
+      const finalDescription =
+        effectiveMcpUrn && !trimmedDesc.includes('mcp_server_urn:')
+          ? `${trimmedDesc}${trimmedDesc ? '\n\n' : ''}mcp_server_urn: ${effectiveMcpUrn}`
+          : trimmedDesc || undefined;
+
       const payload: Partial<RegistrySkill> = {
         displayName: displayName.trim(),
-        description: description.trim() || undefined,
+        description: finalDescription,
         type: 'SIMPLE',
         targetState,
         scanningConfig: {
@@ -363,7 +410,26 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
           ? createdSkill.name
           : `projects/${config.projectId}/locations/${config.appLocation || 'global'}/skills/private-${sanitizedId}`;
 
-      if (shareOnPublish && sharePrincipal.trim()) {
+      if (effectiveMcpUrn && typeof api.grantWorkspaceAgentsSkillAccess === 'function') {
+        try {
+          await api.grantWorkspaceAgentsSkillAccess(
+            skillResourceName,
+            config,
+            shareOnPublish && sharePrincipal.trim() ? sharePrincipal.trim() : undefined,
+          );
+          toast.success(
+            `Bound "${displayName.trim()}" to ${connectorLabel || 'MCP connector'} with workspace agent auto-mount${
+              shareOnPublish && sharePrincipal.trim() ? ` + shared with ${sharePrincipal.trim()}` : ''
+            }.`,
+          );
+        } catch (bindErr: unknown) {
+          toast.error(
+            `Skill published, but connector agent IAM binding failed: ${
+              bindErr instanceof Error ? bindErr.message : String(bindErr)
+            }`,
+          );
+        }
+      } else if (shareOnPublish && sharePrincipal.trim()) {
         try {
           if (typeof api.shareSkillWithOrgAndEnableActivation === 'function') {
             await api.shareSkillWithOrgAndEnableActivation(
@@ -816,6 +882,45 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
               <option value="TARGET_STATE_ACTIVE">🟢 Active (Live in Gallery)</option>
               <option value="TARGET_STATE_DRAFT">🟡 Draft (Staging Only)</option>
             </select>
+          </div>
+
+          {/* Connector-Bound Auto-Mount Option (mcp_server_urn + Workspace Agents principalSet) */}
+          <div className="p-3.5 bg-gray-900/60 rounded-lg border border-teal-700/40 space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="publish-skill-bind-connector-checkbox"
+                checked={bindToConnector}
+                onChange={(e) => setBindToConnector(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-800 text-teal-500 focus:ring-teal-500"
+              />
+              <div>
+                <span className="text-xs font-semibold text-teal-200 block">
+                  Bind to MCP Connector for Auto-Mount{connectorLabel ? ` (${connectorLabel})` : ''}
+                </span>
+                <span className="text-[11px] text-gray-400">
+                  Injects <code className="font-mono text-teal-300">metadata.mcp_server_urn</code> into{' '}
+                  <code className="font-mono">SKILL.md</code> (including inside uploaded ZIPs) and grants your
+                  workspace&apos;s Gemini Agents <code className="font-mono text-teal-300">principalSet</code> viewer
+                  access so the skill auto-mounts without the 500 KiB GAC UI cap.
+                </span>
+              </div>
+            </label>
+            {bindToConnector && (
+              <div className="pl-6">
+                <label htmlFor="publish-skill-mcp-urn" className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  Target MCP Server URN
+                </label>
+                <input
+                  id="publish-skill-mcp-urn"
+                  type="text"
+                  value={mcpServerUrn}
+                  onChange={(e) => setMcpServerUrn(e.target.value)}
+                  placeholder="urn:mcp:projects-123456:projects:123456:locations:global:discoveryengine:collections:my_connector:dataConnector"
+                  className="w-full px-3 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-teal-500"
+                />
+              </div>
+            )}
           </div>
 
           {/* Push / Share with All Users (Agent Registry Resource IAM) */}

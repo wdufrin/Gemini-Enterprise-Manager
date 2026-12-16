@@ -1470,34 +1470,65 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={isUpdatingIam}
-                    onClick={async () => {
-                      if (!skill?.name) return;
-                      setIsUpdatingIam(true);
-                      setIamError(null);
-                      try {
-                        const { policy, serviceAgent } = await api.grantDiscoveryEngineSkillActivation(
-                          skill.name,
-                          config,
-                        );
-                        setIamPolicy(policy);
-                        toast.success(
-                          `Enabled user self-activation: granted roles/agentregistry.admin to ${serviceAgent}.`,
-                        );
-                      } catch (err: unknown) {
-                        setIamError(
-                          toErrorMessage(err, 'Failed to grant Discovery Engine service agent activation role.'),
-                        );
-                      } finally {
-                        setIsUpdatingIam(false);
-                      }
-                    }}
-                    className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
-                  >
-                    {isUpdatingIam ? 'Updating Access...' : '⚡ Enable User Self-Activation (Discovery Engine SA)'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isUpdatingIam}
+                      onClick={async () => {
+                        if (!skill?.name) return;
+                        setIsUpdatingIam(true);
+                        setIamError(null);
+                        try {
+                          const { policy, serviceAgent } = await api.grantDiscoveryEngineSkillActivation(
+                            skill.name,
+                            config,
+                          );
+                          setIamPolicy(policy);
+                          toast.success(
+                            `Enabled user self-activation: granted roles/agentregistry.admin to ${serviceAgent}.`,
+                          );
+                        } catch (err: unknown) {
+                          setIamError(
+                            toErrorMessage(err, 'Failed to grant Discovery Engine service agent activation role.'),
+                          );
+                        } finally {
+                          setIsUpdatingIam(false);
+                        }
+                      }}
+                      className="px-3 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      {isUpdatingIam ? 'Updating...' : '⚡ User Self-Activation (DE SA)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUpdatingIam}
+                      onClick={async () => {
+                        if (!skill?.name) return;
+                        setIsUpdatingIam(true);
+                        setIamError(null);
+                        try {
+                          const { policy, agentPrincipalSet } = await api.grantWorkspaceAgentsSkillAccess(
+                            skill.name,
+                            config,
+                          );
+                          setIamPolicy(policy);
+                          toast.success(
+                            `Enabled workspace agent auto-mount: granted roles/agentregistry.viewer to ${agentPrincipalSet}.`,
+                          );
+                        } catch (err: unknown) {
+                          setIamError(
+                            toErrorMessage(err, 'Failed to grant workspace agent principalSet viewer role.'),
+                          );
+                        } finally {
+                          setIsUpdatingIam(false);
+                        }
+                      }}
+                      className="px-3 py-2 bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                      title="Grants roles/agentregistry.viewer to your workspace's Gemini Agents principalSet + Discovery Engine SA admin (for connector-bound auto-mount)"
+                    >
+                      {isUpdatingIam ? 'Updating...' : '🤖 Agent Auto-Mount (principalSet)'}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     disabled={isUpdatingIam || !newPrincipal.trim()}

@@ -238,12 +238,14 @@ export const deleteRegistrySkill = async (
   name: string,
   config: Config,
   pollOptions?: RegistryOperationPollOptions,
+  force: boolean = true,
 ): Promise<Record<string, unknown>> => {
   const { projectId, appLocation = "global" } = config;
   const resourceName = name.startsWith("projects/")
     ? name
     : `projects/${projectId}/locations/${appLocation}/skills/${name}`;
-  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${resourceName}`;
+  const query = force ? "?force=true" : "";
+  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${resourceName}${query}`;
   const raw = await gapiRequest<
     Record<string, unknown> | LongRunningOperationResponse<Record<string, unknown>>
   >(url, "DELETE", projectId);
@@ -928,6 +930,75 @@ export const shareSkillWithOrgAndEnableActivation = async (
     config,
   );
   return { policy, serviceAgent };
+};
+
+const resolveProjectOrgId = async (rawProject: string): Promise<string> => {
+  const trimmed = (rawProject || "").trim();
+  if (!trimmed) {
+    throw new Error("A GCP project ID or number is required.");
+  }
+  const res = await gapiRequest<{
+    ancestor?: Array<{ resourceId?: { type?: string; id?: string } }>;
+  }>(
+    `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(trimmed)}:getAncestry`,
+    "POST",
+    trimmed,
+    undefined,
+    {},
+  );
+  const orgNode = (res?.ancestor || []).find((a) => a.resourceId?.type === "organization");
+  const orgId = (orgNode?.resourceId?.id || "").trim();
+  if (!/^\d+$/.test(orgId)) {
+    throw new Error(`Could not resolve organization ID for project ${trimmed}.`);
+  }
+  return orgId;
+};
+
+/**
+ * Atomically grants workspace-wide agent auto-mount access on an Agent Registry Skill
+ * (matching GAC's connector-bound skill IAM model):
+ * - `roles/agentregistry.viewer` -> `principalSet://agents.global.org-<ORG_ID>.system.id.goog/attribute.platformContainer/aiplatform/projects/<PROJECT_NUMBER>`
+ * - `roles/agentregistry.admin`  -> `serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-discoveryengine.iam.gserviceaccount.com`
+ * Optionally also grants `roles/agentregistry.viewer` to a human org principal (e.g. `domain:example.com`)
+ * in the same atomic `setIamPolicy` call.
+ */
+export const grantWorkspaceAgentsSkillAccess = async (
+  skillName: string,
+  config: Config,
+  alsoGrantHumanPrincipal?: string,
+): Promise<{ policy: IamPolicy; agentPrincipalSet: string; serviceAgent: string }> => {
+  const cleanHuman = alsoGrantHumanPrincipal?.trim()
+    ? validateSkillIamMember(alsoGrantHumanPrincipal)
+    : "";
+  const [projectNumber, orgId] = await Promise.all([
+    resolveProjectNumber(config.projectId),
+    resolveProjectOrgId(config.projectId),
+  ]);
+  const agentPrincipalSet = `principalSet://agents.global.org-${orgId}.system.id.goog/attribute.platformContainer/aiplatform/projects/${projectNumber}`;
+  const serviceAgent = `serviceAccount:service-${projectNumber}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
+
+  const current = await getSkillIamPolicy(skillName, config);
+  const bindings = Array.isArray(current?.bindings)
+    ? current.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
+    : [];
+
+  mergeUnconditionalBinding(bindings, "roles/agentregistry.viewer", agentPrincipalSet);
+  if (cleanHuman) {
+    mergeUnconditionalBinding(bindings, "roles/agentregistry.viewer", cleanHuman);
+  }
+  mergeUnconditionalBinding(bindings, "roles/agentregistry.admin", serviceAgent);
+
+  const hasConditionalBindings = bindings.some((b) => Boolean(b.condition));
+  const policy = await setSkillIamPolicy(
+    skillName,
+    {
+      ...current,
+      ...(hasConditionalBindings ? { version: 3 } : {}),
+      bindings,
+    },
+    config,
+  );
+  return { policy, agentPrincipalSet, serviceAgent };
 };
 
 /**

@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import SaasAppShell from './SaasAppShell';
 import * as api from '../../services/apiService';
 import { ProjectEnrollmentProvider } from '../../context/ProjectEnrollmentContext';
+import { ToastProvider } from '../../context/ToastContext';
 
 describe('SaasAppShell & SaasOverviewPage', () => {
   beforeEach(() => {
@@ -82,7 +83,8 @@ describe('SaasAppShell & SaasOverviewPage', () => {
     const onSwitchToStandardUi = vi.fn();
 
     render(
-      <ProjectEnrollmentProvider
+      <ToastProvider>
+        <ProjectEnrollmentProvider
         projectId="project-2f5np15b5t35b"
         projectNumber="809593899908"
         isGapiReady={false}
@@ -108,7 +110,8 @@ describe('SaasAppShell & SaasOverviewPage', () => {
           onSwitchToStandardUi={onSwitchToStandardUi}
           onNavigateStandardPage={vi.fn()}
         />
-      </ProjectEnrollmentProvider>,
+      </ProjectEnrollmentProvider>
+      </ToastProvider>,
     );
 
     expect(screen.getByTestId('ga-saas-app-shell')).toBeTruthy();
@@ -128,12 +131,10 @@ describe('SaasAppShell & SaasOverviewPage', () => {
       );
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Inspect Registry & Tools/i }));
-    expect(await screen.findByTestId('saas-registry-tools-page')).toBeTruthy();
-    expect(await screen.findByText('Google Calendar')).toBeTruthy();
-    expect(screen.getByText('Import data from your Google Calendar.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Connectors & Agents/i }));
+    expect(await screen.findByTestId('saas-datastores-page')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Registry Agents/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^User Agents \(/i }));
     expect(await screen.findByText('Owner: wdufrin@wdufrin.altostrat.com')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Standard GE UI/i }));

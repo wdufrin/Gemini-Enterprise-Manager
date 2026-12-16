@@ -21,7 +21,7 @@ import { ModelArmorTemplate } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
 
-export type SaasSectionId = 'overview' | 'guardrails' | 'skills' | 'agents' | 'datastores' | 'licenses' | 'observability';
+export type SaasSectionId = 'overview' | 'guardrails' | 'skills' | 'datastores' | 'licenses' | 'observability';
 
 export interface SaasOverviewPageProps {
   projectId: string;
@@ -81,7 +81,6 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
   const [licenseSummary, setLicenseSummary] = useState<{ assigned: number; total: number } | null>(null);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [retentionDays, setRetentionDays] = useState<string>('30');
 
   const baseConfig: Config = useMemo(
     () => ({
@@ -117,9 +116,6 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
 
       if (engineRes.status === 'fulfilled') {
         setEngine(engineRes.value);
-        const sessionCfg = engineRes.value?.sessionConfig as { sessionTtl?: { days?: number } } | undefined;
-        const days = sessionCfg?.sessionTtl?.days;
-        if (days !== undefined) setRetentionDays(String(days));
       } else {
         setError(toErrorMessage(engineRes.reason, 'Failed to load global-gemini-enterprise engine.'));
       }
@@ -222,36 +218,6 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
         type: 'error',
         text: toErrorMessage(err, `Failed to update feature "${featureKey}".`),
       });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleSaveRetention = async () => {
-    if (!engine?.name) return;
-    const daysNum = Number(retentionDays);
-    if (!Number.isInteger(daysNum) || daysNum < 1 || daysNum > 3650) {
-      setActionMessage({ type: 'error', text: 'Retention days must be a whole number between 1 and 3650.' });
-      return;
-    }
-    setBusyKey('retention');
-    setActionMessage(null);
-    try {
-      const updated = await api.updateEngine(
-        engine.name,
-        {
-          sessionConfig: {
-            ...((engine.sessionConfig as Record<string, unknown>) || {}),
-            sessionTtl: { days: daysNum },
-          },
-        },
-        ['sessionConfig.sessionTtl'],
-        baseConfig,
-      );
-      setEngine(updated);
-      setActionMessage({ type: 'success', text: `Updated chat history retention to ${daysNum} days.` });
-    } catch (err: unknown) {
-      setActionMessage({ type: 'error', text: toErrorMessage(err, 'Failed to update chat history retention.') });
     } finally {
       setBusyKey(null);
     }
@@ -415,10 +381,10 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
           <div className="pt-2 border-t border-gray-800 flex justify-end">
             <button
               type="button"
-              onClick={() => onNavigateSection('agents')}
+              onClick={() => onNavigateSection('datastores')}
               className="text-xs font-semibold text-blue-400 hover:text-blue-300"
             >
-              Inspect Registry &amp; Tools →
+              Inspect Connectors &amp; Agents →
             </button>
           </div>
         </div>
@@ -502,53 +468,21 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
             <p className="text-xs text-gray-400">Workspace-wide retention and GA SaaS runtime notes.</p>
           </div>
 
-          <div className="space-y-2.5">
-            <label htmlFor="saas-retention-days" className="block text-xs font-semibold text-gray-300">
-              Chat History Retention (Days)
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="saas-retention-days"
-                type="number"
-                min={1}
-                max={3650}
-                value={retentionDays}
-                onChange={(e) => setRetentionDays(e.target.value)}
-                className="flex-1 bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
-              />
-              <button
-                type="button"
-                disabled={busyKey === 'retention'}
-                onClick={() => void handleSaveRetention()}
-                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white disabled:opacity-50"
-              >
-                {busyKey === 'retention' ? 'Saving...' : 'Save'}
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {[1, 30, 60, 90, 180].map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setRetentionDays(String(d))}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
-                    retentionDays === String(d)
-                      ? 'bg-blue-600 text-white border-blue-500'
-                      : 'bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700'
-                  }`}
-                >
-                  {d}d
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="p-3.5 rounded-lg bg-amber-950/25 border border-amber-800/50 text-xs text-amber-200/90 space-y-1.5">
             <div className="font-bold text-amber-300">GA SaaS Model Armor Runtime Note</div>
             <p>
               Gemini Agent SaaS evaluates <code className="text-amber-100">userPromptTemplate</code> in{' '}
               <code className="text-amber-100">us</code> on live prompts. Enable all desired filters (PI/Jailbreak,
               SDP, RAI, and Malicious URIs) on your unified input template.
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-gray-950/70 border border-gray-800 text-xs text-gray-400 space-y-1">
+            <div className="font-bold text-gray-300">Task Retention Notice</div>
+            <p>
+              Gemini Agent SaaS tasks are stored in Google-managed Task Service rather than legacy Discovery Engine
+              sessions, so <code className="text-gray-300">sessionConfig.sessionTtl</code> is not yet enforced on
+              Gemini Agent chat history.
             </p>
           </div>
         </div>

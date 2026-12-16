@@ -121,15 +121,41 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
     fetchSkills();
   }, [fetchSkills]);
 
-  // Extract unique publishers
+const getSkillPublisherKey = (skill: RegistrySkill): string => {
+  if (skill.publisher) {
+    return skill.publisher.split('/').pop() || skill.publisher;
+  }
+  const fm = skill.frontmatter as { metadata?: Record<string, unknown> } | undefined;
+  const hasMcpUrn =
+    (typeof fm?.metadata?.mcp_server_urn === 'string' && fm.metadata.mcp_server_urn.trim().length > 0) ||
+    /mcp_server_urn:\s*\S+/i.test(skill.description || '');
+  if (hasMcpUrn) return 'Connector-Bound (Org)';
+  return 'Org Custom (Private)';
+};
+
+const isOrgCustomSkill = (skill: RegistrySkill): boolean => !skill.publisher;
+
+const isConnectorBoundSkill = (skill: RegistrySkill): boolean => {
+  const fm = skill.frontmatter as { metadata?: Record<string, unknown> } | undefined;
+  return (
+    (typeof fm?.metadata?.mcp_server_urn === 'string' && fm.metadata.mcp_server_urn.trim().length > 0) ||
+    /mcp_server_urn:\s*\S+/i.test(skill.description || '')
+  );
+};
+
+// Extract unique publishers (including Org Custom & Connector-Bound skills without a `publisher` resource)
   const publishers = useMemo(() => {
     const pubSet = new Set<string>();
     skills.forEach((s) => {
-      if (s.publisher) {
-        pubSet.add(s.publisher.split('/').pop() || s.publisher);
-      }
+      pubSet.add(getSkillPublisherKey(s));
     });
-    return Array.from(pubSet);
+    return Array.from(pubSet).sort((a, b) => {
+      const aCustom = a.startsWith('Org Custom') || a.startsWith('Connector-Bound');
+      const bCustom = b.startsWith('Org Custom') || b.startsWith('Connector-Bound');
+      if (aCustom && !bCustom) return -1;
+      if (!aCustom && bCustom) return 1;
+      return a.localeCompare(b);
+    });
   }, [skills]);
 
   // Statistics
@@ -146,14 +172,19 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
   const filteredSkills = useMemo(() => {
     return skills.filter((skill) => {
       // Publisher filter
-      if (selectedPublisher !== 'ALL') {
-        const pub = skill.publisher ? skill.publisher.split('/').pop() : '';
+      if (selectedPublisher === '__ORG_ALL__') {
+        if (!isOrgCustomSkill(skill)) return false;
+      } else if (selectedPublisher === '__CONNECTOR_BOUND__') {
+        if (!isConnectorBoundSkill(skill)) return false;
+      } else if (selectedPublisher !== 'ALL') {
+        const pub = getSkillPublisherKey(skill);
         if (pub !== selectedPublisher) return false;
       }
 
       // Status filter
       if (selectedStatus === 'ACTIVE' && skill.state !== 'STATE_ACTIVE') return false;
-      if (selectedStatus === 'DRAFT' && skill.state !== 'STATE_DRAFT') return false;
+      if (selectedStatus === 'DRAFT' && skill.state !== 'STATE_DRAFT' && skill.state !== 'STATE_DISABLED') return false;
+      if (selectedStatus === 'DISABLED' && skill.state !== 'STATE_DISABLED') return false;
 
       // Scan Policy filter
       if (selectedScanFilter !== 'ALL') {
@@ -441,6 +472,8 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
             className="px-3 py-1.5 bg-gray-900 border border-gray-700 rounded-lg text-xs text-gray-300 focus:outline-none focus:border-blue-500"
           >
             <option value="ALL">All Publishers</option>
+            <option value="__ORG_ALL__">🏢 All Org Custom Skills</option>
+            <option value="__CONNECTOR_BOUND__">🔗 Connector-Bound (MCP)</option>
             {publishers.map((p) => (
               <option key={p} value={p}>
                 {p}
@@ -457,6 +490,7 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
             <option value="ALL">All Statuses</option>
             <option value="ACTIVE">🟢 Active</option>
             <option value="DRAFT">🟡 Draft / Disabled</option>
+            <option value="DISABLED">⛔ Disabled Only</option>
           </select>
 
           <select
@@ -578,8 +612,8 @@ const SkillsRegistryPage: React.FC<SkillsRegistryPageProps> = ({
               <tbody className="divide-y divide-gray-700/60 bg-gray-800 text-xs">
                 {filteredSkills.map((skill) => {
                   const skillId = skill.name.split('/').pop() || '';
-                  const publisher = skill.publisher ? skill.publisher.split('/').pop() : 'Default';
-                  const isGoogle = publisher?.includes('google');
+                  const publisher = getSkillPublisherKey(skill);
+                  const isGoogle = publisher.includes('google');
                   const effScanPolicy = getSkillEffectiveScanPolicy(skill);
                   const isConnectorMcpSkill =
                     skillId.startsWith('private-admin-mcp-') ||

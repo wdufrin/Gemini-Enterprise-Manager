@@ -14,6 +14,7 @@ import {
   shareSkillWithPrincipal,
   revokeSkillPrincipal,
   shareSkillWithOrgAndEnableActivation,
+  grantWorkspaceAgentsSkillAccess,
 } from './registry';
 import { ensureSkillSharingOnEngine } from './discovery/agents';
 import { Config } from '../../types';
@@ -226,7 +227,7 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
           ],
         } as never;
       }
-      if (method === 'DELETE' && url.endsWith(`/v1/${stagingSkillName}`)) {
+      if (method === 'DELETE' && url.endsWith(`/v1/${stagingSkillName}?force=true`)) {
         deleteCalled = true;
         return {} as never;
       }
@@ -551,6 +552,51 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
       {
         role: 'roles/agentregistry.viewer',
         members: ['domain:example.com'],
+      },
+    ]);
+  });
+
+  it('grantWorkspaceAgentsSkillAccess atomically grants workspace agent principalSet viewer and DE SA admin', async () => {
+    const skillName = 'projects/customer-prod-123/locations/global/skills/private-bq-guide';
+    let setCalls = 0;
+    vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method, _proj, _q, body) => {
+      if (url.includes('cloudresourcemanager.googleapis.com/v3/projects/customer-prod-123') && method === 'GET') {
+        return { name: 'projects/809593899908' } as never;
+      }
+      if (url.includes('cloudresourcemanager.googleapis.com/v1/projects/customer-prod-123:getAncestry') && method === 'POST') {
+        return {
+          ancestor: [
+            { resourceId: { type: 'project', id: 'customer-prod-123' } },
+            { resourceId: { type: 'organization', id: '1002318068066' } },
+          ],
+        } as never;
+      }
+      if (url.includes(':getIamPolicy?options.requestedPolicyVersion=3') && method === 'GET') {
+        return { etag: 'etag-1', bindings: [] } as never;
+      }
+      if (url.endsWith(':setIamPolicy') && method === 'POST') {
+        setCalls += 1;
+        return (body as { policy: Record<string, unknown> }).policy as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    const res = await grantWorkspaceAgentsSkillAccess(skillName, mockConfig, 'domain:example.com');
+    expect(setCalls).toBe(1);
+    expect(res.agentPrincipalSet).toBe(
+      'principalSet://agents.global.org-1002318068066.system.id.goog/attribute.platformContainer/aiplatform/projects/809593899908',
+    );
+    expect(res.policy.bindings).toEqual([
+      {
+        role: 'roles/agentregistry.viewer',
+        members: [
+          'principalSet://agents.global.org-1002318068066.system.id.goog/attribute.platformContainer/aiplatform/projects/809593899908',
+          'domain:example.com',
+        ],
+      },
+      {
+        role: 'roles/agentregistry.admin',
+        members: ['serviceAccount:service-809593899908@gcp-sa-discoveryengine.iam.gserviceaccount.com'],
       },
     ]);
   });

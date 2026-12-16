@@ -21,7 +21,6 @@ import Spinner from '../Spinner';
 import HeaderProjectInput from '../HeaderProjectInput';
 import AccessTokenInput from '../AccessTokenInput';
 import SaasOverviewPage, { SaasSectionId } from '../../pages/saas/SaasOverviewPage';
-import SaasRegistryToolsPage from '../../pages/saas/SaasRegistryToolsPage';
 import SaasDataStoresPage from '../../pages/saas/SaasDataStoresPage';
 import SaasLicensesPage from '../../pages/saas/SaasLicensesPage';
 import SaasObservabilityPage from '../../pages/saas/SaasObservabilityPage';
@@ -48,7 +47,7 @@ const NAV_GROUPS: Array<{
   {
     title: 'Workspace',
     items: [
-      { id: 'overview', label: 'Overview & Settings', description: 'Live workspace status, feature flags & retention' },
+      { id: 'overview', label: 'Overview & Settings', description: 'Live workspace status & feature flags' },
     ],
   },
   {
@@ -56,8 +55,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'guardrails', label: 'Model Armor', description: 'Create blocking templates, apply to all users & logs' },
       { id: 'skills', label: 'Skills Registry', description: 'Publish & push skills to all organization users' },
-      { id: 'agents', label: 'Registry & Tools', description: 'Connected MCP servers, connectors & A2A agents' },
-      { id: 'datastores', label: 'Connectors & Data Stores', description: 'Connector IAM, actions & post-setup skills' },
+      { id: 'datastores', label: 'Connectors & Data Stores', description: 'Connector IAM, actions, skills & user agents' },
     ],
   },
   {
@@ -110,13 +108,6 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
             setProjectNumber={onSetProjectNumber}
             accessToken={accessToken}
             userProfile={userProfile}
-          />
-        );
-      case 'agents':
-        return (
-          <SaasRegistryToolsPage
-            projectId={projectId}
-            projectNumber={projectNumber}
           />
         );
       case 'datastores':

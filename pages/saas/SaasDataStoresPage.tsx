@@ -15,9 +15,9 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import * as api from '../../services/apiService';
 import { gapiRequest } from '../../services/api/core';
-import { listRegistrySkills } from '../../services/api/registry';
-import { Config, IamPolicy, RegistrySkill, UserProfile } from '../../types';
+import { Config, IamPolicy, RegistryAgent, RegistrySkill, UserProfile } from '../../types';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
 import PublishSkillModal, { PublishSkillDraft } from '../../components/registry/PublishSkillModal';
@@ -49,8 +49,51 @@ interface DataConnectorRecord {
   bapConfig?: {
     enabledActions?: string[];
   };
+  dynamicTools?: Array<{
+    name?: string;
+    displayName?: string;
+    enabled?: boolean;
+  }>;
   updateTime?: string;
 }
+
+const extractPersonalAgentKey = (agent: RegistryAgent): string | null => {
+  const idMatch = (agent.agentId || '').match(/:agents:(agent-[^:]+)$/);
+  if (idMatch?.[1]) return idMatch[1];
+  const attrs = agent.attributes as Record<string, Record<string, unknown>> | undefined;
+  const runtimeUri = String(attrs?.['agentregistry.googleapis.com/system/RuntimeReference']?.uri || '');
+  const uriMatch = runtimeUri.match(/\/agents\/(agent-[^/]+)$/);
+  return uriMatch?.[1] || null;
+};
+
+const getAgentRoleBadge = (agent: RegistryAgent): { label: string; tone: string } => {
+  const name = (agent.displayName || '').toLowerCase();
+  const urn = (agent.agentId || '').toLowerCase();
+  if (extractPersonalAgentKey(agent)) {
+    return {
+      label: 'User Gemini Agent',
+      tone: 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60',
+    };
+  }
+  if (name.includes('deep research') || name.includes('core assistant') || urn.includes(':discoveryengine:')) {
+    return {
+      label: 'Provisioned Scaffold',
+      tone: 'bg-gray-800 text-gray-300 border-gray-700',
+    };
+  }
+  return {
+    label: '1P / Registry Agent',
+    tone: 'bg-blue-950/60 text-blue-200 border-blue-800/60',
+  };
+};
+
+const extractSkillMcpUrn = (sk: RegistrySkill): string => {
+  const fm = sk.frontmatter as { metadata?: Record<string, unknown> } | undefined;
+  const metaUrn = typeof fm?.metadata?.mcp_server_urn === 'string' ? fm.metadata.mcp_server_urn.trim() : '';
+  if (metaUrn) return metaUrn;
+  const descMatch = (sk.description || '').match(/mcp_server_urn:\s*(\S+)/i);
+  return descMatch?.[1] || '';
+};
 
 interface DataStoreRecord {
   name: string;
@@ -78,7 +121,7 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
   userProfile,
 }) => {
   const effectiveProject = projectId || projectNumber;
-  const [activeTab, setActiveTab] = useState<'connectors' | 'datastores'>('connectors');
+  const [activeTab, setActiveTab] = useState<'connectors' | 'datastores' | 'agents'>('connectors');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +130,8 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
   const [connectors, setConnectors] = useState<DataConnectorRecord[]>([]);
   const [dataStores, setDataStores] = useState<DataStoreRecord[]>([]);
   const [skills, setSkills] = useState<RegistrySkill[]>([]);
+  const [agents, setAgents] = useState<RegistryAgent[]>([]);
+  const [agentOwners, setAgentOwners] = useState<Record<string, string>>({});
 
   // IAM Visibility Drawer state
   const [iamTarget, setIamTarget] = useState<{
@@ -113,6 +158,10 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
   const [skillDraft, setSkillDraft] = useState<PublishSkillDraft | null>(null);
   const [isPublishSkillOpen, setIsPublishSkillOpen] = useState(false);
 
+  // Connector Matching Skills Modal state
+  const [viewingSkillsFor, setViewingSkillsFor] = useState<DataConnectorRecord | null>(null);
+  const [sharingSkillName, setSharingSkillName] = useState<string | null>(null);
+
   const baseConfig: Config = useMemo(
     () => ({
       projectId: effectiveProject,
@@ -133,14 +182,16 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
     )}/locations/global`;
 
     try {
-      const [colsRes, dsRes, skillsRes] = await Promise.allSettled([
+      const [colsRes, dsRes, skillsRes, agentsRes, ownersRes] = await Promise.allSettled([
         gapiRequest<{ collections?: CollectionEntry[] }>(`${base}/collections?pageSize=100`, 'GET', effectiveProject),
         gapiRequest<{ dataStores?: DataStoreRecord[] }>(
           `${base}/collections/default_collection/dataStores?pageSize=100`,
           'GET',
           effectiveProject,
         ),
-        listRegistrySkills(baseConfig),
+        api.listRegistrySkills(baseConfig),
+        api.listRegistryAgents(baseConfig),
+        api.fetchGeminiAgentOwners(effectiveProject),
       ]);
 
       if (dsRes.status === 'fulfilled') {
@@ -153,6 +204,18 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
         setSkills(Array.isArray(skillsRes.value) ? skillsRes.value : []);
       } else {
         setSkills([]);
+      }
+
+      if (agentsRes.status === 'fulfilled') {
+        setAgents(Array.isArray(agentsRes.value) ? agentsRes.value : []);
+      } else {
+        setAgents([]);
+      }
+
+      if (ownersRes.status === 'fulfilled' && ownersRes.value) {
+        setAgentOwners(ownersRes.value);
+      } else {
+        setAgentOwners({});
       }
 
       if (colsRes.status === 'fulfilled') {
@@ -336,16 +399,25 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, '-')
       .replace(/^-+|-+$/g, '');
-    const sampleTools = (conn.bapConfig?.enabledActions || []).slice(0, 12);
+    const bapTools = conn.bapConfig?.enabledActions || [];
+    const dynTools = (conn.dynamicTools || []).map((t) => t.name || t.displayName).filter(Boolean) as string[];
+    const sampleTools = (bapTools.length > 0 ? bapTools : dynTools).slice(0, 12);
     const toolsBullet =
       sampleTools.length > 0
         ? sampleTools.map((t) => `- \`${t}\``).join('\n')
         : '- Use the connected MCP server tools exposed by this connector.';
     const desc = `Enterprise workflow guidance and guardrails for using the ${conn.displayName} connector (${conn.dataSource || conn.collectionId}).`;
+    const numFromName = (conn.name || '').match(/^projects\/(\d+)\//)?.[1];
+    const resolvedNum = numFromName || (/^\d+$/.test(projectNumber) ? projectNumber : '');
+    const mcpServerUrn = resolvedNum
+      ? `urn:mcp:projects-${resolvedNum}:projects:${resolvedNum}:locations:global:discoveryengine:collections:${conn.collectionId}:dataConnector`
+      : undefined;
     setSkillDraft({
       skillId: `${slug}-workflow-guide`,
       displayName: `${conn.displayName} Workflow Guide`,
       description: desc,
+      mcpServerUrn,
+      connectorLabel: conn.displayName,
       instruction: `---
 name: ${slug}-workflow-guide
 description: ${desc}
@@ -367,16 +439,27 @@ ${toolsBullet}
   };
 
   const getMatchingSkills = useCallback(
-    (conn: DataConnectorRecord): RegistrySkill[] => {
+    (conn: DataConnectorRecord): { bound: RegistrySkill[]; related: RegistrySkill[] } => {
       const tokens = [conn.dataSource, conn.displayName]
         .filter(Boolean)
         .map((s) => s!.toLowerCase().replace(/[^a-z0-9]+/g, ' '))
-        .filter((s) => s.length >= 3);
-      if (tokens.length === 0) return [];
-      return skills.filter((sk) => {
-        const hay = `${sk.name || ''} ${sk.displayName || ''} ${sk.description || ''}`.toLowerCase();
-        return tokens.some((tok) => hay.includes(tok));
-      });
+        .filter((s) => s.length >= 3 && s !== 'custom mcp');
+      const bound: RegistrySkill[] = [];
+      const related: RegistrySkill[] = [];
+      for (const sk of skills) {
+        const urn = extractSkillMcpUrn(sk);
+        if (urn && urn.includes(`:collections:${conn.collectionId}:`)) {
+          bound.push(sk);
+          continue;
+        }
+        if (tokens.length > 0) {
+          const hay = `${sk.name || ''} ${sk.displayName || ''} ${sk.description || ''}`.toLowerCase();
+          if (tokens.some((tok) => hay.includes(tok))) {
+            related.push(sk);
+          }
+        }
+      }
+      return { bound, related };
     },
     [skills],
   );
@@ -403,6 +486,21 @@ ${toolsBullet}
         (d.contentConfig || '').toLowerCase().includes(q),
     );
   }, [dataStores, searchQuery]);
+
+  const filteredAgents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return agents;
+    return agents.filter((a) => {
+      const key = extractPersonalAgentKey(a);
+      const owner = key ? agentOwners[key] || '' : '';
+      return (
+        (a.displayName || '').toLowerCase().includes(q) ||
+        (a.agentId || '').toLowerCase().includes(q) ||
+        (a.description || '').toLowerCase().includes(q) ||
+        owner.toLowerCase().includes(q)
+      );
+    });
+  }, [agents, agentOwners, searchQuery]);
 
   return (
     <div data-testid="saas-datastores-page" className="max-w-7xl mx-auto space-y-5">
@@ -483,6 +581,17 @@ ${toolsBullet}
           >
             Data Stores ({dataStores.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('agents')}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
+              activeTab === 'agents'
+                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-600/50'
+                : 'text-gray-400 hover:text-white border border-transparent'
+            }`}
+          >
+            User Agents ({agents.length})
+          </button>
         </div>
 
         <input
@@ -508,7 +617,10 @@ ${toolsBullet}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filteredConnectors.map((conn) => {
               const actions = conn.bapConfig?.enabledActions || [];
-              const matchingSkills = getMatchingSkills(conn);
+              const dynTools = (conn.dynamicTools || []).map((t) => t.name || t.displayName).filter(Boolean) as string[];
+              const displayTools = actions.length > 0 ? actions : dynTools;
+              const { bound: boundSkills, related: relatedSkills } = getMatchingSkills(conn);
+              const totalMatchingSkills = boundSkills.length + relatedSkills.length;
               const collectionResource = `projects/${effectiveProject}/locations/global/collections/${conn.collectionId}`;
               return (
                 <div
@@ -547,16 +659,31 @@ ${toolsBullet}
                         </span>
                       ))}
                       <span className="px-2 py-0.5 rounded bg-teal-950/50 border border-teal-800/60 text-[10px] font-semibold text-teal-200">
-                        {actions.length} enabled actions
+                        {displayTools.length} {actions.length > 0 ? 'enabled actions' : 'MCP tools'}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-purple-950/50 border border-purple-800/60 text-[10px] font-semibold text-purple-200">
-                        {matchingSkills.length} matching skill{matchingSkills.length === 1 ? '' : 's'}
-                      </span>
+                      {boundSkills.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setViewingSkillsFor(conn)}
+                          className="px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-900/70 border border-emerald-600/70 text-[10px] font-bold text-emerald-200 transition-colors cursor-pointer"
+                          title="Skills bound directly via metadata.mcp_server_urn"
+                        >
+                          🔗 {boundSkills.length} Connector-Bound ↗
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setViewingSkillsFor(conn)}
+                        className="px-2 py-0.5 rounded bg-purple-950/60 hover:bg-purple-900/70 border border-purple-700/70 text-[10px] font-semibold text-purple-200 transition-colors cursor-pointer"
+                        title="Inspect skills matching this connector"
+                      >
+                        {totalMatchingSkills} matching skill{totalMatchingSkills === 1 ? '' : 's'} ↗
+                      </button>
                     </div>
 
-                    {actions.length > 0 && (
+                    {displayTools.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {actions.slice(0, 6).map((act) => (
+                        {displayTools.slice(0, 6).map((act) => (
                           <span
                             key={act}
                             className="px-1.5 py-0.5 rounded bg-gray-950/80 border border-gray-800 text-[10px] font-mono text-gray-400"
@@ -564,8 +691,8 @@ ${toolsBullet}
                             {act}
                           </span>
                         ))}
-                        {actions.length > 6 && (
-                          <span className="text-[10px] text-gray-500 self-center">+{actions.length - 6} more</span>
+                        {displayTools.length > 6 && (
+                          <span className="text-[10px] text-gray-500 self-center">+{displayTools.length - 6} more</span>
                         )}
                       </div>
                     )}
@@ -605,66 +732,105 @@ ${toolsBullet}
             })}
           </div>
         )
-      ) : filteredDataStores.length === 0 ? (
+      ) : activeTab === 'datastores' ? (
+        filteredDataStores.length === 0 ? (
+          <div className="rounded-xl bg-gray-900/50 border border-gray-800 p-10 text-center text-xs text-gray-500">
+            No Data Stores found in default_collection.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {filteredDataStores.map((ds) => {
+              const dsId = ds.name.split('/').pop() || ds.name;
+              const dsResource = `projects/${effectiveProject}/locations/global/collections/default_collection/dataStores/${dsId}`;
+              return (
+                <div
+                  key={ds.name}
+                  className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-white truncate">{ds.displayName || dsId}</h3>
+                        <div className="text-[11px] font-mono text-gray-500 truncate">{dsId}</div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
+                          ds.aclEnabled
+                            ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
+                            : 'bg-gray-800 text-gray-300 border-gray-700'
+                        }`}
+                      >
+                        {ds.aclEnabled ? 'ACL Enforced' : 'No ACL'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ds.contentConfig && (
+                        <span className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-[10px] font-mono text-gray-300">
+                          {ds.contentConfig}
+                        </span>
+                      )}
+                      {ds.idpConfig?.idpType && (
+                        <span className="px-2 py-0.5 rounded bg-blue-950/50 border border-blue-800/60 text-[10px] font-mono text-blue-200">
+                          IdP: {ds.idpConfig.idpType}
+                        </span>
+                      )}
+                      {(ds.solutionTypes || []).map((st) => (
+                        <span
+                          key={st}
+                          className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-[10px] font-mono text-gray-400"
+                        >
+                          {st}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex justify-end pt-2 border-t border-gray-800/80">
+                    <button
+                      type="button"
+                      onClick={() => void openIamDrawer(dsResource, ds.displayName || dsId, 'Data Store')}
+                      className="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-semibold text-gray-200"
+                    >
+                      Manage IAM Visibility
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : filteredAgents.length === 0 ? (
         <div className="rounded-xl bg-gray-900/50 border border-gray-800 p-10 text-center text-xs text-gray-500">
-          No Data Stores found in default_collection.
+          No Registry Agents found.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filteredDataStores.map((ds) => {
-            const dsId = ds.name.split('/').pop() || ds.name;
-            const dsResource = `projects/${effectiveProject}/locations/global/collections/default_collection/dataStores/${dsId}`;
+          {filteredAgents.map((agent) => {
+            const key = extractPersonalAgentKey(agent);
+            const ownerEmail = key ? agentOwners[key] : undefined;
+            const badge = getAgentRoleBadge(agent);
+            const slug = (agent.name || '').split('/').pop() || agent.name;
             return (
               <div
-                key={ds.name}
-                className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 flex flex-col justify-between gap-3"
+                key={agent.name}
+                className="rounded-xl bg-gray-900/80 border border-gray-800 p-4 space-y-2"
               >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-white truncate">{ds.displayName || dsId}</h3>
-                      <div className="text-[11px] font-mono text-gray-500 truncate">{dsId}</div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
-                        ds.aclEnabled
-                          ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
-                          : 'bg-gray-800 text-gray-300 border-gray-700'
-                      }`}
-                    >
-                      {ds.aclEnabled ? 'ACL Enforced' : 'No ACL'}
-                    </span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-white truncate">{agent.displayName || slug}</h3>
+                    <div className="text-[11px] font-mono text-gray-500 truncate">{agent.agentId || slug}</div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ds.contentConfig && (
-                      <span className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-[10px] font-mono text-gray-300">
-                        {ds.contentConfig}
-                      </span>
-                    )}
-                    {ds.idpConfig?.idpType && (
-                      <span className="px-2 py-0.5 rounded bg-blue-950/50 border border-blue-800/60 text-[10px] font-mono text-blue-200">
-                        IdP: {ds.idpConfig.idpType}
-                      </span>
-                    )}
-                    {(ds.solutionTypes || []).map((st) => (
-                      <span
-                        key={st}
-                        className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-[10px] font-mono text-gray-400"
-                      >
-                        {st}
-                      </span>
-                    ))}
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badge.tone}`}>
+                    {badge.label}
+                  </span>
+                </div>
+                {ownerEmail && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-950/50 border border-emerald-800/60 text-xs font-mono text-emerald-200">
+                    Owner: {ownerEmail}
                   </div>
-                </div>
-                <div className="flex justify-end pt-2 border-t border-gray-800/80">
-                  <button
-                    type="button"
-                    onClick={() => void openIamDrawer(dsResource, ds.displayName || dsId, 'Data Store')}
-                    className="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-semibold text-gray-200"
-                  >
-                    Manage IAM Visibility
-                  </button>
-                </div>
+                )}
+                {agent.description && (
+                  <p className="text-xs text-gray-400 line-clamp-2">{agent.description}</p>
+                )}
               </div>
             );
           })}
@@ -863,6 +1029,146 @@ ${toolsBullet}
           </div>
         </div>
       )}
+
+      {/* Connector Matching Skills Modal */}
+      {viewingSkillsFor && (() => {
+        const { bound, related } = getMatchingSkills(viewingSkillsFor);
+        const boundNames = new Set(bound.map((s) => s.name));
+        const customRelated = related.filter((s) => (s.name || '').includes('/skills/private-'));
+        const managedRelated = related.filter((s) => !(s.name || '').includes('/skills/private-'));
+        const ordered = [...bound, ...customRelated, ...managedRelated];
+        const orgDomain = userProfile?.email?.includes('@')
+          ? `domain:${userProfile.email.split('@')[1]}`
+          : '';
+        return (
+          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+            <div className="w-full max-w-2xl rounded-2xl bg-gray-900 border border-gray-700 p-5 space-y-4 max-h-[85vh] flex flex-col">
+              <div className="flex items-start justify-between gap-2 border-b border-gray-800 pb-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">
+                    Associated Agent Registry Skills
+                  </div>
+                  <h2 className="text-base font-bold text-white">{viewingSkillsFor.displayName}</h2>
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    {bound.length} Connector-Bound · {customRelated.length} Org Custom · {managedRelated.length} Google-Managed
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingSkillsFor(null)}
+                  className="text-gray-400 hover:text-white text-sm font-bold px-2 py-1"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {ordered.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-gray-500">
+                    No Agent Registry skills currently reference {viewingSkillsFor.displayName}.
+                  </div>
+                ) : (
+                  ordered.map((sk) => {
+                    const isBound = boundNames.has(sk.name);
+                    const isCustom = (sk.name || '').includes('/skills/private-');
+                    const slug = (sk.name || '').split('/').pop() || sk.name;
+                    const isSharing = sharingSkillName === sk.name;
+                    return (
+                      <div
+                        key={sk.name}
+                        className="p-3 rounded-xl bg-gray-950/80 border border-gray-800 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-white">{sk.displayName || slug}</span>
+                              {isBound && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-emerald-950/80 text-emerald-200 border-emerald-600/70">
+                                  🔗 Connector-Bound (Auto-Mount)
+                                </span>
+                              )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                  isCustom
+                                    ? 'bg-purple-950/70 text-purple-200 border-purple-700/70'
+                                    : 'bg-blue-950/60 text-blue-200 border-blue-800/60'
+                                }`}
+                              >
+                                {isCustom ? 'Org Custom' : 'Google-Managed'}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                  sk.state === 'STATE_ACTIVE'
+                                    ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
+                                    : 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                                }`}
+                              >
+                                {sk.state || 'UNKNOWN'}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono text-gray-500 truncate mt-0.5">{slug}</div>
+                          </div>
+                          {isCustom && orgDomain && sk.name && (
+                            <button
+                              type="button"
+                              disabled={isSharing}
+                              onClick={async () => {
+                                setSharingSkillName(sk.name);
+                                setActionMessage(null);
+                                try {
+                                  await api.shareSkillWithOrgAndEnableActivation(sk.name, orgDomain, baseConfig);
+                                  setActionMessage({
+                                    type: 'success',
+                                    text: `Shared "${sk.displayName || slug}" with ${orgDomain} and enabled user self-activation.`,
+                                  });
+                                } catch (err: unknown) {
+                                  setActionMessage({
+                                    type: 'error',
+                                    text: toErrorMessage(err, `Failed to share "${sk.displayName || slug}".`),
+                                  });
+                                } finally {
+                                  setSharingSkillName(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-[10px] font-bold text-white disabled:opacity-50 shrink-0"
+                            >
+                              {isSharing ? 'Sharing...' : 'Share with Org'}
+                            </button>
+                          )}
+                        </div>
+                        {sk.description && (
+                          <p className="text-[11px] text-gray-400 line-clamp-2">{sk.description}</p>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-gray-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingSkillsFor;
+                    setViewingSkillsFor(null);
+                    openSkillPublisherForConnector(target);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-bold text-white"
+                >
+                  + Add / Upload Connector-Bound Skill
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingSkillsFor(null)}
+                  className="px-3.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs text-gray-200"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Attach / Upload Skill Modal */}
       <PublishSkillModal
