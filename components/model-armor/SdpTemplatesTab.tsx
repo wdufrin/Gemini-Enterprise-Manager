@@ -73,6 +73,7 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
   const [listError, setListError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [copiedIam, setCopiedIam] = useState(false);
+  const [copiedOrgPolicy, setCopiedOrgPolicy] = useState(false);
 
   // Bind-to-Model-Armor state
   const [bindTargetBySdp, setBindTargetBySdp] = useState<Record<string, string>>({});
@@ -311,11 +312,13 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
     setBusySdpName(sdpTemplateName);
     setActionMessage(null);
     try {
+      const existingDeidentify = maTemplate.filterConfig?.sdpSettings?.advancedConfig?.deidentifyTemplate;
       const nextFilterConfig = {
         ...maTemplate.filterConfig,
         sdpSettings: {
           advancedConfig: {
             inspectTemplate: sdpTemplateName,
+            ...(existingDeidentify ? { deidentifyTemplate: existingDeidentify } : {}),
           },
         },
       };
@@ -365,14 +368,23 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
     }
   };
 
+  const cleanHostProject = hostProjectId.trim();
+  const isValidHostProjectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(cleanHostProject);
+  const isValidProjectNumber = /^\d+$/.test((projectNumber || '').trim());
   const isCrossProject =
-    Boolean(hostProjectId.trim()) &&
-    hostProjectId.trim() !== projectId &&
-    hostProjectId.trim() !== projectNumber;
-  const maServiceAgent = projectNumber
-    ? `service-${projectNumber}@gcp-sa-modelarmor.iam.gserviceaccount.com`
+    Boolean(cleanHostProject) &&
+    cleanHostProject !== projectId &&
+    cleanHostProject !== projectNumber;
+  const maServiceAgent = isValidProjectNumber
+    ? `service-${projectNumber.trim()}@gcp-sa-modelarmor.iam.gserviceaccount.com`
     : 'service-<PROJECT_NUMBER>@gcp-sa-modelarmor.iam.gserviceaccount.com';
-  const crossProjectIamCmd = `gcloud projects add-iam-policy-binding ${hostProjectId.trim() || '<DLP_HOST_PROJECT>'} \\\n  --member="serviceAccount:${maServiceAgent}" \\\n  --role="roles/dlp.reader"`;
+  const crossProjectIamCmd = isValidHostProjectId
+    ? `gcloud projects add-iam-policy-binding '${cleanHostProject}' \\\n  --member='serviceAccount:${maServiceAgent}' \\\n  --role='roles/dlp.reader'`
+    : '';
+  const crossProjectOrgPolicyCmd =
+    isValidHostProjectId && isValidProjectNumber
+      ? `# Run as Org Policy Admin (roles/orgpolicy.policyAdmin) on ONLY the DLP host project.\n# 1. Inspect existing project policy first so you merge with your org's allowed principal sets:\ngcloud org-policies describe iam.managed.allowedPolicyMembers --project='${cleanHostProject}' --effective\n\n# 2. Add ONLY this single GHP Model Armor service agent to your allowed_values list and apply:\n#    "serviceAccount:${maServiceAgent}"\n#    gcloud org-policies set-policy allowed-policy-members.yaml`
+      : '';
 
   return (
     <div data-testid="sdp-templates-tab" className="space-y-6 animate-fade-in-up">
@@ -457,23 +469,68 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
           <div className="p-3.5 rounded-lg bg-gray-900/80 border border-teal-800/60 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-teal-300">
-                Required Cross-Project IAM Grant (so Model Armor on {projectId} can read templates in {hostProjectId})
+                Required Cross-Project IAM Grant (so Model Armor on {projectId} can read templates in {cleanHostProject})
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(crossProjectIamCmd);
-                  setCopiedIam(true);
-                  setTimeout(() => setCopiedIam(false), 2000);
-                }}
-                className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] font-semibold text-gray-200 border border-gray-700"
-              >
-                {copiedIam ? 'Copied!' : 'Copy gcloud command'}
-              </button>
+              {crossProjectIamCmd && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(crossProjectIamCmd);
+                    setCopiedIam(true);
+                    setTimeout(() => setCopiedIam(false), 2000);
+                  }}
+                  className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] font-semibold text-gray-200 border border-gray-700"
+                >
+                  {copiedIam ? 'Copied!' : 'Copy gcloud command'}
+                </button>
+              )}
             </div>
-            <pre className="text-[11px] font-mono text-gray-300 bg-gray-950 p-2.5 rounded border border-gray-800 overflow-x-auto">
-              {crossProjectIamCmd}
-            </pre>
+            {crossProjectIamCmd ? (
+              <>
+                <pre className="text-[11px] font-mono text-gray-300 bg-gray-950 p-2.5 rounded border border-gray-800 overflow-x-auto">
+                  {crossProjectIamCmd}
+                </pre>
+                {crossProjectOrgPolicyCmd && (
+                  <details className="rounded-lg bg-amber-950/25 border border-amber-800/50 p-2.5">
+                    <summary className="cursor-pointer text-[11px] font-semibold text-amber-200 select-none">
+                      Enterprise Org Policy Prerequisite: Hit{' '}
+                      <code className="text-amber-100">constraints/iam.managed.allowedPolicyMembers</code> (Domain Restricted Sharing)?
+                    </summary>
+                    <div className="mt-2 space-y-2 text-[11px] text-amber-100/90">
+                      <p>
+                        Because Gemini Agent SaaS runs in a Google-Hosted Project (GHP) outside your GCP organization,
+                        orgs enforcing <code className="text-amber-100">constraints/iam.managed.allowedPolicyMembers</code>{' '}
+                        block cross-org IAM grants by default. Have your Org Policy Admin allowlist{' '}
+                        <strong>only this single service agent</strong> on{' '}
+                        <code className="text-amber-100">projects/{cleanHostProject}</code> (not org-wide), then re-run
+                        the <code className="text-amber-100">roles/dlp.reader</code> command above:
+                      </p>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(crossProjectOrgPolicyCmd);
+                            setCopiedOrgPolicy(true);
+                            setTimeout(() => setCopiedOrgPolicy(false), 2000);
+                          }}
+                          className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[10px] font-semibold text-gray-200 border border-gray-700"
+                        >
+                          {copiedOrgPolicy ? 'Copied!' : 'Copy Org Policy steps'}
+                        </button>
+                      </div>
+                      <pre className="text-[11px] font-mono text-gray-300 bg-gray-950 p-2.5 rounded border border-gray-800 overflow-x-auto">
+                        {crossProjectOrgPolicyCmd}
+                      </pre>
+                    </div>
+                  </details>
+                )}
+              </>
+            ) : (
+              <div className="text-[11px] text-amber-300">
+                Enter a valid GCP Project ID (6–30 lowercase letters, digits, and hyphens) to generate the copyable{' '}
+                <code>gcloud</code> IAM command.
+              </div>
+            )}
           </div>
         )}
       </div>

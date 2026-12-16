@@ -107,6 +107,7 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
   const [newRole, setNewRole] = useState<
     'roles/agentregistry.viewer' | 'roles/agentregistry.editor' | 'roles/agentregistry.admin'
   >('roles/agentregistry.viewer');
+  const [confirmBroadAdmin, setConfirmBroadAdmin] = useState(false);
   const [revisions, setRevisions] = useState<RegistrySkillRevision[]>([]);
   const [isLoadingRevisions, setIsLoadingRevisions] = useState(false);
   const [findings, setFindings] = useState<RegistrySkillFinding[]>([]);
@@ -1430,13 +1431,16 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
                     <label htmlFor="skill-iam-principal" className="block text-xs font-semibold text-gray-300 mb-1">
-                      Principal (domain:, group:, user:, or allAuthenticatedUsers)
+                      Principal (domain:, group:, user:, serviceAccount:, or principalSet://)
                     </label>
                     <input
                       id="skill-iam-principal"
                       type="text"
                       value={newPrincipal}
-                      onChange={(e) => setNewPrincipal(e.target.value)}
+                      onChange={(e) => {
+                        setNewPrincipal(e.target.value);
+                        setConfirmBroadAdmin(false);
+                      }}
                       placeholder="domain:yourcompany.com"
                       className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-blue-500"
                     />
@@ -1448,14 +1452,15 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                     <select
                       id="skill-iam-role"
                       value={newRole}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setNewRole(
                           e.target.value as
                             | 'roles/agentregistry.viewer'
                             | 'roles/agentregistry.editor'
                             | 'roles/agentregistry.admin',
-                        )
-                      }
+                        );
+                        setConfirmBroadAdmin(false);
+                      }}
                       className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="roles/agentregistry.viewer">Viewer (Use &amp; Discover)</option>
@@ -1498,17 +1503,29 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                     disabled={isUpdatingIam || !newPrincipal.trim()}
                     onClick={async () => {
                       if (!skill?.name || !newPrincipal.trim()) return;
+                      const trimmedPrincipal = newPrincipal.trim();
+                      const isBroadAdmin =
+                        newRole === 'roles/agentregistry.admin' &&
+                        (trimmedPrincipal.startsWith('domain:') || trimmedPrincipal.startsWith('group:'));
+                      if (isBroadAdmin && !confirmBroadAdmin) {
+                        setConfirmBroadAdmin(true);
+                        setIamError(
+                          `Warning: granting roles/agentregistry.admin to "${trimmedPrincipal}" lets every member edit, re-share, or delete this skill. Click "Grant Access / Push Skill" again to confirm, or switch Role to Viewer.`,
+                        );
+                        return;
+                      }
                       setIsUpdatingIam(true);
                       setIamError(null);
+                      setConfirmBroadAdmin(false);
                       try {
                         const updated = await api.shareSkillWithPrincipal(
                           skill.name,
-                          newPrincipal.trim(),
+                          trimmedPrincipal,
                           newRole,
                           config,
                         );
                         setIamPolicy(updated);
-                        toast.success(`Granted ${newRole} to ${newPrincipal.trim()}.`);
+                        toast.success(`Granted ${newRole} to ${trimmedPrincipal}.`);
                       } catch (err: unknown) {
                         setIamError(toErrorMessage(err, 'Failed to update skill IAM policy.'));
                       } finally {
@@ -1534,12 +1551,22 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {iamPolicy.bindings.map((binding) => (
+                    {iamPolicy.bindings.map((binding, bIdx) => (
                       <div
-                        key={binding.role}
+                        key={`${binding.role}-${bIdx}`}
                         className="p-3 rounded bg-gray-800/70 border border-gray-700 space-y-1.5"
                       >
-                        <div className="text-xs font-mono font-semibold text-blue-300">{binding.role}</div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-mono font-semibold text-blue-300">{binding.role}</div>
+                          {binding.condition && (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-[10px] font-mono text-amber-200"
+                              title={binding.condition.expression}
+                            >
+                              Conditional: {binding.condition.title || 'IAM Condition'}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {(binding.members || []).map((member) => (
                             <span
@@ -1645,13 +1672,11 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                   setIsUpdatingIam(true);
                   setIamError(null);
                   try {
-                    await api.shareSkillWithPrincipal(
+                    const { policy } = await api.shareSkillWithOrgAndEnableActivation(
                       skill.name,
                       orgDomain,
-                      'roles/agentregistry.viewer',
                       config,
                     );
-                    const { policy } = await api.grantDiscoveryEngineSkillActivation(skill.name, config);
                     setIamPolicy(policy);
                     toast.success(
                       `Shared "${skill.displayName || skill.name}" with ${orgDomain} and enabled user self-activation.`,

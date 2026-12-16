@@ -183,6 +183,22 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
     if (!targetProject || !deletingTemplate?.name) return;
     const tplName = deletingTemplate.name;
     const tplId = tplName.split('/').pop();
+    const tplSuffix = tplName.match(/locations\/[^/]+\/templates\/[^/]+$/)?.[0];
+    const attachedApps =
+      policyState.associations[tplName] ||
+      (tplSuffix ? policyState.associations[tplSuffix] : undefined) ||
+      [];
+    if (policyState.isPoliciesLoading || !policyState.associationsComplete || attachedApps.length > 0) {
+      setPolicyActionMessage({
+        type: 'error',
+        text:
+          attachedApps.length > 0
+            ? `Cannot delete "${tplId}" because it is actively attached to: ${attachedApps.join(', ')}.`
+            : `Cannot delete "${tplId}" until app association scanning completes.`,
+      });
+      setDeletingTemplate(null);
+      return;
+    }
     setActionBusyTemplate(tplName);
     setPolicyActionMessage(null);
     try {

@@ -751,7 +751,7 @@ export const getSkillIamPolicy = async (
   const fullName = skillName.startsWith("projects/")
     ? skillName
     : `projects/${projectId}/locations/${appLocation}/skills/${skillName}`;
-  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${fullName}:getIamPolicy`;
+  const url = `${AGENT_REGISTRY_BASE_URL}/${AGENT_REGISTRY_API_VERSION}/${fullName}:getIamPolicy?options.requestedPolicyVersion=3`;
   return gapiRequest<IamPolicy>(url, "GET", projectId);
 };
 
@@ -771,10 +771,53 @@ export const setSkillIamPolicy = async (
   return gapiRequest<IamPolicy>(url, "POST", projectId, undefined, { policy });
 };
 
+const ALLOWED_SKILL_IAM_PREFIXES = [
+  "domain:",
+  "group:",
+  "user:",
+  "serviceAccount:",
+  "principal://",
+  "principalSet://",
+];
+
+const validateSkillIamMember = (rawMember: string): string => {
+  const cleanMember = rawMember.trim();
+  if (!cleanMember) {
+    throw new Error("A principal (e.g. domain:example.com, group:..., user:...) is required.");
+  }
+  if (cleanMember === "allUsers" || cleanMember === "allAuthenticatedUsers") {
+    throw new Error(
+      `Public principal "${cleanMember}" is blocked for enterprise skills. Use domain:, group:, user:, serviceAccount:, or principalSet:// instead.`,
+    );
+  }
+  if (!ALLOWED_SKILL_IAM_PREFIXES.some((prefix) => cleanMember.startsWith(prefix))) {
+    throw new Error(
+      `Invalid IAM principal "${cleanMember}". Must start with one of: ${ALLOWED_SKILL_IAM_PREFIXES.join(", ")}`,
+    );
+  }
+  return cleanMember;
+};
+
+const mergeUnconditionalBinding = (
+  bindings: NonNullable<IamPolicy["bindings"]>,
+  role: string,
+  member: string,
+): void => {
+  const existingBinding = bindings.find((b) => b.role === role && !b.condition);
+  if (existingBinding) {
+    existingBinding.members = existingBinding.members || [];
+    if (!existingBinding.members.includes(member)) {
+      existingBinding.members.push(member);
+    }
+  } else {
+    bindings.push({ role, members: [member] });
+  }
+};
+
 /**
  * Grants an IAM role (default: `roles/agentregistry.viewer`) to a principal
  * (e.g. `domain:example.com`, `group:eng@example.com`, `user:alice@example.com`)
- * on an Agent Registry Skill while preserving existing bindings and `etag`.
+ * on an Agent Registry Skill while preserving existing bindings, conditions, and `etag`.
  */
 export const shareSkillWithPrincipal = async (
   skillName: string,
@@ -782,28 +825,20 @@ export const shareSkillWithPrincipal = async (
   role: string = "roles/agentregistry.viewer",
   config: Config,
 ): Promise<IamPolicy> => {
-  const cleanMember = member.trim();
-  if (!cleanMember) {
-    throw new Error("A principal (e.g. domain:example.com, group:..., user:...) is required.");
-  }
+  const cleanMember = validateSkillIamMember(member);
   const current = await getSkillIamPolicy(skillName, config);
   const bindings = Array.isArray(current?.bindings)
     ? current.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
     : [];
 
-  const existingBinding = bindings.find((b) => b.role === role);
-  if (existingBinding) {
-    if (!existingBinding.members.includes(cleanMember)) {
-      existingBinding.members.push(cleanMember);
-    }
-  } else {
-    bindings.push({ role, members: [cleanMember] });
-  }
+  mergeUnconditionalBinding(bindings, role, cleanMember);
 
+  const hasConditionalBindings = bindings.some((b) => Boolean(b.condition));
   return setSkillIamPolicy(
     skillName,
     {
       ...current,
+      ...(hasConditionalBindings ? { version: 3 } : {}),
       bindings,
     },
     config,
@@ -811,7 +846,8 @@ export const shareSkillWithPrincipal = async (
 };
 
 /**
- * Revokes an IAM role from a principal on an Agent Registry Skill while preserving other bindings.
+ * Revokes an IAM role from a principal on an Agent Registry Skill while preserving
+ * other bindings and conditional IAM bindings.
  */
 export const revokeSkillPrincipal = async (
   skillName: string,
@@ -823,20 +859,75 @@ export const revokeSkillPrincipal = async (
   const current = await getSkillIamPolicy(skillName, config);
   const bindings = (current?.bindings || [])
     .map((b) =>
-      b.role === role
+      b.role === role && !b.condition
         ? { ...b, members: (b.members || []).filter((m) => m !== cleanMember) }
         : { ...b, members: [...(b.members || [])] },
     )
     .filter((b) => b.members.length > 0);
 
+  const hasConditionalBindings = bindings.some((b) => Boolean(b.condition));
   return setSkillIamPolicy(
     skillName,
     {
       ...current,
+      ...(hasConditionalBindings ? { version: 3 } : {}),
       bindings,
     },
     config,
   );
+};
+
+const resolveProjectNumber = async (rawProject: string): Promise<string> => {
+  const trimmed = (rawProject || "").trim();
+  if (!trimmed) {
+    throw new Error("A GCP project ID or number is required.");
+  }
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  const projRes = await gapiRequest<{ name?: string }>(
+    `https://cloudresourcemanager.googleapis.com/v3/projects/${encodeURIComponent(trimmed)}`,
+    "GET",
+    trimmed,
+  );
+  const match = (projRes?.name || "").match(/^projects\/(\d+)$/);
+  if (!match?.[1]) {
+    throw new Error(`Could not resolve project number for ${trimmed}.`);
+  }
+  return match[1];
+};
+
+/**
+ * Atomically grants `roles/agentregistry.viewer` to an org principal (e.g. `domain:example.com`)
+ * AND `roles/agentregistry.admin` to the project's Discovery Engine service agent in a single
+ * `getIamPolicy` -> `setIamPolicy` round-trip so there is no partial-failure or ETag race.
+ */
+export const shareSkillWithOrgAndEnableActivation = async (
+  skillName: string,
+  member: string,
+  config: Config,
+): Promise<{ policy: IamPolicy; serviceAgent: string }> => {
+  const cleanMember = validateSkillIamMember(member);
+  const projectNumber = await resolveProjectNumber(config.projectId);
+  const serviceAgent = `serviceAccount:service-${projectNumber}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
+
+  const current = await getSkillIamPolicy(skillName, config);
+  const bindings = Array.isArray(current?.bindings)
+    ? current.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
+    : [];
+
+  mergeUnconditionalBinding(bindings, "roles/agentregistry.viewer", cleanMember);
+  mergeUnconditionalBinding(bindings, "roles/agentregistry.admin", serviceAgent);
+
+  const hasConditionalBindings = bindings.some((b) => Boolean(b.condition));
+  const policy = await setSkillIamPolicy(
+    skillName,
+    {
+      ...current,
+      ...(hasConditionalBindings ? { version: 3 } : {}),
+      bindings,
+    },
+    config,
+  );
+  return { policy, serviceAgent };
 };
 
 /**
@@ -849,25 +940,7 @@ export const grantDiscoveryEngineSkillActivation = async (
   skillName: string,
   config: Config,
 ): Promise<{ policy: IamPolicy; serviceAgent: string }> => {
-  const rawProject = (config.projectId || "").trim();
-  if (!rawProject) {
-    throw new Error("A GCP project ID or number is required.");
-  }
-
-  let projectNumber = /^\d+$/.test(rawProject) ? rawProject : "";
-  if (!projectNumber) {
-    const projRes = await gapiRequest<{ name?: string }>(
-      `https://cloudresourcemanager.googleapis.com/v3/projects/${encodeURIComponent(rawProject)}`,
-      "GET",
-      rawProject,
-    );
-    const match = (projRes?.name || "").match(/^projects\/(\d+)$/);
-    if (!match?.[1]) {
-      throw new Error(`Could not resolve project number for ${rawProject}.`);
-    }
-    projectNumber = match[1];
-  }
-
+  const projectNumber = await resolveProjectNumber(config.projectId);
   const serviceAgent = `serviceAccount:service-${projectNumber}@gcp-sa-discoveryengine.iam.gserviceaccount.com`;
   const policy = await shareSkillWithPrincipal(
     skillName,

@@ -94,11 +94,7 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
   // PI & Jailbreak, Malicious URIs, CSAM
   const existingPi = template.filterConfig?.piAndJailbreakFilterSettings;
   const [piEnabled, setPiEnabled] = useState<boolean>(existingPi?.filterEnforcement === 'ENABLED');
-  const [piConfidence, setPiConfidence] = useState<'HIGH' | 'MEDIUM_AND_ABOVE' | 'LOW_AND_ABOVE'>(
-    existingPi?.confidenceLevel === 'MEDIUM_AND_ABOVE' || existingPi?.confidenceLevel === 'LOW_AND_ABOVE'
-      ? existingPi.confidenceLevel
-      : 'HIGH',
-  );
+  const [piConfidence, setPiConfidence] = useState<string>(existingPi?.confidenceLevel || 'HIGH');
 
   const [maliciousUris, setMaliciousUris] = useState<boolean>(
     template.filterConfig?.maliciousUriFilterSettings?.filterEnforcement === 'ENABLED',
@@ -106,11 +102,7 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
 
   const existingCsam = template.filterConfig?.csamFilterSettings;
   const [csamEnabled, setCsamEnabled] = useState<boolean>(existingCsam?.filterEnforcement === 'ENABLED');
-  const [csamConfidence, setCsamConfidence] = useState<'HIGH' | 'MEDIUM_AND_ABOVE' | 'LOW_AND_ABOVE'>(
-    existingCsam?.confidenceLevel === 'MEDIUM_AND_ABOVE' || existingCsam?.confidenceLevel === 'LOW_AND_ABOVE'
-      ? existingCsam.confidenceLevel
-      : 'HIGH',
-  );
+  const [csamConfidence, setCsamConfidence] = useState<string>(existingCsam?.confidenceLevel || 'HIGH');
 
   // Sensitive Data Protection (SDP)
   const [sdpMode, setSdpMode] = useState<SdpMode>(initialSdpMode);
@@ -152,7 +144,11 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
       }
     }
 
-    const raiFilters: Array<{ filterType: string; confidenceLevel: string }> = [];
+    const managedRaiTypes = new Set(['HATE_SPEECH', 'HARASSMENT', 'SEXUALLY_EXPLICIT', 'DANGEROUS', 'DANGEROUS_CONTENT']);
+    const preservedExtraRaiFilters = (template.filterConfig?.raiSettings?.raiFilters || []).filter(
+      (f) => f?.filterType && !managedRaiTypes.has(f.filterType),
+    );
+    const raiFilters: Array<{ filterType?: string; confidenceLevel?: string }> = [...preservedExtraRaiFilters];
     if (hateSpeech !== 'OFF') raiFilters.push({ filterType: 'HATE_SPEECH', confidenceLevel: hateSpeech });
     if (harassment !== 'OFF') raiFilters.push({ filterType: 'HARASSMENT', confidenceLevel: harassment });
     if (sexuallyExplicit !== 'OFF')
@@ -163,6 +159,7 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
       sdpMode === 'ADVANCED'
         ? {
             advancedConfig: {
+              ...template.filterConfig?.sdpSettings?.advancedConfig,
               inspectTemplate: sdpInspectTemplate.trim(),
               ...(sdpDeidentifyTemplate.trim() ? { deidentifyTemplate: sdpDeidentifyTemplate.trim() } : {}),
             },
@@ -174,22 +171,23 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
           };
 
     const nextFilterConfig: ModelArmorTemplate['filterConfig'] = {
-      raiSettings: { raiFilters },
+      ...template.filterConfig,
+      raiSettings: { ...template.filterConfig?.raiSettings, raiFilters },
       sdpSettings,
       piAndJailbreakFilterSettings: {
+        ...existingPi,
         filterEnforcement: piEnabled ? 'ENABLED' : 'DISABLED',
         ...(piEnabled ? { confidenceLevel: piConfidence } : {}),
       },
       maliciousUriFilterSettings: {
+        ...template.filterConfig?.maliciousUriFilterSettings,
         filterEnforcement: maliciousUris ? 'ENABLED' : 'DISABLED',
       },
       csamFilterSettings: {
+        ...existingCsam,
         filterEnforcement: csamEnabled ? 'ENABLED' : 'DISABLED',
         ...(csamEnabled ? { confidenceLevel: csamConfidence } : {}),
       },
-      ...(template.filterConfig?.filterRuleSettings
-        ? { filterRuleSettings: template.filterConfig.filterRuleSettings }
-        : {}),
     };
 
     const payload: ModelArmorTemplate = {

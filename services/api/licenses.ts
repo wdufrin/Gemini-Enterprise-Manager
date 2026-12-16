@@ -176,8 +176,37 @@ export const listLicenseConfigsUsageStats = async (
   return gapiRequest<{ licenseConfigUsageStats?: LicenseConfigUsageStat[] }>(url, "GET", projectId);
 };
 
-export const listUserLicenses = async (config: Config) => {
-  return listUserStoreLicenses(config, "default_user_store", undefined, undefined, 100);
+export const listUserLicenses = async (
+  config: Config,
+  maxPages: number = 50,
+): Promise<{ userLicenses: UserLicense[]; nextPageToken?: string; truncated?: boolean }> => {
+  const allLicenses: UserLicense[] = [];
+  let pageToken: string | undefined = undefined;
+  let pagesFetched = 0;
+
+  while (pagesFetched < maxPages) {
+    const res = await listUserStoreLicenses(
+      config,
+      "default_user_store",
+      undefined,
+      pageToken,
+      100,
+    );
+    if (Array.isArray(res?.userLicenses)) {
+      allLicenses.push(...res.userLicenses);
+    }
+    pagesFetched += 1;
+    if (!res?.nextPageToken) {
+      return { userLicenses: allLicenses, truncated: false };
+    }
+    pageToken = res.nextPageToken;
+  }
+
+  return {
+    userLicenses: allLicenses,
+    nextPageToken: pageToken,
+    truncated: true,
+  };
 };
 
 export const getLicenseConfig = async (name: string, config: Config): Promise<LicenseConfig> => {

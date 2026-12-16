@@ -26,7 +26,7 @@ export function useModelArmorPolicies(projectNumber: string, activeTab: 'logs' |
   const [templates, setTemplates] = useState<any[]>([]);
   const [associations, setAssociations] = useState<Record<string, string[]>>({});
   const [enginesList, setEnginesList] = useState<EngineArmorState[]>([]);
-  const [associationsComplete, setAssociationsComplete] = useState(true);
+  const [associationsComplete, setAssociationsComplete] = useState(false);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [isPoliciesLoading, setIsPoliciesLoading] = useState(false);
   const [policiesError, setPoliciesError] = useState<string | null>(null);
@@ -46,6 +46,7 @@ export function useModelArmorPolicies(projectNumber: string, activeTab: 'logs' |
   const fetchPoliciesAndAssociations = useCallback(async () => {
     if (!projectNumber) return;
     setIsPoliciesLoading(true);
+    setAssociationsComplete(false);
     setPoliciesError(null);
     try {
       // 1. Fetch templates

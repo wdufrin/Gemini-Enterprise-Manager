@@ -354,7 +354,7 @@ export const ActivePoliciesViewer: React.FC<ActivePoliciesViewerProps> = ({
                             </svg>
                             Clone
                           </button>
-                          {onDelete && associationsComplete && apps.length === 0 && (
+                          {!isLoading && onDelete && associationsComplete && apps.length === 0 && (
                             <button
                               type="button"
                               disabled={isRowBusy}

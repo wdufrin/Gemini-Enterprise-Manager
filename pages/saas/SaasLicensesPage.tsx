@@ -19,6 +19,7 @@ import * as api from '../../services/apiService';
 import { Config, LicenseConfig, UserLicense, UserStore } from '../../types';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
+import ConfirmationModal from '../../components/ConfirmationModal';
 
 export interface SaasLicensesPageProps {
   projectId: string;
@@ -44,6 +45,7 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [userLicenses, setUserLicenses] = useState<UserLicense[]>([]);
+  const [licensesTruncated, setLicensesTruncated] = useState(false);
   const [licenseConfigs, setLicenseConfigs] = useState<LicenseConfig[]>([]);
   const [userStore, setUserStore] = useState<UserStore | null>(null);
 
@@ -51,6 +53,8 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
   const [assignEmails, setAssignEmails] = useState('');
   const [selectedConfigName, setSelectedConfigName] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [confirmRevokePrincipal, setConfirmRevokePrincipal] = useState<string | null>(null);
+  const [confirmAutoToggle, setConfirmAutoToggle] = useState(false);
 
   const baseConfig: Config = useMemo(
     () => ({
@@ -75,9 +79,12 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
       ]);
 
       if (ulRes.status === 'fulfilled') {
-        const list = (ulRes.value as { userLicenses?: UserLicense[] })?.userLicenses || [];
-        setUserLicenses(list);
+        const val = ulRes.value as { userLicenses?: UserLicense[]; truncated?: boolean } | undefined;
+        setUserLicenses(val?.userLicenses || []);
+        setLicensesTruncated(Boolean(val?.truncated));
       } else {
+        setUserLicenses([]);
+        setLicensesTruncated(false);
         setError(toErrorMessage(ulRes.reason, 'Failed to load user licenses.'));
       }
 
@@ -140,12 +147,30 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
     setBusyAction('assign');
     setActionMessage(null);
     try {
-      await api.assignUserLicenses(baseConfig, 'default_user_store', principals, targetConfig);
-      setAssignEmails('');
-      setActionMessage({
-        type: 'success',
-        text: `Assigned license to ${principals.length} user${principals.length === 1 ? '' : 's'}.`,
-      });
+      const op = await api.assignUserLicenses(baseConfig, 'default_user_store', principals, targetConfig);
+      const opRecord = op as {
+        error?: { message?: string };
+        response?: { errorSamples?: Array<{ message?: string }> };
+      } | undefined;
+      if (opRecord?.error?.message) {
+        setActionMessage({ type: 'error', text: `License assignment failed: ${opRecord.error.message}` });
+      } else if (Array.isArray(opRecord?.response?.errorSamples) && opRecord.response.errorSamples.length > 0) {
+        const sampleMsg = opRecord.response.errorSamples
+          .map((e) => e.message)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join('; ');
+        setActionMessage({
+          type: 'error',
+          text: `Partial failure assigning licenses (${opRecord.response.errorSamples.length} error(s)): ${sampleMsg || 'check user email addresses and seat availability.'}`,
+        });
+      } else {
+        setAssignEmails('');
+        setActionMessage({
+          type: 'success',
+          text: `Assigned license to ${principals.length} user${principals.length === 1 ? '' : 's'}.`,
+        });
+      }
       await loadData();
     } catch (err: unknown) {
       setActionMessage({ type: 'error', text: toErrorMessage(err, 'Failed to assign user license(s).') });
@@ -158,8 +183,22 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
     setBusyAction(`revoke-${principal}`);
     setActionMessage(null);
     try {
-      await api.revokeUserLicenses(baseConfig, 'default_user_store', [principal]);
-      setActionMessage({ type: 'success', text: `Revoked license from ${principal}.` });
+      const op = await api.revokeUserLicenses(baseConfig, 'default_user_store', [principal]);
+      const opRecord = op as {
+        error?: { message?: string };
+        response?: { errorSamples?: Array<{ message?: string }> };
+      } | undefined;
+      if (opRecord?.error?.message) {
+        setActionMessage({ type: 'error', text: `Failed to revoke license: ${opRecord.error.message}` });
+      } else if (Array.isArray(opRecord?.response?.errorSamples) && opRecord.response.errorSamples.length > 0) {
+        setActionMessage({
+          type: 'error',
+          text: `Revocation returned an error for ${principal}: ${opRecord.response.errorSamples[0]?.message || 'unknown error'}`,
+        });
+      } else {
+        setActionMessage({ type: 'success', text: `Revoked license from ${principal}.` });
+      }
+      setConfirmRevokePrincipal(null);
       await loadData();
     } catch (err: unknown) {
       setActionMessage({ type: 'error', text: toErrorMessage(err, `Failed to revoke license from ${principal}.`) });
@@ -186,6 +225,7 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
         appLocation: 'global',
       });
       setUserStore(updated);
+      setConfirmAutoToggle(false);
       setActionMessage({
         type: 'success',
         text: `Auto-licensing ${nextEnabled ? 'enabled' : 'disabled'} on default_user_store.`,
@@ -300,7 +340,7 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
           <button
             type="button"
             disabled={busyAction === 'auto-register'}
-            onClick={() => void handleToggleAutoRegister()}
+            onClick={() => setConfirmAutoToggle(true)}
             className={`w-full py-2 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
               userStore?.enableLicenseAutoRegister
                 ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700 hover:bg-emerald-800/70'
@@ -361,6 +401,13 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
           {busyAction === 'assign' ? 'Assigning...' : '+ Assign Seat'}
         </button>
       </form>
+
+      {licensesTruncated && (
+        <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-700/60 text-xs text-amber-200">
+          Showing the first {userLicenses.length.toLocaleString()} user licenses (pagination limit reached). Seat counts
+          and search results may be incomplete for very large directories.
+        </div>
+      )}
 
       {/* User Table */}
       <div className="rounded-xl bg-gray-900/80 border border-gray-800 overflow-hidden">
@@ -423,7 +470,7 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => void handleRevoke(u.userPrincipal)}
+                            onClick={() => setConfirmRevokePrincipal(u.userPrincipal)}
                             className="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-800/80 text-red-200 border border-red-800/70 text-[11px] font-semibold disabled:opacity-50"
                           >
                             {isBusy ? 'Revoking...' : 'Revoke'}
@@ -438,6 +485,39 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
           </div>
         )}
       </div>
+      <ConfirmationModal
+        isOpen={Boolean(confirmRevokePrincipal)}
+        onClose={() => setConfirmRevokePrincipal(null)}
+        onConfirm={() => {
+          if (confirmRevokePrincipal) {
+            void handleRevoke(confirmRevokePrincipal);
+          }
+        }}
+        title="Revoke User License"
+        confirmText="Revoke Seat"
+        isConfirming={Boolean(confirmRevokePrincipal && busyAction === `revoke-${confirmRevokePrincipal}`)}
+      >
+        <p>
+          Are you sure you want to revoke the Gemini Agent SaaS license from{' '}
+          <strong className="font-mono text-white">{confirmRevokePrincipal}</strong>? They will immediately lose access
+          to the workspace until a seat is reassigned.
+        </p>
+      </ConfirmationModal>
+
+      <ConfirmationModal
+        isOpen={confirmAutoToggle}
+        onClose={() => setConfirmAutoToggle(false)}
+        onConfirm={() => void handleToggleAutoRegister()}
+        title={userStore?.enableLicenseAutoRegister ? 'Disable Auto-Licensing' : 'Enable Auto-Licensing'}
+        confirmText={userStore?.enableLicenseAutoRegister ? 'Disable Auto-Licensing' : 'Enable Auto-Licensing'}
+        isConfirming={busyAction === 'auto-register'}
+      >
+        <p>
+          {userStore?.enableLicenseAutoRegister
+            ? 'Disabling auto-licensing stops new users from automatically receiving a seat on first sign-in. Existing assigned seats are unaffected.'
+            : 'Enabling auto-licensing will automatically assign available paid seats to any organization user who signs in to Gemini Agent SaaS.'}
+        </p>
+      </ConfirmationModal>
     </div>
   );
 };

@@ -162,6 +162,11 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       setError('Please select a valid .zip skill package.');
       return;
     }
+    const MAX_ZIP_BYTES = 25 * 1024 * 1024;
+    if (file.size > MAX_ZIP_BYTES) {
+      setError(`ZIP package exceeds the 25 MB upload limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
+      return;
+    }
     setError(null);
     try {
       const arrayBuffer = await file.arrayBuffer();
@@ -171,6 +176,22 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
         .map((f) => f.name)
         .sort();
 
+      if (entries.length > 100) {
+        setError(`ZIP package contains ${entries.length} files, exceeding the 100-file maximum.`);
+        return;
+      }
+
+      const unsafeEntry = entries.find(
+        (name) =>
+          name.startsWith('/') ||
+          name.startsWith('\\') ||
+          name.split(/[\\/]/).some((seg) => seg === '..'),
+      );
+      if (unsafeEntry) {
+        setError(`Rejected unsafe archive path "${unsafeEntry}" (path traversal or absolute path is not allowed).`);
+        return;
+      }
+
       const skillMdEntry =
         zip.file('SKILL.md') ||
         Object.values(zip.files).find((f) => !f.dir && /(?:^|\/)SKILL\.md$/i.test(f.name));
@@ -178,6 +199,13 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       // Auto-fill metadata from SKILL.md YAML frontmatter when available
       if (skillMdEntry) {
         const mdText = await skillMdEntry.async('text');
+        const mdBytes = new TextEncoder().encode(mdText).length;
+        if (scanningPolicy !== 'DISABLED' && mdBytes > MAX_SINGLE_FILE_SCAN_BYTES) {
+          setError(
+            `SKILL.md inside ZIP (${mdBytes} bytes) exceeds the 1 MB (${MAX_SINGLE_FILE_SCAN_BYTES} bytes) single-file scanning limit.`,
+          );
+          return;
+        }
         const fmMatch = mdText.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
         if (fmMatch) {
           const fm = fmMatch[1];
@@ -314,16 +342,21 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
           ? createdSkill.name
           : `projects/${config.projectId}/locations/${config.appLocation || 'global'}/skills/private-${sanitizedId}`;
 
-      if (shareOnPublish && sharePrincipal.trim() && typeof api.shareSkillWithPrincipal === 'function') {
+      if (shareOnPublish && sharePrincipal.trim()) {
         try {
-          await api.shareSkillWithPrincipal(
-            skillResourceName,
-            sharePrincipal.trim(),
-            'roles/agentregistry.viewer',
-            config,
-          );
-          if (typeof api.grantDiscoveryEngineSkillActivation === 'function') {
-            await api.grantDiscoveryEngineSkillActivation(skillResourceName, config);
+          if (typeof api.shareSkillWithOrgAndEnableActivation === 'function') {
+            await api.shareSkillWithOrgAndEnableActivation(
+              skillResourceName,
+              sharePrincipal.trim(),
+              config,
+            );
+          } else if (typeof api.shareSkillWithPrincipal === 'function') {
+            await api.shareSkillWithPrincipal(
+              skillResourceName,
+              sharePrincipal.trim(),
+              'roles/agentregistry.viewer',
+              config,
+            );
           }
           toast.success(
             `Shared "${displayName.trim()}" with ${sharePrincipal.trim()} and enabled user self-activation.`,

@@ -13,6 +13,7 @@ import {
   getEffectiveScanningPolicy,
   shareSkillWithPrincipal,
   revokeSkillPrincipal,
+  shareSkillWithOrgAndEnableActivation,
 } from './registry';
 import { ensureSkillSharingOnEngine } from './discovery/agents';
 import { Config } from '../../types';
@@ -428,7 +429,7 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
     };
 
     const spy = vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method, _proj, _q, body) => {
-      if (url.endsWith(':getIamPolicy') && method === 'GET') {
+      if (url.includes(':getIamPolicy?options.requestedPolicyVersion=3') && method === 'GET') {
         return storedPolicy as never;
       }
       if (url.endsWith(':setIamPolicy') && method === 'POST') {
@@ -462,16 +463,95 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
     expect(spy).toHaveBeenCalledTimes(4);
   });
 
-  it('shareSkillWithPrincipal rejects empty principal without calling the API', async () => {
+  it('shareSkillWithPrincipal rejects empty, public, and unprefixed principals without calling the API', async () => {
     const spy = vi.spyOn(core, 'gapiRequest');
-    await expect(
-      shareSkillWithPrincipal(
-        'projects/customer-prod-123/locations/global/skills/private-brand',
-        '   ',
-        'roles/agentregistry.viewer',
-        mockConfig,
-      ),
-    ).rejects.toThrow(/principal/i);
+    const skill = 'projects/customer-prod-123/locations/global/skills/private-brand';
+    for (const bad of ['   ', 'allUsers', 'allAuthenticatedUsers', 'alice@example.com']) {
+      await expect(
+        shareSkillWithPrincipal(skill, bad, 'roles/agentregistry.viewer', mockConfig),
+      ).rejects.toThrow();
+    }
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('preserves conditional IAM bindings and sets version 3 instead of mutating them', async () => {
+    const skillName = 'projects/customer-prod-123/locations/global/skills/private-brand';
+    let capturedPolicy: Record<string, unknown> | null = null;
+    vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method, _proj, _q, body) => {
+      if (url.includes(':getIamPolicy?options.requestedPolicyVersion=3') && method === 'GET') {
+        return {
+          version: 3,
+          etag: 'etag-cond',
+          bindings: [
+            {
+              role: 'roles/agentregistry.viewer',
+              members: ['user:temp@example.com'],
+              condition: { title: 'Temp', expression: 'request.time < timestamp("2027-01-01T00:00:00Z")' },
+            },
+          ],
+        } as never;
+      }
+      if (url.endsWith(':setIamPolicy') && method === 'POST') {
+        capturedPolicy = (body as { policy: Record<string, unknown> }).policy;
+        return capturedPolicy as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    await shareSkillWithPrincipal(skillName, 'domain:example.com', 'roles/agentregistry.viewer', mockConfig);
+    expect(capturedPolicy).toMatchObject({
+      version: 3,
+      bindings: [
+        {
+          role: 'roles/agentregistry.viewer',
+          members: ['user:temp@example.com'],
+          condition: { title: 'Temp', expression: 'request.time < timestamp("2027-01-01T00:00:00Z")' },
+        },
+        {
+          role: 'roles/agentregistry.viewer',
+          members: ['domain:example.com'],
+        },
+      ],
+    });
+  });
+
+  it('shareSkillWithOrgAndEnableActivation atomically grants domain viewer and Discovery Engine SA admin in one setIamPolicy call', async () => {
+    const skillName = 'projects/customer-prod-123/locations/global/skills/private-brand';
+    let setCalls = 0;
+    vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method, _proj, _q, body) => {
+      if (url.includes('cloudresourcemanager.googleapis.com/v3/projects/customer-prod-123') && method === 'GET') {
+        return { name: 'projects/999888777' } as never;
+      }
+      if (url.includes(':getIamPolicy?options.requestedPolicyVersion=3') && method === 'GET') {
+        return {
+          etag: 'etag-1',
+          bindings: [{ role: 'roles/agentregistry.admin', members: ['user:admin@example.com'] }],
+        } as never;
+      }
+      if (url.endsWith(':setIamPolicy') && method === 'POST') {
+        setCalls += 1;
+        return (body as { policy: Record<string, unknown> }).policy as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    const result = await shareSkillWithOrgAndEnableActivation(skillName, 'domain:example.com', mockConfig);
+    expect(setCalls).toBe(1);
+    expect(result.serviceAgent).toBe(
+      'serviceAccount:service-999888777@gcp-sa-discoveryengine.iam.gserviceaccount.com',
+    );
+    expect(result.policy.bindings).toEqual([
+      {
+        role: 'roles/agentregistry.admin',
+        members: [
+          'user:admin@example.com',
+          'serviceAccount:service-999888777@gcp-sa-discoveryengine.iam.gserviceaccount.com',
+        ],
+      },
+      {
+        role: 'roles/agentregistry.viewer',
+        members: ['domain:example.com'],
+      },
+    ]);
   });
 });
