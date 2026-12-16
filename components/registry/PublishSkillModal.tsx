@@ -14,12 +14,19 @@
  * limitations under the License.
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Config, RegistrySkill, SkillScanningPolicy, UserProfile } from '../../types';
 import * as api from '../../services/apiService';
 import { useToast } from '../../context/ToastContext';
 import { useModalA11y } from '../../hooks/useModalA11y';
 import JSZip from 'jszip';
+
+export interface PublishSkillDraft {
+  skillId: string;
+  displayName: string;
+  description: string;
+  instruction: string;
+}
 
 interface PublishSkillModalProps {
   isOpen: boolean;
@@ -27,6 +34,7 @@ interface PublishSkillModalProps {
   config: Config;
   onSkillPublished: () => void;
   userProfile?: UserProfile | null;
+  initialDraft?: PublishSkillDraft | null;
 }
 
 const MAX_SINGLE_FILE_SCAN_BYTES = 1024 * 1024; // 1 MB per-file scan limit
@@ -99,6 +107,7 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
   config,
   onSkillPublished,
   userProfile,
+  initialDraft,
 }) => {
   const defaultDomainPrincipal = userProfile?.email?.includes('@')
     ? `domain:${userProfile.email.split('@')[1]}`
@@ -125,6 +134,18 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState('brandVoice');
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && initialDraft) {
+      setSkillId(initialDraft.skillId);
+      setDisplayName(initialDraft.displayName);
+      setDescription(initialDraft.description);
+      setInstruction(initialDraft.instruction);
+      setSelectedTemplate('');
+      setSourceMode('INLINE_MARKDOWN');
+      setError(null);
+    }
+  }, [isOpen, initialDraft]);
 
   useModalA11y({
     isOpen,

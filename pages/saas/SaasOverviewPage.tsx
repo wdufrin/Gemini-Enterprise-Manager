@@ -21,7 +21,7 @@ import { ModelArmorTemplate } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
 
-export type SaasSectionId = 'overview' | 'guardrails' | 'skills' | 'agents' | 'licenses' | 'observability';
+export type SaasSectionId = 'overview' | 'guardrails' | 'skills' | 'agents' | 'datastores' | 'licenses' | 'observability';
 
 export interface SaasOverviewPageProps {
   projectId: string;

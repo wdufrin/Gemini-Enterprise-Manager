@@ -474,6 +474,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             projectId={projectId || projectNumber}
             templates={policyState.templates}
             onRefreshTemplates={policyState.fetchPoliciesAndAssociations}
+            hideFloorSettings={isGeminiAgentSaas}
           />
         </div>
       )}

@@ -22,6 +22,7 @@ import HeaderProjectInput from '../HeaderProjectInput';
 import AccessTokenInput from '../AccessTokenInput';
 import SaasOverviewPage, { SaasSectionId } from '../../pages/saas/SaasOverviewPage';
 import SaasRegistryToolsPage from '../../pages/saas/SaasRegistryToolsPage';
+import SaasDataStoresPage from '../../pages/saas/SaasDataStoresPage';
 import SaasLicensesPage from '../../pages/saas/SaasLicensesPage';
 import SaasObservabilityPage from '../../pages/saas/SaasObservabilityPage';
 
@@ -56,6 +57,7 @@ const NAV_GROUPS: Array<{
       { id: 'guardrails', label: 'Model Armor', description: 'Create blocking templates, apply to all users & logs' },
       { id: 'skills', label: 'Skills Registry', description: 'Publish & push skills to all organization users' },
       { id: 'agents', label: 'Registry & Tools', description: 'Connected MCP servers, connectors & A2A agents' },
+      { id: 'datastores', label: 'Connectors & Data Stores', description: 'Connector IAM, actions & post-setup skills' },
     ],
   },
   {
@@ -115,6 +117,14 @@ export const SaasAppShell: React.FC<SaasAppShellProps> = ({
           <SaasRegistryToolsPage
             projectId={projectId}
             projectNumber={projectNumber}
+          />
+        );
+      case 'datastores':
+        return (
+          <SaasDataStoresPage
+            projectId={projectId}
+            projectNumber={projectNumber}
+            userProfile={userProfile}
           />
         );
       case 'licenses':

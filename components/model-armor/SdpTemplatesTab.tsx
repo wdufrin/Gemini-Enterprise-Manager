@@ -379,11 +379,11 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
     ? `service-${projectNumber.trim()}@gcp-sa-modelarmor.iam.gserviceaccount.com`
     : 'service-<PROJECT_NUMBER>@gcp-sa-modelarmor.iam.gserviceaccount.com';
   const crossProjectIamCmd = isValidHostProjectId
-    ? `gcloud projects add-iam-policy-binding '${cleanHostProject}' \\\n  --member='serviceAccount:${maServiceAgent}' \\\n  --role='roles/dlp.reader'`
+    ? `gcloud projects add-iam-policy-binding '${cleanHostProject}' \\\n  --member='serviceAccount:${maServiceAgent}' \\\n  --role='roles/dlp.reader'\n\ngcloud projects add-iam-policy-binding '${cleanHostProject}' \\\n  --member='serviceAccount:${maServiceAgent}' \\\n  --role='roles/dlp.user'`
     : '';
   const crossProjectOrgPolicyCmd =
     isValidHostProjectId && isValidProjectNumber
-      ? `# Run as Org Policy Admin (roles/orgpolicy.policyAdmin) on ONLY the DLP host project.\n# 1. Inspect existing project policy first so you merge with your org's allowed principal sets:\ngcloud org-policies describe iam.managed.allowedPolicyMembers --project='${cleanHostProject}' --effective\n\n# 2. Add ONLY this single GHP Model Armor service agent to your allowed_values list and apply:\n#    "serviceAccount:${maServiceAgent}"\n#    gcloud org-policies set-policy allowed-policy-members.yaml`
+      ? `# Run as Org Policy Admin (roles/orgpolicy.policyAdmin) on ONLY the DLP host project.\ngcloud org-policies describe iam.managed.allowedPolicyMembers \\\n  --project='${cleanHostProject}' --effective --format=json \\\n| python3 -c '\nimport sys, json\np = json.load(sys.stdin)\nsa = "serviceAccount:${maServiceAgent}"\nsubjects = p["spec"]["rules"][0]["parameters"].setdefault("allowedMemberSubjects", [])\nif sa not in subjects:\n    subjects.append(sa)\nprint(json.dumps(p, indent=2))\n' > /tmp/allowed-policy-members.json\n\ngcloud org-policies set-policy /tmp/allowed-policy-members.json`
       : '';
 
   return (

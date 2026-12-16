@@ -30,6 +30,7 @@ export interface FloorSettingsAndSanitizeTesterProps {
   projectId: string;
   templates?: ModelArmorTemplate[];
   onRefreshTemplates?: () => void;
+  hideFloorSettings?: boolean;
 }
 
 const RAI_FILTER_TYPES = [
@@ -121,6 +122,7 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
   projectId,
   templates = [],
   onRefreshTemplates,
+  hideFloorSettings = false,
 }) => {
   // --- Floor Settings State ---
   const [floorLocation, setFloorLocation] = useState<string>('global');
@@ -236,10 +238,10 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
   }, [projectId, floorLocation, applyFloorResponseToState]);
 
   useEffect(() => {
-    if (projectId) {
+    if (projectId && !hideFloorSettings) {
       void loadFloorSettings();
     }
-  }, [projectId, loadFloorSettings]);
+  }, [projectId, hideFloorSettings, loadFloorSettings]);
 
   const inspectDlpCheck = useMemo(
     () =>
@@ -414,6 +416,7 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
   return (
     <div className="space-y-6">
       {/* Section 1: Project-Wide Floor Settings & Regional DLP */}
+      {!hideFloorSettings && (
       <div
         data-testid="floor-settings-card"
         className="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow-sm space-y-5"
@@ -767,6 +770,7 @@ export const FloorSettingsAndSanitizeTester: React.FC<FloorSettingsAndSanitizeTe
           </button>
         </div>
       </div>
+      )}
 
       {/* Section 2: Live :sanitizeUserPrompt & :sanitizeModelResponse Tester */}
       <div
