@@ -16,10 +16,11 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import * as api from '../../services/apiService';
-import { AppEngine, Assistant, Config, LicenseConfig, UserLicense } from '../../types';
+import { AclConfig, AppEngine, Assistant, Config, LicenseConfig, UserLicense, WidgetConfig } from '../../types';
 import { ModelArmorTemplate } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../../components/Spinner';
+import SaasIdentityCard from '../../components/saas/SaasIdentityCard';
 
 export type SaasSectionId = 'overview' | 'guardrails' | 'skills' | 'datastores' | 'licenses' | 'observability';
 
@@ -75,6 +76,8 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
 
   const [engine, setEngine] = useState<AppEngine | null>(null);
   const [assistant, setAssistant] = useState<Assistant | null>(null);
+  const [aclConfig, setAclConfig] = useState<AclConfig | null>(null);
+  const [widgetConfig, setWidgetConfig] = useState<WidgetConfig | null>(null);
   const [templates, setTemplates] = useState<ModelArmorTemplate[]>([]);
   const [skillsCount, setSkillsCount] = useState<number | null>(null);
   const [agentsCount, setAgentsCount] = useState<number | null>(null);
@@ -102,17 +105,29 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
     const assistantName = `${engineName}/assistants/${SAAS_ASSISTANT_ID}`;
 
     try {
-      const [engineRes, assistantRes, templatesRes, skillsRes, mcpRes, regAgentsRes, licensesRes, configsRes] =
-        await Promise.allSettled([
-          api.getEngine(engineName, baseConfig),
-          api.getAssistant(assistantName, baseConfig),
-          api.fetchModelArmorTemplates(baseConfig),
-          api.listRegistrySkills(baseConfig),
-          api.listRegistryMcpServers(baseConfig),
-          api.listRegistryAgents(baseConfig),
-          api.listUserLicenses(baseConfig),
-          api.listLicenseConfigs(baseConfig),
-        ]);
+      const [
+        engineRes,
+        assistantRes,
+        aclRes,
+        widgetRes,
+        templatesRes,
+        skillsRes,
+        mcpRes,
+        regAgentsRes,
+        licensesRes,
+        configsRes,
+      ] = await Promise.allSettled([
+        api.getEngine(engineName, baseConfig),
+        api.getAssistant(assistantName, baseConfig),
+        api.getAclConfig(baseConfig),
+        api.getWidgetConfig(engineName, baseConfig),
+        api.fetchModelArmorTemplates(baseConfig),
+        api.listRegistrySkills(baseConfig),
+        api.listRegistryMcpServers(baseConfig),
+        api.listRegistryAgents(baseConfig),
+        api.listUserLicenses(baseConfig),
+        api.listLicenseConfigs(baseConfig),
+      ]);
 
       if (engineRes.status === 'fulfilled') {
         setEngine(engineRes.value);
@@ -122,6 +137,12 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
 
       if (assistantRes.status === 'fulfilled') {
         setAssistant(assistantRes.value);
+      }
+      if (aclRes.status === 'fulfilled') {
+        setAclConfig(aclRes.value);
+      }
+      if (widgetRes.status === 'fulfilled') {
+        setWidgetConfig(widgetRes.value);
       }
       if (templatesRes.status === 'fulfilled') {
         setTemplates(templatesRes.value?.templates || []);
@@ -413,6 +434,17 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Identity Provider (IdP & Workforce Identity Federation) */}
+      <SaasIdentityCard
+        projectId={projectId}
+        projectNumber={projectNumber}
+        engineName={`projects/${effectiveProject}/locations/global/collections/default_collection/engines/${SAAS_ENGINE_ID}`}
+        baseConfig={baseConfig}
+        aclConfig={aclConfig}
+        widgetConfig={widgetConfig}
+        onUpdated={loadWorkspace}
+      />
 
       {/* Direct Workspace Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
