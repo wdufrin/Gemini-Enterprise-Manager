@@ -381,13 +381,38 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
             </div>
           </div>
 
-          {!health.isWif && (
-            <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-700/60 text-xs text-amber-200">
-              <strong className="text-amber-300">One-way switch:</strong> Once Workforce Identity Federation is saved on
-              a GA SaaS workspace, switching back to Cloud Identity (<code>GSUITE</code>) is not supported. You can
-              update to a different WIF pool or provider later.
-            </div>
-          )}
+          <div className="p-3.5 rounded-lg bg-amber-950/30 border border-amber-700/60 text-xs text-amber-200 space-y-1.5">
+            <div className="font-bold text-amber-300">Before You Switch Identity Providers</div>
+            <ul className="list-disc pl-4 space-y-1">
+              {!health.isWif ? (
+                <li>
+                  <strong className="text-amber-100">One-way switch:</strong> Moving from Cloud Identity (
+                  <code>GSUITE</code>) to Workforce Identity Federation (<code>THIRD_PARTY</code>) cannot be reverted
+                  back to Cloud Identity on a GA SaaS workspace. (You can still switch to a different WIF pool or
+                  provider later.)
+                </li>
+              ) : (
+                <li>
+                  <strong className="text-amber-100">WIF-to-WIF updates:</strong> You can update to a different
+                  Workforce Pool or Provider, but reverting back to Cloud Identity (<code>GSUITE</code>) is not
+                  supported.
+                </li>
+              )}
+              <li>
+                <strong className="text-amber-100">Existing connectors &amp; user identities:</strong> Connectors
+                created under the previous IdP retain stale auth configuration and must be deleted and recreated. User
+                identities are re-keyed, so prior chat history will not carry over and user seats should be verified
+                after switching.
+              </li>
+              <li>
+                <strong className="text-amber-100">Cross-org prerequisites:</strong> Because this GA SaaS project runs
+                in a Google-managed organization, ensure your Workforce Pool permits cross-org access. If your
+                organization enforces IAM Principal Access Boundary (PAB), add an <code>ALLOW</code> rule for project{' '}
+                <code className="text-amber-100">{projectNumber || projectId}</code> to avoid <code>403</code> sign-in
+                errors.
+              </li>
+            </ul>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -526,6 +551,11 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
               reverted back to Cloud Identity on a GA SaaS workspace.
             </p>
           )}
+          <p className="text-amber-200/90">
+            Existing connectors created under the previous IdP must be deleted and recreated, user identities will be
+            re-keyed (prior chat history will not carry over), and IAM PAB policies (if enforced) must allow project{' '}
+            <code className="text-white">{projectNumber || projectId}</code>.
+          </p>
           <p className="text-gray-400">Sign-in changes can take a few minutes to propagate across active sessions.</p>
         </div>
       </ConfirmationModal>

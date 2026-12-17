@@ -16,7 +16,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import * as api from '../../services/apiService';
 import { Config } from '../../types';
 import SaasIdentityCard, {
@@ -181,6 +181,10 @@ describe('SaasIdentityCard', () => {
     expect(screen.getByText('Cloud Identity (GSUITE)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Switch to Workforce Identity/i }));
+    expect(screen.getByText(/Before You Switch Identity Providers/i)).toBeInTheDocument();
+    expect(screen.getByText(/deleted and recreated/i)).toBeInTheDocument();
+    expect(screen.getByText(/Principal Access Boundary \(PAB\)/i)).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText(/Workforce Pool ID or Resource Name/i), {
       target: { value: 'acme-pool' },
     });
@@ -190,8 +194,10 @@ describe('SaasIdentityCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Review & Apply WIF/i }));
 
     // Confirmation modal must appear before any API mutation occurs
-    expect(screen.getByText(/Switch GA SaaS to Workforce Identity/i)).toBeInTheDocument();
-    expect(screen.getByText(/cannot be reverted back to Cloud Identity/i)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/Switch GA SaaS to Workforce Identity/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/cannot be reverted back to Cloud Identity/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/deleted and recreated/i)).toBeInTheDocument();
     expect(api.updateAclConfig).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to WIF' }));
@@ -239,6 +245,10 @@ describe('SaasIdentityCard', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Switch to Workforce Identity/i }));
+    expect(screen.getByText(/Before You Switch Identity Providers/i)).toBeInTheDocument();
+    expect(screen.getByText(/deleted and recreated/i)).toBeInTheDocument();
+    expect(screen.getByText(/Principal Access Boundary \(PAB\)/i)).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText(/Workforce Pool ID or Resource Name/i), {
       target: { value: 'acme-pool' },
     });
@@ -280,6 +290,10 @@ describe('SaasIdentityCard', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Switch to Workforce Identity/i }));
+    expect(screen.getByText(/Before You Switch Identity Providers/i)).toBeInTheDocument();
+    expect(screen.getByText(/deleted and recreated/i)).toBeInTheDocument();
+    expect(screen.getByText(/Principal Access Boundary \(PAB\)/i)).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText(/Workforce Pool ID or Resource Name/i), {
       target: { value: 'acme-pool' },
     });
@@ -320,6 +334,10 @@ describe('SaasIdentityCard', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Switch to Workforce Identity/i }));
+    expect(screen.getByText(/Before You Switch Identity Providers/i)).toBeInTheDocument();
+    expect(screen.getByText(/deleted and recreated/i)).toBeInTheDocument();
+    expect(screen.getByText(/Principal Access Boundary \(PAB\)/i)).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText(/Workforce Pool ID or Resource Name/i), {
       target: { value: 'acme-pool' },
     });
