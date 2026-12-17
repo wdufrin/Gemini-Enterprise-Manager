@@ -98,6 +98,7 @@ export const updateAclConfig = async (
 export const getWorkforcePoolProviders = async (
   poolName: string,
   config: Config,
+  throwOnError = false,
 ): Promise<{ workforcePoolProviders?: WorkloadIdentityProvider[] }> => {
   const poolId = poolName.split("/").pop();
   if (!poolId) return { workforcePoolProviders: [] };
@@ -107,6 +108,9 @@ export const getWorkforcePoolProviders = async (
     const response = await gapiRequest<{ workforcePoolProviders?: WorkloadIdentityProvider[] }>(url, "GET", config.projectId);
     return response;
   } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
     console.error("Failed to fetch workforce pool providers:", err);
     return { workforcePoolProviders: [] };
   }

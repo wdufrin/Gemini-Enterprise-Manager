@@ -23,6 +23,7 @@ import {
 } from '../../services/api/modelArmor';
 import { toErrorMessage } from '../../utils/errors';
 import Spinner from '../Spinner';
+import ConfirmationModal from '../ConfirmationModal';
 
 export interface SdpTemplatesTabProps {
   projectId: string;
@@ -78,6 +79,7 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
   // Bind-to-Model-Armor state
   const [bindTargetBySdp, setBindTargetBySdp] = useState<Record<string, string>>({});
   const [busySdpName, setBusySdpName] = useState<string | null>(null);
+  const [pendingDeleteSdpName, setPendingDeleteSdpName] = useState<string | null>(null);
 
   // Create / Import mode
   const [editorMode, setEditorMode] = useState<'create' | 'import_project' | 'import_json'>('create');
@@ -349,9 +351,29 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
     }
   };
 
+  const getBoundModelArmorTemplates = useCallback(
+    (sdpTemplateName: string): string[] =>
+      modelArmorTemplates
+        .filter((ma) => {
+          const adv = ma.filterConfig?.sdpSettings?.advancedConfig;
+          return adv?.inspectTemplate === sdpTemplateName || adv?.deidentifyTemplate === sdpTemplateName;
+        })
+        .map((ma) => (ma.name || '').split('/').pop() || ma.name || 'unknown'),
+    [modelArmorTemplates],
+  );
+
   const handleDeleteSdp = async (sdpTemplateName: string) => {
     const cleanHost = hostProjectId.trim();
     if (!cleanHost) return;
+    const boundTo = getBoundModelArmorTemplates(sdpTemplateName);
+    if (boundTo.length > 0) {
+      setActionMessage({
+        type: 'error',
+        text: `Cannot delete "${sdpTemplateName.split('/').pop()}": actively bound to Model Armor template(s): ${boundTo.join(', ')}. Unbind it first to prevent FAIL_CLOSED chat outages.`,
+      });
+      setPendingDeleteSdpName(null);
+      return;
+    }
     setBusySdpName(sdpTemplateName);
     setActionMessage(null);
     try {
@@ -360,6 +382,7 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
         type: 'success',
         text: `Deleted SDP Inspect Template "${sdpTemplateName.split('/').pop()}".`,
       });
+      setPendingDeleteSdpName(null);
       await loadTemplates();
     } catch (err: unknown) {
       setActionMessage({ type: 'error', text: toErrorMessage(err, 'Failed to delete SDP Inspect Template.') });
@@ -655,14 +678,25 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
                         </button>
                       </>
                     )}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleDeleteSdp(tplName)}
-                      className="px-2.5 py-1 rounded-md bg-red-950/60 hover:bg-red-800/80 text-xs font-semibold text-red-200 border border-red-800/70 disabled:opacity-50"
-                    >
-                      Delete
-                    </button>
+                    {(() => {
+                      const boundTo = getBoundModelArmorTemplates(tplName);
+                      const isBound = boundTo.length > 0;
+                      return (
+                        <button
+                          type="button"
+                          disabled={isBusy || isBound}
+                          onClick={() => setPendingDeleteSdpName(tplName)}
+                          title={
+                            isBound
+                              ? `Cannot delete while bound to Model Armor template(s): ${boundTo.join(', ')}`
+                              : `Delete ${tplId}`
+                          }
+                          className="px-2.5 py-1 rounded-md bg-red-950/60 hover:bg-red-800/80 text-xs font-semibold text-red-200 border border-red-800/70 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {isBound ? `Bound (${boundTo.length})` : 'Delete'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -981,6 +1015,30 @@ export const SdpTemplatesTab: React.FC<SdpTemplatesTabProps> = ({
           </form>
         )}
       </div>
+      <ConfirmationModal
+        isOpen={Boolean(pendingDeleteSdpName)}
+        onClose={() => setPendingDeleteSdpName(null)}
+        onConfirm={() => {
+          if (pendingDeleteSdpName) {
+            void handleDeleteSdp(pendingDeleteSdpName);
+          }
+        }}
+        title="Delete SDP Inspect Template?"
+        confirmText="Delete Template"
+        isConfirming={Boolean(pendingDeleteSdpName && busySdpName === pendingDeleteSdpName)}
+      >
+        <div className="space-y-2 text-xs">
+          <p>
+            Permanently delete Cloud DLP Inspect Template{' '}
+            <code className="text-white">{pendingDeleteSdpName?.split('/').pop()}</code> from project{' '}
+            <code className="text-white">{hostProjectId.trim()}</code>?
+          </p>
+          <p className="text-amber-300">
+            Verify no external or cross-project Model Armor policies reference this template; deleting an actively
+            referenced template causes FAIL_CLOSED chat outages.
+          </p>
+        </div>
+      </ConfirmationModal>
     </div>
   );
 };

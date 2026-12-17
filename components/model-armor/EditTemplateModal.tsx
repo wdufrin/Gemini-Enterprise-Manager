@@ -64,11 +64,12 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
   const location = templateName.split('/')[3] || 'global';
 
   const existingSdp = template.filterConfig?.sdpSettings;
-  const initialSdpMode: SdpMode = existingSdp?.advancedConfig?.inspectTemplate
-    ? 'ADVANCED'
-    : existingSdp?.basicConfig?.filterEnforcement === 'ENABLED'
-      ? 'BASIC'
-      : 'DISABLED';
+  const initialSdpMode: SdpMode =
+    existingSdp?.advancedConfig?.inspectTemplate || existingSdp?.advancedConfig?.deidentifyTemplate
+      ? 'ADVANCED'
+      : existingSdp?.basicConfig?.filterEnforcement === 'ENABLED'
+        ? 'BASIC'
+        : 'DISABLED';
 
   const [enforcementType, setEnforcementType] = useState<'INSPECT_AND_BLOCK' | 'INSPECT_ONLY'>(
     template.templateMetadata?.enforcementType === 'INSPECT_ONLY' ? 'INSPECT_ONLY' : 'INSPECT_AND_BLOCK',
@@ -155,11 +156,14 @@ export const EditTemplateModal: React.FC<EditTemplateModalProps> = ({
       raiFilters.push({ filterType: 'SEXUALLY_EXPLICIT', confidenceLevel: sexuallyExplicit });
     if (dangerous !== 'OFF') raiFilters.push({ filterType: 'DANGEROUS', confidenceLevel: dangerous });
 
+    const existingAdv = template.filterConfig?.sdpSettings?.advancedConfig || {};
+    const { deidentifyTemplate: _removedDeid, ...preservedAdvancedConfig } = existingAdv;
+    void _removedDeid;
     const sdpSettings: NonNullable<ModelArmorTemplate['filterConfig']>['sdpSettings'] =
       sdpMode === 'ADVANCED'
         ? {
             advancedConfig: {
-              ...template.filterConfig?.sdpSettings?.advancedConfig,
+              ...preservedAdvancedConfig,
               inspectTemplate: sdpInspectTemplate.trim(),
               ...(sdpDeidentifyTemplate.trim() ? { deidentifyTemplate: sdpDeidentifyTemplate.trim() } : {}),
             },

@@ -91,9 +91,12 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
       if (lcRes.status === 'fulfilled') {
         const configs = lcRes.value?.licenseConfigs || [];
         setLicenseConfigs(configs);
-        if (configs.length > 0 && !selectedConfigName) {
-          setSelectedConfigName(configs[0].name || '');
-        }
+        setSelectedConfigName((prev) =>
+          prev && configs.some((c) => c.name === prev) ? prev : configs[0]?.name || '',
+        );
+      } else {
+        setLicenseConfigs([]);
+        setSelectedConfigName('');
       }
 
       if (usRes.status === 'fulfilled') {
@@ -102,7 +105,7 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [effectiveProject, baseConfig, selectedConfigName]);
+  }, [effectiveProject, baseConfig]);
 
   useEffect(() => {
     void loadData();
@@ -149,11 +152,17 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
     try {
       const op = await api.assignUserLicenses(baseConfig, 'default_user_store', principals, targetConfig);
       const opRecord = op as {
+        done?: boolean;
         error?: { message?: string };
         response?: { errorSamples?: Array<{ message?: string }> };
       } | undefined;
       if (opRecord?.error?.message) {
         setActionMessage({ type: 'error', text: `License assignment failed: ${opRecord.error.message}` });
+      } else if (opRecord && opRecord.done === false) {
+        setActionMessage({
+          type: 'error',
+          text: 'License assignment is still running (polling timed out). Refresh in a minute to confirm completion.',
+        });
       } else if (Array.isArray(opRecord?.response?.errorSamples) && opRecord.response.errorSamples.length > 0) {
         const sampleMsg = opRecord.response.errorSamples
           .map((e) => e.message)
@@ -185,11 +194,17 @@ export const SaasLicensesPage: React.FC<SaasLicensesPageProps> = ({
     try {
       const op = await api.revokeUserLicenses(baseConfig, 'default_user_store', [principal]);
       const opRecord = op as {
+        done?: boolean;
         error?: { message?: string };
         response?: { errorSamples?: Array<{ message?: string }> };
       } | undefined;
       if (opRecord?.error?.message) {
         setActionMessage({ type: 'error', text: `Failed to revoke license: ${opRecord.error.message}` });
+      } else if (opRecord && opRecord.done === false) {
+        setActionMessage({
+          type: 'error',
+          text: `Revocation for ${principal} is still running (polling timed out). Refresh in a minute to confirm.`,
+        });
       } else if (Array.isArray(opRecord?.response?.errorSamples) && opRecord.response.errorSamples.length > 0) {
         setActionMessage({
           type: 'error',

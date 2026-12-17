@@ -282,7 +282,7 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
   };
 
   const handleGrantIam = async () => {
-    if (!iamTarget || !newPrincipal.trim()) return;
+    if (!iamTarget || isLoadingIam || !iamPolicy || !newPrincipal.trim()) return;
     const cleanMember = newPrincipal.trim();
     if (cleanMember === 'allUsers' || cleanMember === 'allAuthenticatedUsers') {
       setIamError(`Public principal "${cleanMember}" is blocked. Use group:, user:, domain:, or serviceAccount:.`);
@@ -295,8 +295,11 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
     setIsSavingIam(true);
     setIamError(null);
     try {
-      const bindings = Array.isArray(iamPolicy?.bindings)
-        ? iamPolicy.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
+      const normalized = iamTarget.resourceName.replace(/^https:\/\/discoveryengine\.googleapis\.com\/v1alpha\//, '');
+      const getUrl = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:getIamPolicy?options.requestedPolicyVersion=3`;
+      const latestPolicy = await gapiRequest<IamPolicy>(getUrl, 'GET', effectiveProject);
+      const bindings = Array.isArray(latestPolicy?.bindings)
+        ? latestPolicy.bindings.map((b) => ({ ...b, members: [...(b.members || [])] }))
         : [];
       const existing = bindings.find((b) => b.role === newRole && !b.condition);
       if (existing) {
@@ -307,11 +310,10 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
         bindings.push({ role: newRole, members: [cleanMember] });
       }
       const hasCond = bindings.some((b) => Boolean(b.condition));
-      const normalized = iamTarget.resourceName.replace(/^https:\/\/discoveryengine\.googleapis\.com\/v1alpha\//, '');
-      const url = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:setIamPolicy`;
-      const updated = await gapiRequest<IamPolicy>(url, 'POST', effectiveProject, undefined, {
+      const setUrl = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:setIamPolicy`;
+      const updated = await gapiRequest<IamPolicy>(setUrl, 'POST', effectiveProject, undefined, {
         policy: {
-          ...iamPolicy,
+          ...latestPolicy,
           ...(hasCond ? { version: 3 } : {}),
           bindings,
         },
@@ -329,11 +331,14 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
   };
 
   const handleRevokeIam = async (role: string, member: string) => {
-    if (!iamTarget) return;
+    if (!iamTarget || isLoadingIam || !iamPolicy) return;
     setIsSavingIam(true);
     setIamError(null);
     try {
-      const bindings = (iamPolicy?.bindings || [])
+      const normalized = iamTarget.resourceName.replace(/^https:\/\/discoveryengine\.googleapis\.com\/v1alpha\//, '');
+      const getUrl = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:getIamPolicy?options.requestedPolicyVersion=3`;
+      const latestPolicy = await gapiRequest<IamPolicy>(getUrl, 'GET', effectiveProject);
+      const bindings = (latestPolicy?.bindings || [])
         .map((b) =>
           b.role === role && !b.condition
             ? { ...b, members: (b.members || []).filter((m) => m !== member) }
@@ -341,11 +346,10 @@ export const SaasDataStoresPage: React.FC<SaasDataStoresPageProps> = ({
         )
         .filter((b) => b.members.length > 0);
       const hasCond = bindings.some((b) => Boolean(b.condition));
-      const normalized = iamTarget.resourceName.replace(/^https:\/\/discoveryengine\.googleapis\.com\/v1alpha\//, '');
-      const url = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:setIamPolicy`;
-      const updated = await gapiRequest<IamPolicy>(url, 'POST', effectiveProject, undefined, {
+      const setUrl = `https://discoveryengine.googleapis.com/v1alpha/${normalized}:setIamPolicy`;
+      const updated = await gapiRequest<IamPolicy>(setUrl, 'POST', effectiveProject, undefined, {
         policy: {
-          ...iamPolicy,
+          ...latestPolicy,
           ...(hasCond ? { version: 3 } : {}),
           bindings,
         },
@@ -890,7 +894,7 @@ ${toolsBullet}
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={isSavingIam || !newPrincipal.trim()}
+                disabled={isSavingIam || isLoadingIam || !iamPolicy || !newPrincipal.trim()}
                 onClick={() => void handleGrantIam()}
                 className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white disabled:opacity-50"
               >

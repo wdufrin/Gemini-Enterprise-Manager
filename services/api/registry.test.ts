@@ -600,4 +600,34 @@ describe('Agent Registry v1 GA & Skill Security Scanning API', () => {
       },
     ]);
   });
+
+  it('revokeSkillPrincipal throws instead of silently succeeding on conditional-only bindings', async () => {
+    const skillName = 'projects/customer-prod-123/locations/global/skills/private-cond';
+    const setSpy = vi.fn();
+    vi.spyOn(core, 'gapiRequest').mockImplementation(async (url, method) => {
+      if (url.includes(':getIamPolicy?options.requestedPolicyVersion=3') && method === 'GET') {
+        return {
+          etag: 'etag-cond',
+          version: 3,
+          bindings: [
+            {
+              role: 'roles/agentregistry.viewer',
+              members: ['user:contractor@example.com'],
+              condition: { title: 'Temp access', expression: 'request.time < timestamp("2027-01-01T00:00:00Z")' },
+            },
+          ],
+        } as never;
+      }
+      if (url.endsWith(':setIamPolicy')) {
+        setSpy();
+        return {} as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    await expect(
+      revokeSkillPrincipal(skillName, 'user:contractor@example.com', 'roles/agentregistry.viewer', mockConfig),
+    ).rejects.toThrow(/conditional binding/i);
+    expect(setSpy).not.toHaveBeenCalled();
+  });
 });

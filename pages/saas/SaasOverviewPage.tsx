@@ -78,7 +78,9 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
   const [assistant, setAssistant] = useState<Assistant | null>(null);
   const [aclConfig, setAclConfig] = useState<AclConfig | null>(null);
   const [widgetConfig, setWidgetConfig] = useState<WidgetConfig | null>(null);
+  const [identityLoadError, setIdentityLoadError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<ModelArmorTemplate[]>([]);
+  const [templatesLoadError, setTemplatesLoadError] = useState<string | null>(null);
   const [skillsCount, setSkillsCount] = useState<number | null>(null);
   const [agentsCount, setAgentsCount] = useState<number | null>(null);
   const [licenseSummary, setLicenseSummary] = useState<{ assigned: number; total: number } | null>(null);
@@ -140,12 +142,32 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
       }
       if (aclRes.status === 'fulfilled') {
         setAclConfig(aclRes.value);
+      } else {
+        setAclConfig(null);
       }
       if (widgetRes.status === 'fulfilled') {
         setWidgetConfig(widgetRes.value);
+      } else {
+        setWidgetConfig(null);
+      }
+      if (aclRes.status === 'rejected' || widgetRes.status === 'rejected') {
+        const errs: string[] = [];
+        if (aclRes.status === 'rejected') {
+          errs.push(`aclConfig: ${toErrorMessage(aclRes.reason, 'load failed')}`);
+        }
+        if (widgetRes.status === 'rejected') {
+          errs.push(`widgetConfig: ${toErrorMessage(widgetRes.reason, 'load failed')}`);
+        }
+        setIdentityLoadError(errs.join(' · '));
+      } else {
+        setIdentityLoadError(null);
       }
       if (templatesRes.status === 'fulfilled') {
         setTemplates(templatesRes.value?.templates || []);
+        setTemplatesLoadError(null);
+      } else {
+        setTemplates([]);
+        setTemplatesLoadError(toErrorMessage(templatesRes.reason, 'Failed to load Model Armor templates.'));
       }
       if (skillsRes.status === 'fulfilled') {
         setSkillsCount(Array.isArray(skillsRes.value) ? skillsRes.value.length : 0);
@@ -183,16 +205,16 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
     | { userPromptTemplate?: string; responseTemplate?: string; failureMode?: string }
     | undefined;
   const activePromptTplPath = armorConfig?.userPromptTemplate || '';
-  const activePromptTpl =
-    templates.find(
-      (t) =>
-        t.name === activePromptTplPath ||
-        (activePromptTplPath && getTemplateSuffix(t.name) === getTemplateSuffix(activePromptTplPath)),
-    ) ||
-    templates.find((t) => (t.name || '').endsWith('/sobi_default_template'));
+  const activePromptTpl = activePromptTplPath
+    ? templates.find(
+        (t) =>
+          t.name === activePromptTplPath ||
+          getTemplateSuffix(t.name) === getTemplateSuffix(activePromptTplPath),
+      )
+    : templates.find((t) => (t.name || '').endsWith('/sobi_default_template'));
 
   const isBlockingActive =
-    Boolean(activePromptTpl) && activePromptTpl?.templateMetadata?.enforcementType !== 'INSPECT_ONLY';
+    Boolean(activePromptTpl) && activePromptTpl?.templateMetadata?.enforcementType === 'INSPECT_AND_BLOCK';
 
   const handleEnableBlockingOnActive = async () => {
     if (!activePromptTpl?.name || !effectiveProject) return;
@@ -322,25 +344,43 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
             <div className="mt-2 flex items-center gap-2">
               <span
                 className={`px-2 py-0.5 rounded text-xs font-bold border ${
-                  isBlockingActive
-                    ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700'
-                    : 'bg-amber-900/60 text-amber-200 border-amber-700'
+                  !activePromptTpl
+                    ? 'bg-red-950/60 text-red-200 border-red-800'
+                    : isBlockingActive
+                      ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700'
+                      : 'bg-amber-900/60 text-amber-200 border-amber-700'
                 }`}
               >
-                {isBlockingActive ? 'BLOCKING' : 'INSPECT ONLY'}
+                {!activePromptTpl
+                  ? templatesLoadError
+                    ? 'LOAD ERROR'
+                    : 'UNCONFIGURED'
+                  : isBlockingActive
+                    ? 'BLOCKING'
+                    : 'INSPECT ONLY'}
               </span>
               <span className="text-xs font-mono text-gray-300 truncate">
-                {activePromptTpl?.name?.split('/').pop() || 'None'}
+                {activePromptTpl?.name?.split('/').pop() || (activePromptTplPath ? activePromptTplPath.split('/').pop() : 'None')}
               </span>
             </div>
             <p className="mt-1.5 text-xs text-gray-400">
-              {activePromptTplPath
-                ? 'Attached to default_assistant (all users).'
-                : 'Using default sobi_default_template fallback.'}
+              {templatesLoadError
+                ? templatesLoadError
+                : !activePromptTpl
+                  ? activePromptTplPath
+                    ? `Attached template "${activePromptTplPath.split('/').pop()}" was not found in loaded templates.`
+                    : 'No Model Armor template found in this project.'
+                  : activePromptTplPath
+                    ? 'Attached to default_assistant (all users).'
+                    : 'Using default sobi_default_template fallback.'}
             </p>
           </div>
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-800">
-            {!isBlockingActive && activePromptTpl ? (
+            {!activePromptTpl ? (
+              <span className="text-[11px] text-red-300 font-medium">
+                {templatesLoadError ? 'Status unknown' : 'Not protected'}
+              </span>
+            ) : !isBlockingActive ? (
               <button
                 type="button"
                 disabled={busyKey === 'enable-blocking'}
@@ -443,6 +483,7 @@ export const SaasOverviewPage: React.FC<SaasOverviewPageProps> = ({
         baseConfig={baseConfig}
         aclConfig={aclConfig}
         widgetConfig={widgetConfig}
+        loadError={identityLoadError}
         onUpdated={loadWorkspace}
       />
 

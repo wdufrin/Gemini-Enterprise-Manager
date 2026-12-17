@@ -118,6 +118,7 @@ export interface SaasIdentityCardProps {
   baseConfig: Config;
   aclConfig: AclConfig | null;
   widgetConfig: WidgetConfig | null;
+  loadError?: string | null;
   onUpdated: () => Promise<void> | void;
 }
 
@@ -128,8 +129,10 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
   baseConfig,
   aclConfig,
   widgetConfig,
+  loadError = null,
   onUpdated,
 }) => {
+  const isIdentityUnavailable = Boolean(loadError) || !aclConfig;
   const health = getSaasIdentityHealth(aclConfig, widgetConfig);
 
   const [isEditing, setIsEditing] = useState(false);
@@ -176,7 +179,7 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
 
     setIsLoadingProviders(true);
     try {
-      const res = await api.getWorkforcePoolProviders(normalizedPool, baseConfig);
+      const res = await api.getWorkforcePoolProviders(normalizedPool, baseConfig, true);
       const list = res?.workforcePoolProviders || [];
       setDiscoveredProviders(list);
       if (list.length === 0) {
@@ -219,6 +222,20 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
     const { workforcePoolName, workforceIdentityPoolProvider } = pendingTarget;
     const aclResourceName = `projects/${projectNumber || projectId}/locations/global/aclConfig`;
 
+    // Preflight Step 2 read BEFORE irreversible Step 1 (aclConfig) so permission/404 issues abort safely
+    let preflightWidget: WidgetConfig;
+    try {
+      preflightWidget = await api.getWidgetConfig(engineName, baseConfig);
+    } catch (err: unknown) {
+      setIsSaving(false);
+      setPendingTarget(null);
+      setStatusMessage({
+        type: 'error',
+        text: `Preflight failed reading widgetConfig (no changes were made to aclConfig): ${toErrorMessage(err, 'Unknown error')}`,
+      });
+      return;
+    }
+
     // Step 1: Update project-level aclConfig to THIRD_PARTY + workforcePoolName
     try {
       await api.updateAclConfig(
@@ -243,15 +260,14 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
       return;
     }
 
-    // Step 2: Read-modify-write widgetConfig.accessSettings so existing fields are preserved
+    // Step 2: Update widgetConfig.accessSettings preserving existing fields
     try {
-      const latestWidget = await api.getWidgetConfig(engineName, baseConfig);
       await api.updateWidgetConfig(
         engineName,
         {
           accessSettings: {
-            ...(latestWidget?.accessSettings || {}),
-            enableWebApp: true,
+            ...(preflightWidget?.accessSettings || {}),
+            enableWebApp: preflightWidget?.accessSettings?.enableWebApp ?? true,
             workforceIdentityPoolProvider,
           },
         },
@@ -289,12 +305,18 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
             <h2 className="text-base font-bold text-white">Identity Provider (IdP &amp; Workforce Identity)</h2>
             <span
               className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
-                health.isWif
-                  ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700'
-                  : 'bg-blue-900/50 text-blue-200 border-blue-700/70'
+                isIdentityUnavailable
+                  ? 'bg-red-950/60 text-red-200 border-red-800'
+                  : health.isWif
+                    ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700'
+                    : 'bg-blue-900/50 text-blue-200 border-blue-700/70'
               }`}
             >
-              {health.isWif ? 'Workforce Identity (THIRD_PARTY)' : `Cloud Identity (${health.idpType})`}
+              {isIdentityUnavailable
+                ? 'STATUS UNAVAILABLE'
+                : health.isWif
+                  ? 'Workforce Identity (THIRD_PARTY)'
+                  : `Cloud Identity (${health.idpType})`}
             </span>
           </div>
           <p className="text-xs text-gray-400 mt-0.5">
@@ -306,13 +328,22 @@ export const SaasIdentityCard: React.FC<SaasIdentityCardProps> = ({
         {!isEditing && (
           <button
             type="button"
+            disabled={isIdentityUnavailable}
             onClick={handleOpenEditor}
-            className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition-colors shrink-0"
+            title={isIdentityUnavailable ? 'Cannot modify IdP until current aclConfig is loaded' : undefined}
+            className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {health.isWif ? 'Update WIF Pool / Provider' : 'Switch to Workforce Identity (WIF)'}
           </button>
         )}
       </div>
+
+      {isIdentityUnavailable && (
+        <div className="p-3 rounded-lg bg-red-950/35 border border-red-800/60 text-xs text-red-200">
+          Unable to read current IdP configuration{loadError ? `: ${loadError}` : ''}. IdP switching is disabled until
+          live <code>aclConfig</code> state is loaded.
+        </div>
+      )}
 
       {statusMessage && (
         <div

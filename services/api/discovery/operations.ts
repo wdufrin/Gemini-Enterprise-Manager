@@ -21,7 +21,6 @@ import {
   DISCOVERY_API_VERSION,
   DISCOVERY_API_BETA,
 } from "../core";
-import { toErrorMessage } from "../../../utils/errors";
 
 export const getDiscoveryOperation = async <T = Record<string, unknown>>(
   name: string,
@@ -61,21 +60,18 @@ export const pollDiscoveryOperation = async <T = Record<string, unknown>>(
     await new Promise((resolve) => setTimeout(resolve, delayMs));
     try {
       currentOp = await getDiscoveryOperation<T>(operation.name, config, apiVersion);
-      if (currentOp.done) {
-        if (currentOp.error) {
-          throw new Error(
-            currentOp.error.message ||
-              `Operation failed with code ${currentOp.error.code}`,
-          );
-        }
-        return currentOp;
-      }
     } catch (err: unknown) {
-      const msg = toErrorMessage(err);
-      if (msg && msg.includes("Operation failed")) {
-        throw err;
-      }
       console.warn("Polling operation encountered transient error, will retry:", err);
+      continue;
+    }
+    if (currentOp.done) {
+      if (currentOp.error) {
+        throw new Error(
+          currentOp.error.message ||
+            `Operation failed with code ${currentOp.error.code}`,
+        );
+      }
+      return currentOp;
     }
   }
   return currentOp;

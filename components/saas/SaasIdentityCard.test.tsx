@@ -347,8 +347,59 @@ describe('SaasIdentityCard', () => {
       expect(api.getWorkforcePoolProviders).toHaveBeenCalledWith(
         'locations/global/workforcePools/acme-pool',
         BASE_CONFIG,
+        true,
       );
       expect(screen.getByRole('button', { name: /Okta Prod \(okta-prod\)/i })).toBeInTheDocument();
     });
+  });
+
+  it('aborts safely before updateAclConfig if widgetConfig preflight fails', async () => {
+    vi.mocked(api.getWidgetConfig).mockRejectedValue(new Error('403 widgetConfig denied'));
+
+    render(
+      <SaasIdentityCard
+        projectId="project-2f5np15b5t35b"
+        projectNumber="809593899908"
+        engineName={ENGINE_NAME}
+        baseConfig={BASE_CONFIG}
+        aclConfig={{ name: 'projects/809593899908/locations/global/aclConfig', idpConfig: { idpType: 'GSUITE' } }}
+        widgetConfig={{ name: `${ENGINE_NAME}/widgetConfigs/default_search_widget_config`, accessSettings: {} }}
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch to Workforce Identity/i }));
+    fireEvent.change(screen.getByLabelText(/Workforce Pool ID or Resource Name/i), {
+      target: { value: 'acme-pool' },
+    });
+    fireEvent.change(screen.getByLabelText(/Workforce Pool Provider ID or Resource Name/i), {
+      target: { value: 'okta-oidc' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Review & Apply WIF/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to WIF' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Preflight failed reading widgetConfig/i)).toBeInTheDocument();
+      expect(api.updateAclConfig).not.toHaveBeenCalled();
+      expect(api.updateWidgetConfig).not.toHaveBeenCalled();
+    });
+  });
+
+  it('disables IdP switching and shows STATUS UNAVAILABLE when aclConfig failed to load', () => {
+    render(
+      <SaasIdentityCard
+        projectId="project-2f5np15b5t35b"
+        projectNumber="809593899908"
+        engineName={ENGINE_NAME}
+        baseConfig={BASE_CONFIG}
+        aclConfig={null}
+        widgetConfig={null}
+        loadError="aclConfig: 403 Forbidden"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('STATUS UNAVAILABLE')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Switch to Workforce Identity/i })).toBeDisabled();
   });
 });

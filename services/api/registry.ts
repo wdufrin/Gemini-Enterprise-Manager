@@ -859,13 +859,33 @@ export const revokeSkillPrincipal = async (
 ): Promise<IamPolicy> => {
   const cleanMember = member.trim();
   const current = await getSkillIamPolicy(skillName, config);
+  let removed = false;
+  let existsOnlyInConditional = false;
   const bindings = (current?.bindings || [])
-    .map((b) =>
-      b.role === role && !b.condition
-        ? { ...b, members: (b.members || []).filter((m) => m !== cleanMember) }
-        : { ...b, members: [...(b.members || [])] },
-    )
+    .map((b) => {
+      if (b.role === role && !b.condition) {
+        const prev = b.members || [];
+        const next = prev.filter((m) => m !== cleanMember);
+        if (next.length < prev.length) {
+          removed = true;
+        }
+        return { ...b, members: next };
+      }
+      if (b.role === role && b.condition && (b.members || []).includes(cleanMember)) {
+        existsOnlyInConditional = true;
+      }
+      return { ...b, members: [...(b.members || [])] };
+    })
     .filter((b) => b.members.length > 0);
+
+  if (!removed) {
+    if (existsOnlyInConditional) {
+      throw new Error(
+        `Cannot revoke "${cleanMember}" from conditional binding "${role}" via this action. Manage conditional IAM bindings in Cloud Console IAM.`,
+      );
+    }
+    throw new Error(`Principal "${cleanMember}" was not found in an unconditional "${role}" binding.`);
+  }
 
   const hasConditionalBindings = bindings.some((b) => Boolean(b.condition));
   return setSkillIamPolicy(

@@ -108,6 +108,8 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
     'roles/agentregistry.viewer' | 'roles/agentregistry.editor' | 'roles/agentregistry.admin'
   >('roles/agentregistry.viewer');
   const [confirmBroadAdmin, setConfirmBroadAdmin] = useState(false);
+  const [confirmOrgShare, setConfirmOrgShare] = useState(false);
+  const [confirmAgentAutoMount, setConfirmAgentAutoMount] = useState(false);
   const [revisions, setRevisions] = useState<RegistrySkillRevision[]>([]);
   const [isLoadingRevisions, setIsLoadingRevisions] = useState(false);
   const [findings, setFindings] = useState<RegistrySkillFinding[]>([]);
@@ -365,11 +367,8 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
         if (parsed.description && !finalDesc) {
           finalDesc = parsed.description.trim();
         }
-        finalDoc = buildSkillMarkdownDocument({
-          name: parsed.name || cleanId,
-          description: finalDesc || parsed.description || editDisplayName,
-          body: parsed.body,
-        });
+        // Preserve existing YAML frontmatter verbatim so custom keys (e.g., metadata.mcp_server_urn)
+        // are never stripped when saving edits.
       } else {
         finalDoc = buildSkillMarkdownDocument({
           name: cleanId,
@@ -379,6 +378,15 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
       }
     } catch (err) {
       setEditError(toErrorMessage(err));
+      return;
+    }
+
+    const MAX_SKILL_MD_BYTES = 1024 * 1024;
+    const finalDocBytes = new TextEncoder().encode(finalDoc).length;
+    if (finalDocBytes > MAX_SKILL_MD_BYTES) {
+      setEditError(
+        `SKILL.md size (${finalDocBytes} bytes) exceeds the 1 MB (${MAX_SKILL_MD_BYTES} bytes) single-file scanning limit.`,
+      );
       return;
     }
 
@@ -1504,8 +1512,18 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                       disabled={isUpdatingIam}
                       onClick={async () => {
                         if (!skill?.name) return;
+                        if (!confirmAgentAutoMount) {
+                          setConfirmAgentAutoMount(true);
+                          const draftNote =
+                            skill.state === 'STATE_DRAFT' ? ' Note: this skill is still in STATE_DRAFT.' : '';
+                          setIamError(
+                            `Confirm Agent Auto-Mount: this grants roles/agentregistry.viewer to all Gemini Agents in project ${config.projectId} (principalSet://...) plus roles/agentregistry.admin to the Discovery Engine service agent.${draftNote} Click "Confirm Agent Auto-Mount" to proceed.`,
+                          );
+                          return;
+                        }
                         setIsUpdatingIam(true);
                         setIamError(null);
+                        setConfirmAgentAutoMount(false);
                         try {
                           const { policy, agentPrincipalSet } = await api.grantWorkspaceAgentsSkillAccess(
                             skill.name,
@@ -1526,7 +1544,11 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                       className="px-3 py-2 bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
                       title="Grants roles/agentregistry.viewer to your workspace's Gemini Agents principalSet + Discovery Engine SA admin (for connector-bound auto-mount)"
                     >
-                      {isUpdatingIam ? 'Updating...' : '🤖 Agent Auto-Mount (principalSet)'}
+                      {isUpdatingIam
+                        ? 'Updating...'
+                        : confirmAgentAutoMount
+                          ? '✓ Confirm Agent Auto-Mount'
+                          : '🤖 Agent Auto-Mount (principalSet)'}
                     </button>
                   </div>
                   <button
@@ -1537,7 +1559,9 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                       const trimmedPrincipal = newPrincipal.trim();
                       const isBroadAdmin =
                         newRole === 'roles/agentregistry.admin' &&
-                        (trimmedPrincipal.startsWith('domain:') || trimmedPrincipal.startsWith('group:'));
+                        (trimmedPrincipal.startsWith('domain:') ||
+                          trimmedPrincipal.startsWith('group:') ||
+                          trimmedPrincipal.startsWith('principalSet://'));
                       if (isBroadAdmin && !confirmBroadAdmin) {
                         setConfirmBroadAdmin(true);
                         setIamError(
@@ -1605,33 +1629,42 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-gray-900 border border-gray-700 text-xs font-mono text-gray-200"
                             >
                               {member}
-                              <button
-                                type="button"
-                                disabled={isUpdatingIam}
-                                onClick={async () => {
-                                  if (!skill?.name) return;
-                                  setIsUpdatingIam(true);
-                                  setIamError(null);
-                                  try {
-                                    const updated = await api.revokeSkillPrincipal(
-                                      skill.name,
-                                      member,
-                                      binding.role,
-                                      config,
-                                    );
-                                    setIamPolicy(updated);
-                                    toast.info(`Removed ${member} from ${binding.role}.`);
-                                  } catch (err: unknown) {
-                                    setIamError(toErrorMessage(err, 'Failed to revoke skill access.'));
-                                  } finally {
-                                    setIsUpdatingIam(false);
-                                  }
-                                }}
-                                aria-label={`Remove ${member}`}
-                                className="text-gray-400 hover:text-red-400 font-bold"
-                              >
-                                ×
-                              </button>
+                              {!binding.condition ? (
+                                <button
+                                  type="button"
+                                  disabled={isUpdatingIam}
+                                  onClick={async () => {
+                                    if (!skill?.name) return;
+                                    setIsUpdatingIam(true);
+                                    setIamError(null);
+                                    try {
+                                      const updated = await api.revokeSkillPrincipal(
+                                        skill.name,
+                                        member,
+                                        binding.role,
+                                        config,
+                                      );
+                                      setIamPolicy(updated);
+                                      toast.info(`Removed ${member} from ${binding.role}.`);
+                                    } catch (err: unknown) {
+                                      setIamError(toErrorMessage(err, 'Failed to revoke skill access.'));
+                                    } finally {
+                                      setIsUpdatingIam(false);
+                                    }
+                                  }}
+                                  aria-label={`Remove ${member}`}
+                                  className="text-gray-400 hover:text-red-400 font-bold"
+                                >
+                                  ×
+                                </button>
+                              ) : (
+                                <span
+                                  title="Conditional IAM bindings cannot be removed here; manage in Cloud Console IAM."
+                                  className="text-[10px] text-amber-400/80 select-none"
+                                >
+                                  (cond)
+                                </span>
+                              )}
                             </span>
                           ))}
                         </div>
@@ -1700,8 +1733,18 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                     }
                     return;
                   }
+                  if (!confirmOrgShare) {
+                    setConfirmOrgShare(true);
+                    const draftNote =
+                      skill.state === 'STATE_DRAFT' ? ' Warning: this skill is still in STATE_DRAFT.' : '';
+                    setIamError(
+                      `Confirm Org-Wide Share: this will grant roles/agentregistry.viewer to "${orgDomain}" and roles/agentregistry.admin to the Discovery Engine service agent for user self-activation.${draftNote} Click "Confirm Share with Org" to proceed.`,
+                    );
+                    return;
+                  }
                   setIsUpdatingIam(true);
                   setIamError(null);
+                  setConfirmOrgShare(false);
                   try {
                     const { policy } = await api.shareSkillWithOrgAndEnableActivation(
                       skill.name,
@@ -1721,7 +1764,9 @@ const RegistrySkillDetailModal: React.FC<RegistrySkillDetailModalProps> = ({
                 className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors shadow flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                 title="Grant roles/agentregistry.viewer to your org domain and enable user self-activation via the Discovery Engine service agent"
               >
-                <span>{isUpdatingIam ? 'Sharing...' : '👥 Share with Org Users'}</span>
+                <span>
+                  {isUpdatingIam ? 'Sharing...' : confirmOrgShare ? '✓ Confirm Share with Org' : '👥 Share with Org Users'}
+                </span>
               </button>
             ) : (
               <>

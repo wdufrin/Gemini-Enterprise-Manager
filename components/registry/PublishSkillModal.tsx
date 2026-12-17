@@ -31,22 +31,23 @@ export interface PublishSkillDraft {
 }
 
 const injectMcpServerUrnIntoSkillMd = (mdText: string, urn: string): string => {
-  const cleanUrn = urn.trim();
+  const cleanUrn = urn.replace(/[\r\n\0]/g, '').trim();
   if (!cleanUrn) return mdText;
+  const safeYamlValue = /[:#{}[\],&*?|<>=!%@`"'\\]|\s/.test(cleanUrn) ? JSON.stringify(cleanUrn) : cleanUrn;
   const fmMatch = mdText.match(/^(---\s*\r?\n)([\s\S]*?)(\r?\n---)/);
   if (!fmMatch) {
-    return `---\nmetadata:\n  mcp_server_urn: ${cleanUrn}\n---\n\n${mdText}`;
+    return `---\nmetadata:\n  mcp_server_urn: ${safeYamlValue}\n---\n\n${mdText}`;
   }
   const [, open, body, close] = fmMatch;
   if (/^\s*mcp_server_urn:/m.test(body)) {
-    const updatedBody = body.replace(/^(\s*mcp_server_urn:).*$/m, `$1 ${cleanUrn}`);
-    return mdText.replace(fmMatch[0], `${open}${updatedBody}${close}`);
+    const updatedBody = body.replace(/^(\s*mcp_server_urn:).*$/m, (_m, p1: string) => `${p1} ${safeYamlValue}`);
+    return mdText.replace(fmMatch[0], () => `${open}${updatedBody}${close}`);
   }
   if (/^metadata:\s*$/m.test(body)) {
-    const updatedBody = body.replace(/^metadata:\s*$/m, `metadata:\n  mcp_server_urn: ${cleanUrn}`);
-    return mdText.replace(fmMatch[0], `${open}${updatedBody}${close}`);
+    const updatedBody = body.replace(/^metadata:\s*$/m, () => `metadata:\n  mcp_server_urn: ${safeYamlValue}`);
+    return mdText.replace(fmMatch[0], () => `${open}${updatedBody}${close}`);
   }
-  return mdText.replace(fmMatch[0], `${open}${body}\nmetadata:\n  mcp_server_urn: ${cleanUrn}${close}`);
+  return mdText.replace(fmMatch[0], () => `${open}${body}\nmetadata:\n  mcp_server_urn: ${safeYamlValue}${close}`);
 };
 
 interface PublishSkillModalProps {
@@ -204,13 +205,23 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
     }
   };
 
+  const clearLocalZipState = () => {
+    setLocalZipFileName('');
+    setLocalZipSizeBytes(0);
+    setLocalZipBase64('');
+    setLocalZipEntries([]);
+    setLocalZipHasSkillMd(false);
+  };
+
   const handleZipFileSelected = async (file: File | null | undefined) => {
     if (!file) return;
+    clearLocalZipState();
     if (!file.name.toLowerCase().endsWith('.zip')) {
       setError('Please select a valid .zip skill package.');
       return;
     }
     const MAX_ZIP_BYTES = 25 * 1024 * 1024;
+    const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
     if (file.size > MAX_ZIP_BYTES) {
       setError(`ZIP package exceeds the 25 MB upload limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
       return;
@@ -219,10 +230,8 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
     try {
       const arrayBuffer = await file.arrayBuffer();
       const zip = await JSZip.loadAsync(arrayBuffer);
-      const entries = Object.values(zip.files)
-        .filter((f) => !f.dir)
-        .map((f) => f.name)
-        .sort();
+      const fileEntries = Object.values(zip.files).filter((f) => !f.dir);
+      const entries = fileEntries.map((f) => f.name).sort();
 
       if (entries.length > 100) {
         setError(`ZIP package contains ${entries.length} files, exceeding the 100-file maximum.`);
@@ -238,6 +247,22 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       if (unsafeEntry) {
         setError(`Rejected unsafe archive path "${unsafeEntry}" (path traversal or absolute path is not allowed).`);
         return;
+      }
+
+      // Guard against ZIP bombs by summing uncompressed bytes across all entries
+      let totalUncompressedBytes = 0;
+      for (const entry of fileEntries) {
+        const entryBytes = await entry.async('uint8array');
+        totalUncompressedBytes += entryBytes.byteLength;
+        if (totalUncompressedBytes > MAX_UNCOMPRESSED_BYTES) {
+          setError(
+            `ZIP package uncompressed size exceeds the 50 MB safety limit (${(
+              totalUncompressedBytes /
+              (1024 * 1024)
+            ).toFixed(1)} MB).`,
+          );
+          return;
+        }
       }
 
       const skillMdEntry =
@@ -331,14 +356,23 @@ const PublishSkillModal: React.FC<PublishSkillModalProps> = ({
       }
       let finalZipB64 = localZipBase64;
       if (effectiveMcpUrn) {
-        const repacked = await JSZip.loadAsync(localZipBase64, { base64: true });
-        const mdEntry =
-          repacked.file('SKILL.md') ||
-          Object.values(repacked.files).find((f) => !f.dir && /(?:^|\/)SKILL\.md$/i.test(f.name));
-        if (mdEntry) {
-          const origMd = await mdEntry.async('text');
-          repacked.file(mdEntry.name, injectMcpServerUrnIntoSkillMd(origMd, effectiveMcpUrn));
-          finalZipB64 = await repacked.generateAsync({ type: 'base64' });
+        try {
+          const repacked = await JSZip.loadAsync(localZipBase64, { base64: true });
+          const mdEntry =
+            repacked.file('SKILL.md') ||
+            Object.values(repacked.files).find((f) => !f.dir && /(?:^|\/)SKILL\.md$/i.test(f.name));
+          if (mdEntry) {
+            const origMd = await mdEntry.async('text');
+            repacked.file(mdEntry.name, injectMcpServerUrnIntoSkillMd(origMd, effectiveMcpUrn));
+            finalZipB64 = await repacked.generateAsync({ type: 'base64' });
+          }
+        } catch (repackErr: unknown) {
+          setError(
+            `Failed to inject MCP connector binding into ZIP archive: ${
+              repackErr instanceof Error ? repackErr.message : String(repackErr)
+            }`,
+          );
+          return;
         }
       }
       initialRevision = {

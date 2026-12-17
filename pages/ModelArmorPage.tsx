@@ -137,18 +137,17 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
       setActionBusyTemplate(template.name);
       setPolicyActionMessage(null);
       try {
-        const nextPolicy: Record<string, unknown> = { ...targetAssistant.customerPolicy };
         const existingArmor = (targetAssistant.customerPolicy.modelArmorConfig as Record<string, unknown>) ?? {};
-        nextPolicy.modelArmorConfig = {
+        const nextArmorConfig = {
           ...existingArmor,
           userPromptTemplate: template.name,
           responseTemplate: template.name,
           failureMode: 'FAIL_CLOSED',
         };
-        await api.updateAssistant(
+        const updatedAssistant = await api.updateAssistant(
           targetAssistant.name,
-          { customerPolicy: nextPolicy },
-          ['customerPolicy'],
+          { customerPolicy: { modelArmorConfig: nextArmorConfig } },
+          ['customerPolicy.modelArmorConfig'],
           {
             projectId: targetProject,
             appLocation: primaryTargetEngine.location,
@@ -157,11 +156,27 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
             assistantId: targetAssistant.assistantId,
           },
         );
-        const tplId = template.name.split('/').pop();
+        const tplId = template.name.split('/').pop() || template.name;
+        const returnedPromptTpl = (
+          updatedAssistant?.customerPolicy as { modelArmorConfig?: { userPromptTemplate?: string } } | undefined
+        )?.modelArmorConfig?.userPromptTemplate;
+        if (
+          updatedAssistant &&
+          returnedPromptTpl !== undefined &&
+          returnedPromptTpl !== template.name &&
+          !returnedPromptTpl.endsWith(`/${tplId}`)
+        ) {
+          throw new Error(
+            `Backend did not persist Model Armor attachment for ${tplId} (returned "${returnedPromptTpl || 'none'}").`,
+          );
+        }
         const isInspectOnly = template.templateMetadata?.enforcementType === 'INSPECT_ONLY';
+        const scopeLabel = isGeminiAgentSaas
+          ? 'for all users'
+          : `on ${primaryTargetEngine.displayName || primaryTargetEngine.engineId} (${targetAssistant.assistantId})`;
         setPolicyActionMessage({
           type: 'success',
-          text: `Applied ${tplId} to ${primaryTargetEngine.displayName || primaryTargetEngine.engineId} (${targetAssistant.assistantId}) for all users (Prompts + Responses, FAIL_CLOSED).${
+          text: `Applied ${tplId} to ${primaryTargetEngine.displayName || primaryTargetEngine.engineId} (${targetAssistant.assistantId}) ${scopeLabel} (Prompts + Responses, FAIL_CLOSED).${
             isInspectOnly ? ' Note: this template is currently INSPECT_ONLY — click "Enable Blocking" to block violations.' : ''
           }`,
         });
@@ -175,7 +190,7 @@ const ModelArmorPage: React.FC<ModelArmorPageProps> = ({ projectNumber, projectI
         setActionBusyTemplate(null);
       }
     },
-    [projectId, projectNumber, primaryTargetEngine, policyState],
+    [projectId, projectNumber, primaryTargetEngine, policyState, isGeminiAgentSaas],
   );
 
   const handleConfirmDeleteTemplate = useCallback(async () => {
