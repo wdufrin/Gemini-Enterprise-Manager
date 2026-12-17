@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     https://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Filled in by the Broker when it serves this page. Display hints only: the server enforces sign-in itself. -->
+  <meta name="broker-signin-required" content="__BROKER_SIGNIN_REQUIRED__" />
+  <meta name="broker-signin-client-id" content="__BROKER_SIGNIN_CLIENT_ID__" />
+  <meta name="broker-signin-scopes" content="__BROKER_SIGNIN_SCOPES__" />
+  <title>Accept Gemini Enterprise Seats</title>
+  <style>
+    :root { --bg:#f6f8fa; --card:#fff; --line:#d8dee4; --fg:#1b2430; --muted:#57606a; --blue:#1a73e8; --red:#c5221f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+    main { max-width: 600px; margin: 40px auto; padding: 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .hd { padding: 18px 22px; border-bottom: 1px solid var(--line); }
+    .hd h1 { margin: 0; font-size: 19px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 6px; }
+    .body { padding: 20px 22px; }
+    dl { display: grid; grid-template-columns: 145px 1fr; gap: 10px 14px; margin: 0 0 22px; }
+    dt { color: var(--muted); font-size: 13px; }
+    dd { margin: 0; font-weight: 500; word-break: break-word; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .highlight { font-weight: 700; color: var(--blue); }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button { padding: 9px 18px; min-height: 44px; border-radius: 6px; border: 1px solid var(--line); font-weight: 600; cursor: pointer; font-size: 14px; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .approve { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .reject { background: #fff; border-color: var(--line); color: var(--fg); }
+    .reject:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+    .banner { padding: 11px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; }
+    .banner.warn { background: #fef7e0; color: #7a4f01; border: 1px solid #f5c352; }
+    .banner.ok { background: #e6f4ea; color: #137333; border: 1px solid #a8dab5; }
+    .banner.err { background: #fce8e6; color: #c5221f; border: 1px solid #f4b6b1; }
+    .hidden { display: none !important; }
+    .signin p { margin: 0 0 14px; }
+    .signin .fine { color: var(--muted); font-size: 13px; margin: 14px 0 0; }
+    .who { color: var(--muted); font-size: 13px; margin: 0 0 16px; word-break: break-word; }
+    .linkbtn { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); font-weight: 600; font-size: 13px; text-decoration: underline; }
+    .seats-link-box { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .seats-link-btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 18px; min-height: 44px; border-radius: 6px; border: 1px solid var(--blue); text-decoration: none; font-weight: 600; font-size: 14px; }
+    .seats-link-box .fine { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+    @media (max-width: 480px) {
+      main { margin: 16px auto; }
+      dl { grid-template-columns: 1fr; gap: 4px; }
+      dt { margin-top: 8px; }
+      .actions button, .signin button.approve, .seats-link-btn { flex: 1 1 100%; width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="demo-banner" class="banner warn hidden" role="alert">
+      <strong>Practice Mode (Demo Data):</strong> This Broker is using sample license pools. Accepting will not change real Google Cloud billing or licenses.
+    </div>
+    <section class="card" aria-labelledby="page-title">
+      <div class="hd">
+        <h1 id="page-title">Accept Gemini Enterprise Seats</h1>
+        <div class="sub">Your partner is offering prepaid Gemini Enterprise seats for your Google Cloud project. No seats move until you click Accept.</div>
+      </div>
+      <div class="body">
+        <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+        <div id="loading">Checking your approval link...</div>
+        <div id="signin" class="signin hidden">
+          <p>To see this offer, sign in with the Google account your partner sent it to. That account must also be allowed to manage the Google Cloud project the seats are for.</p>
+          <button id="btn-signin" class="approve" type="button" disabled>Sign in with Google</button>
+          <p class="fine">Signing in lets us check two things with Google: your email address, and whether your account is allowed to manage the project. It does not let us see or change anything in your Google Cloud account, and we do not keep your sign-in.</p>
+        </div>
+        <div id="details" class="hidden">
+          <p id="who" class="who hidden">Signed in as <strong id="who-email"></strong>. <button id="btn-switch" class="linkbtn" type="button">Use a different account</button></p>
+          <dl>
+            <dt>Offered To</dt><dd id="d-recipient"></dd>
+            <dt>Your GCP Project</dt><dd id="d-project" class="mono"></dd>
+            <dt>Region</dt><dd id="d-location"></dd>
+            <dt>License Pool</dt><dd id="d-balc"></dd>
+            <dt id="dt-email">Approver Email</dt><dd id="d-email" class="mono"></dd>
+            <dt>Current Seats</dt><dd id="d-allocated"></dd>
+            <dt>Seats Offered</dt><dd id="d-pending" class="highlight"></dd>
+            <dt id="dt-expires" class="hidden">Link Expires</dt><dd id="d-expires" class="hidden"></dd>
+          </dl>
+          <div id="actions" class="actions">
+            <button id="btn-approve" class="approve" type="button">Accept Seats</button>
+            <button id="btn-reject" class="reject" type="button">Decline</button>
+          </div>
+          <div id="post-accept-seats" class="seats-link-box hidden">
+            <a id="link-seats" class="approve seats-link-btn" href="/seats">View Your Seats Anytime</a>
+            <p class="fine">Bookmark this link — unlike this 7-day approval link, your seats page works anytime.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const allocationId = (searchParams.get('id') || '').trim();
+    const storageKey = allocationId ? `ge_broker_approval:${allocationId}` : '';
+
+    let approvalToken = (hashParams.get('token') || '').trim();
+    if (approvalToken) {
+      if (storageKey) {
+        try { window.sessionStorage.setItem(storageKey, approvalToken); } catch (_) {}
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, `/approve?id=${encodeURIComponent(allocationId)}`);
+      }
+    } else if (storageKey) {
+      try { approvalToken = (window.sessionStorage.getItem(storageKey) || '').trim(); } catch (_) {}
+    }
+
+    const REGION_LABELS = { global: 'Global', us: 'US', eu: 'EU' };
+    const bannerEl = document.getElementById('status-banner');
+    const loadingEl = document.getElementById('loading');
+    const detailsEl = document.getElementById('details');
+    const actionsEl = document.getElementById('actions');
+    const btnApprove = document.getElementById('btn-approve');
+    const btnReject = document.getElementById('btn-reject');
+    const signinEl = document.getElementById('signin');
+    const btnSignin = document.getElementById('btn-signin');
+    const btnSwitch = document.getElementById('btn-switch');
+    const whoEl = document.getElementById('who');
+    const postAcceptSeatsEl = document.getElementById('post-accept-seats');
+    const linkSeatsEl = document.getElementById('link-seats');
+    let loadedPendingSeats = 0;
+    let loadedAllocatedSeats = 0;
+    let loadedProjectNumber = '';
+
+    // Google sign-in. These values only decide what the page shows; the Broker
+    // checks the sign-in itself on every request.
+    function readMeta(name) {
+      const el = document.querySelector(`meta[name="${name}"]`);
+      return el ? (el.getAttribute('content') || '').trim() : '';
+    }
+    const signinClientId = readMeta('broker-signin-client-id');
+    const signinScopes = readMeta('broker-signin-scopes');
+    const LINK_INVALID_MSG = 'This approval link has expired, was already used, or is invalid. Ask your partner for a new link.';
+    const SIGNIN_NOT_SET_UP_MSG = 'Google sign-in is not set up for this offer yet. Ask your partner to finish setting it up.';
+    // Kept in memory only: never written to storage, and gone when the tab closes or reloads.
+    let googleToken = '';
+    let tokenClient = null;
+    let chooseAccountNext = false;
+
+    function authHeaders(extra) {
+      const headers = Object.assign({}, extra || {});
+      if (googleToken) headers['Authorization'] = `Bearer ${googleToken}`;
+      return headers;
+    }
+
+    function loadGoogleScript() {
+      return new Promise((resolve, reject) => {
+        if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+          resolve();
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Google sign-in could not load.'));
+        document.head.appendChild(script);
+      });
+    }
+
+    function onGoogleToken(resp) {
+      btnSignin.disabled = false;
+      if (!resp || resp.error || !resp.access_token) {
+        showBanner('Sign-in did not finish. Please try again.', 'err');
+        return;
+      }
+      const needed = signinScopes.split(' ').filter((s) => s.startsWith('https://'));
+      const oauth2 = window.google.accounts.oauth2;
+      if (needed.length && oauth2.hasGrantedAllScopes && !oauth2.hasGrantedAllScopes(resp, ...needed)) {
+        chooseAccountNext = true;
+        showBanner('To continue, tick every box on the Google screen so we can check your access to the project, then sign in again.', 'err');
+        return;
+      }
+      googleToken = resp.access_token;
+      bannerEl.className = 'banner hidden';
+      signinEl.classList.add('hidden');
+      loadingEl.textContent = 'Checking your account...';
+      loadingEl.classList.remove('hidden');
+      loadApproval();
+    }
+
+    async function showSignIn(message, kind) {
+      googleToken = '';
+      loadingEl.classList.add('hidden');
+      detailsEl.classList.add('hidden');
+      if (!signinClientId) {
+        showBanner(SIGNIN_NOT_SET_UP_MSG, 'err');
+        return;
+      }
+      if (message) {
+        showBanner(message, kind || 'err');
+      } else {
+        bannerEl.className = 'banner hidden';
+      }
+      signinEl.classList.remove('hidden');
+      if (tokenClient) {
+        btnSignin.disabled = false;
+        return;
+      }
+      try {
+        await loadGoogleScript();
+        tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: signinClientId,
+          scope: signinScopes,
+          callback: onGoogleToken,
+          error_callback: () => {
+            btnSignin.disabled = false;
+            showBanner('The Google sign-in window was closed or blocked. Allow pop-ups for this page and try again.', 'err');
+          },
+        });
+        btnSignin.disabled = false;
+      } catch (_) {
+        showBanner('Google sign-in could not load. Check your connection, turn off any blocker for this page, and reload.', 'err');
+      }
+    }
+
+    function startSignIn() {
+      if (!tokenClient) return;
+      btnSignin.disabled = true;
+      tokenClient.requestAccessToken({ prompt: chooseAccountNext ? 'select_account' : '' });
+    }
+
+    // Returns true when the reply was a sign-in problem and has been handled.
+    function handleSignInProblem(status, data) {
+      const code = data && data.code;
+      if (code === 'SIGN_IN_REQUIRED') {
+        showSignIn('', '');
+        return true;
+      }
+      if (code === 'SIGN_IN_EXPIRED') {
+        showSignIn('Your Google sign-in has expired. Please sign in again.', 'warn');
+        return true;
+      }
+      if (code === 'WRONG_ACCOUNT') {
+        chooseAccountNext = true;
+        const who = data.signedInAs ? `You are signed in as ${data.signedInAs}. ` : '';
+        showSignIn(`${who}That account cannot be used for this offer. Sign in with the account your partner sent it to. It must also be allowed to manage the Google Cloud project.`, 'err');
+        return true;
+      }
+      if (code === 'SIGN_IN_UNAVAILABLE') {
+        googleToken = '';
+        loadingEl.classList.add('hidden');
+        detailsEl.classList.add('hidden');
+        signinEl.classList.add('hidden');
+        showBanner(SIGNIN_NOT_SET_UP_MSG, 'err');
+        return true;
+      }
+      if (code === 'SIGN_IN_CHECK_FAILED') {
+        showSignIn('We could not check your Google sign-in right now. Please try again in a moment.', 'err');
+        return true;
+      }
+      return false;
+    }
+
+    function formatPoolLabel(balcName) {
+      const text = String(balcName || '').trim();
+      const parts = text.split('/');
+      if (parts.length >= 4 && parts[2] === 'billingAccountLicenseConfigs') {
+        const poolId = parts[3];
+        return poolId.length > 24 ? `Pool ${poolId.slice(0, 8)}...${poolId.slice(-4)}` : `Pool ${poolId}`;
+      }
+      return text;
+    }
+
+    function clearStoredToken() {
+      if (storageKey) {
+        try { window.sessionStorage.removeItem(storageKey); } catch (_) {}
+      }
+    }
+
+    function showBanner(msg, kind) {
+      bannerEl.textContent = msg;
+      bannerEl.className = `banner ${kind}`;
+    }
+
+    async function loadApproval() {
+      if (!allocationId || !approvalToken) {
+        loadingEl.classList.add('hidden');
+        showBanner('This approval link is incomplete. Ask your partner to resend it.', 'err');
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/allocations/${encodeURIComponent(allocationId)}/approval`, {
+          method: 'GET',
+          headers: authHeaders({ 'X-Approval-Token': approvalToken }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          if (handleSignInProblem(resp.status, data)) return;
+          const err = new Error(data.error || `HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
+        }
+
+        if (data.signedInAs) {
+          document.getElementById('who-email').textContent = data.signedInAs;
+          whoEl.classList.remove('hidden');
+        } else {
+          whoEl.classList.add('hidden');
+        }
+        signinEl.classList.add('hidden');
+
+        if (data.demoMode) {
+          document.getElementById('demo-banner').classList.remove('hidden');
+        }
+        loadedPendingSeats = Number(data.pendingSeats || 0);
+        loadedAllocatedSeats = Number(data.allocatedSeats || 0);
+        loadedProjectNumber = String(data.projectNumber || '').trim();
+        const loc = String(data.location || 'global').toLowerCase();
+        const balcEl = document.getElementById('d-balc');
+
+        document.getElementById('d-recipient').textContent = data.recipientName;
+        document.getElementById('d-project').textContent = `projects/${data.projectNumber}`;
+        document.getElementById('d-location').textContent = REGION_LABELS[loc] || data.location;
+        balcEl.textContent = data.poolDisplayName || formatPoolLabel(data.balcName);
+        balcEl.title = data.balcName;
+
+        const emailDt = document.getElementById('dt-email');
+        const emailDd = document.getElementById('d-email');
+        if (data.recipientAdminEmail) {
+          emailDd.textContent = data.recipientAdminEmail;
+          emailDt.classList.remove('hidden');
+          emailDd.classList.remove('hidden');
+        } else {
+          emailDt.classList.add('hidden');
+          emailDd.classList.add('hidden');
+        }
+
+        document.getElementById('d-allocated').textContent = String(loadedAllocatedSeats);
+        document.getElementById('d-pending').textContent = `+${loadedPendingSeats} seats`;
+
+        const expDt = document.getElementById('dt-expires');
+        const expDd = document.getElementById('d-expires');
+        if (data.approvalExpiresAt) {
+          const parsedExp = new Date(data.approvalExpiresAt);
+          expDd.textContent = Number.isNaN(parsedExp.getTime())
+            ? data.approvalExpiresAt
+            : parsedExp.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+          expDt.classList.remove('hidden');
+          expDd.classList.remove('hidden');
+        } else {
+          expDt.classList.add('hidden');
+          expDd.classList.add('hidden');
+        }
+
+        loadingEl.classList.add('hidden');
+        detailsEl.classList.remove('hidden');
+      } catch (err) {
+        loadingEl.classList.add('hidden');
+        if (err && err.status === 429) {
+          showBanner('Too many requests. Please wait a moment and reload this page.', 'err');
+        } else {
+          showBanner(LINK_INVALID_MSG, 'err');
+        }
+      }
+    }
+
+    async function submitDecision(decision) {
+      btnApprove.disabled = true;
+      btnReject.disabled = true;
+      btnApprove.textContent = decision === 'APPROVE' ? 'Accepting...' : 'Accept Seats';
+      btnReject.textContent = decision === 'REJECT' ? 'Declining...' : 'Decline';
+      try {
+        const resp = await fetch(`/api/allocations/${encodeURIComponent(allocationId)}/decide`, {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ approvalToken, decision }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          if (handleSignInProblem(resp.status, data)) {
+            btnApprove.disabled = false;
+            btnReject.disabled = false;
+            btnApprove.textContent = 'Accept Seats';
+            btnReject.textContent = 'Decline';
+            return;
+          }
+          const err = new Error(data.error || `HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
+        }
+
+        clearStoredToken();
+        googleToken = '';
+        btnSwitch.classList.add('hidden');
+        actionsEl.classList.add('hidden');
+
+        if (decision === 'APPROVE') {
+          const updatedTotal = data.licenseConfig && data.licenseConfig.licenseCount !== undefined
+            ? Number(data.licenseConfig.licenseCount)
+            : loadedAllocatedSeats + loadedPendingSeats;
+          document.getElementById('d-allocated').textContent = String(updatedTotal);
+          document.getElementById('d-pending').textContent = '0';
+          const target = data.licenseConfig && data.licenseConfig.name
+            ? ` (${data.licenseConfig.name})`
+            : '';
+          showBanner(
+            `Done! ${loadedPendingSeats} seats have been added to your project${target}. You can now assign them to users in Google Cloud Console -> Gemini Enterprise -> Licenses.`,
+            'ok'
+          );
+          if (loadedProjectNumber && linkSeatsEl && postAcceptSeatsEl) {
+            linkSeatsEl.setAttribute('href', `/seats?project=${encodeURIComponent(loadedProjectNumber)}`);
+            postAcceptSeatsEl.classList.remove('hidden');
+          }
+        } else {
+          document.getElementById('d-pending').textContent = '0';
+          showBanner('Declined. No seats were added to your project.', 'ok');
+        }
+      } catch (err) {
+        btnApprove.disabled = false;
+        btnReject.disabled = false;
+        btnApprove.textContent = 'Accept Seats';
+        btnReject.textContent = 'Decline';
+        if (err && err.status === 429) {
+          showBanner('Too many requests. Please try again in a moment.', 'err');
+        } else if (err && err.status === 403) {
+          showBanner(LINK_INVALID_MSG, 'err');
+        } else {
+          showBanner(err.message || 'Could not save your response. Please try again.', 'err');
+        }
+      }
+    }
+
+    btnApprove.addEventListener('click', () => submitDecision('APPROVE'));
+    btnReject.addEventListener('click', () => submitDecision('REJECT'));
+    btnSignin.addEventListener('click', startSignIn);
+    btnSwitch.addEventListener('click', () => {
+      chooseAccountNext = true;
+      showSignIn('', '');
+    });
+    loadApproval();
+  </script>
+</body>
+</html>

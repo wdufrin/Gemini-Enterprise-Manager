@@ -28,6 +28,7 @@ import { GroupAssignmentsTab } from '../components/license/GroupAssignmentsTab';
 import { LicenseModals } from '../components/license/LicenseModals';
 import { PrunerDeploymentModal } from '../components/license/PrunerDeploymentModal';
 import { RestrictAntigravityTab } from '../components/license/RestrictAntigravityTab';
+import { LicenseBrokerTab } from '../components/license/broker/LicenseBrokerTab';
 
 export interface LicensePageProps {
   projectNumber: string;
@@ -46,6 +47,7 @@ const LICENSE_TAB_ITEMS: readonly TabItem<LicenseTabId>[] = [
   { id: 'group_assignments', label: 'Group Assignments' },
   { id: 'automated_pruner', label: 'Automated Pruner' },
   { id: 'restrict_antigravity', label: 'Restrict Antigravity' },
+  { id: 'license_broker', label: 'License Broker' },
 ];
 
 const LicensePage: React.FC<LicensePageProps> = ({
@@ -131,7 +133,11 @@ const LicensePage: React.FC<LicensePageProps> = ({
         consolePage={Page.LICENSE}
         projectId={projectId}
         projectNumber={projectNumber}
-        onRefresh={() => void licenseState.fetchUserLicenses(true)}
+        onRefresh={
+          licenseState.activeTab === 'license_broker'
+            ? undefined
+            : () => void licenseState.fetchUserLicenses(true)
+        }
         isRefreshing={licenseState.isLicensesLoading}
         refreshDisabled={!projectNumber}
       >
@@ -244,6 +250,7 @@ const LicensePage: React.FC<LicensePageProps> = ({
           fetchBillingConfigs={licenseState.fetchBillingConfigs}
           setDistributeModalProps={licenseState.setDistributeModalProps}
           setRetractModalProps={licenseState.setRetractModalProps}
+          onOpenLicenseBroker={() => licenseState.setActiveTab('license_broker')}
         />
       ) : licenseState.activeTab === 'user_store_policy' ? (
         <UserStoreConfigTab
@@ -280,6 +287,16 @@ const LicensePage: React.FC<LicensePageProps> = ({
           appLocation={licenseState.apiConfig.appLocation}
           userProfile={userProfile}
           onNavigate={onNavigate}
+        />
+      ) : licenseState.activeTab === 'license_broker' ? (
+        <LicenseBrokerTab
+          projectNumber={projectNumber}
+          projectId={projectId}
+          billingAccountId={licenseState.billingAccountId}
+          setBillingAccountId={licenseState.setBillingAccountId}
+          availableBillingAccounts={licenseState.availableBillingAccounts}
+          isBillingAccountsLoading={licenseState.isBillingAccountsLoading}
+          onBuildTriggered={handleBuildTriggered}
         />
       ) : (
         <PrunerDeploymentModal
