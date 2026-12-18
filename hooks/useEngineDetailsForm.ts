@@ -120,7 +120,10 @@ const resolveFeatureInitialValue = (
     if (apiVal === 'FEATURE_STATE_ON' || apiVal === 'FEATURE_STATE_OFF') {
         return apiVal === 'FEATURE_STATE_ON';
     }
-    if (disableVal === 'FEATURE_STATE_ON' || disableVal === 'FEATURE_STATE_OFF') {
+    if (
+        f.key !== 'canvas-workspace' &&
+        (disableVal === 'FEATURE_STATE_ON' || disableVal === 'FEATURE_STATE_OFF')
+    ) {
         return disableVal !== 'FEATURE_STATE_ON';
     }
     if (effectiveVal === 'FEATURE_STATE_ON' || effectiveVal === 'FEATURE_STATE_OFF') {

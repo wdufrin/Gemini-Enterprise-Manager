@@ -432,9 +432,10 @@ describe('useEngineDetailsForm hook — feature flags and custom flag management
       expect(result.current.isLoadingIdp).toBe(false);
     });
 
-    // Legacy disable-projects=OFF and disable-canvas-workspace=OFF initialize positive keys to true
+    // Legacy disable-projects=OFF initializes projects=true, while obsolete disable-canvas-workspace=OFF
+    // must NOT auto-opt an engine into unlaunched Google Workspace Canvas (workspaceagent.googleapis.com)
     expect(result.current.features['projects']).toBe(true);
-    expect(result.current.features['canvas-workspace']).toBe(true);
+    expect(result.current.features['canvas-workspace']).toBe(false);
     expect(result.current.formData.includeCrossDomainDocuments).toBe(true);
 
     // None of the ignored legacy keys should appear as custom cards
@@ -456,7 +457,7 @@ describe('useEngineDetailsForm hook — feature flags and custom flag management
     const submittedFeatures = updateCall[1].features as Record<string, string>;
     expect(submittedFeatures['projects']).toBe('FEATURE_STATE_OFF');
     expect(submittedFeatures['disable-projects']).toBe('FEATURE_STATE_ON');
-    expect(submittedFeatures['canvas-workspace']).toBe('FEATURE_STATE_ON');
+    expect(submittedFeatures['canvas-workspace']).toBe('FEATURE_STATE_OFF');
     expect(submittedFeatures['disable-canvas-workspace']).toBeUndefined();
     expect(submittedFeatures['disable-skills']).toBeUndefined();
     expect(submittedFeatures['cross-domain-documents']).toBeUndefined();
