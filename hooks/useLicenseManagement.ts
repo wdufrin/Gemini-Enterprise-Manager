@@ -44,7 +44,8 @@ export type LicenseTabId =
   | 'user_store_policy'
   | 'group_assignments'
   | 'automated_pruner'
-  | 'restrict_antigravity';
+  | 'restrict_antigravity'
+  | 'license_broker';
 
 const VALID_LICENSE_TABS: readonly LicenseTabId[] = [
   'user_licenses',
@@ -53,6 +54,7 @@ const VALID_LICENSE_TABS: readonly LicenseTabId[] = [
   'group_assignments',
   'automated_pruner',
   'restrict_antigravity',
+  'license_broker',
 ];
 
 function getInitialLicenseTab(preferredTab?: unknown): LicenseTabId {
@@ -347,7 +349,7 @@ export function useLicenseManagement(projectNumber: string, preferredTab?: Licen
   }, [projectNumber, apiConfig.appLocation]);
 
   useEffect(() => {
-    if (activeTab === 'allocations' && projectNumber) {
+    if ((activeTab === 'allocations' || activeTab === 'license_broker') && projectNumber) {
       fetchAvailableBillingAccounts();
     }
   }, [activeTab, projectNumber, fetchAvailableBillingAccounts]);

@@ -14,10 +14,14 @@
  * limitations under the License.
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Spinner from '../Spinner';
 import { BillingAccount, BillingAccountLicenseConfig } from './types';
 import { DistributeModalData, RetractModalData } from '../../types';
+import {
+  BROKER_URL_CHANGED_EVENT,
+  getStoredBrokerUrl,
+} from '../../services/api/licenseBroker';
 
 interface AllocationsTabProps {
   projectNumber: string;
@@ -34,6 +38,7 @@ interface AllocationsTabProps {
   fetchBillingConfigs: () => void;
   setDistributeModalProps: (props: DistributeModalData) => void;
   setRetractModalProps: (props: RetractModalData) => void;
+  onOpenLicenseBroker?: () => void;
 }
 
 export const AllocationsTab: React.FC<AllocationsTabProps> = ({
@@ -51,9 +56,48 @@ export const AllocationsTab: React.FC<AllocationsTabProps> = ({
   fetchBillingConfigs,
   setDistributeModalProps,
   setRetractModalProps,
+  onOpenLicenseBroker,
 }) => {
+  const [configuredBrokerUrl, setConfiguredBrokerUrl] = useState<string>(() =>
+    getStoredBrokerUrl(billingAccountId),
+  );
+
+  useEffect(() => {
+    const syncBrokerUrl = () => setConfiguredBrokerUrl(getStoredBrokerUrl(billingAccountId));
+    syncBrokerUrl();
+    window.addEventListener(BROKER_URL_CHANGED_EVENT, syncBrokerUrl);
+    window.addEventListener('storage', syncBrokerUrl);
+    return () => {
+      window.removeEventListener(BROKER_URL_CHANGED_EVENT, syncBrokerUrl);
+      window.removeEventListener('storage', syncBrokerUrl);
+    };
+  }, [billingAccountId]);
+
   return (
     <div className="space-y-6">
+      {configuredBrokerUrl && (
+        <div
+          role="status"
+          data-testid="broker-pst-conflict-banner"
+          className="p-4 bg-amber-950/40 border border-amber-700/80 rounded-lg flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="text-xs text-amber-100 leading-relaxed">
+            <strong className="text-amber-200 font-semibold">Managed by License Broker:</strong>{' '}
+            Your License Broker is active for this billing account. Taking seats back here uses
+            today&apos;s 1-per-day Google return limit and delays your Broker&apos;s scheduled
+            returns until tomorrow.
+          </div>
+          {onOpenLicenseBroker && (
+            <button
+              type="button"
+              onClick={onOpenLicenseBroker}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-md shrink-0 transition-colors"
+            >
+              Go to License Broker
+            </button>
+          )}
+        </div>
+      )}
       <div className="bg-gray-800 p-6 rounded-lg shadow-md border border-gray-700">
         <h3 className="text-lg font-semibold text-white mb-4">Manage License Allocations</h3>
         <div className="flex gap-4 items-end">

@@ -411,6 +411,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         action: () => goSubRoute('/licenses?tab=restrict_antigravity', Page.LICENSE),
       },
       {
+        id: 'sub-license-broker',
+        label: 'Share Licenses Across Projects (License Broker)',
+        category: 'Operations & FinOps',
+        description:
+          'Lend Gemini Enterprise seats across projects with approval links, private seat counts, and scheduled seat returns',
+        keywords: [
+          'license broker',
+          'share licenses',
+          'lend seats',
+          'approval link',
+          'return seats',
+          'cleanup kit',
+        ],
+        badge: 'Sub-Tab',
+        action: () => goSubRoute('/licenses?tab=license_broker', Page.LICENSE),
+      },
+      {
         id: 'sub-vanity-urls',
         label: 'Domains & Vanity URLs (GLB / Private PSC)',
         category: 'Apps & Agents',

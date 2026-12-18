@@ -73,6 +73,8 @@ const SUB_TAB_LABELS: Record<string, string> = {
   user_store_policy: 'Auto-Licensing & Overage',
   group_assignments: 'Group Assignments',
   automated_pruner: 'Automated License Pruner',
+  restrict_antigravity: 'Restrict Antigravity',
+  license_broker: 'License Broker',
   // Authorizations
   credentials: 'OAuth Credentials',
   'wif-validator': 'Workforce Pool Validator',

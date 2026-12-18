@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     https://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your Gemini Enterprise Seats</title>
+  <meta name="broker-signin-required" content="__BROKER_SIGNIN_REQUIRED__" />
+  <meta name="broker-signin-client-id" content="__BROKER_SIGNIN_CLIENT_ID__" />
+  <meta name="broker-signin-scopes" content="__BROKER_SIGNIN_SCOPES__" />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #0b1220;
+      --line: #334155;
+      --fg: #f8fafc;
+      --muted: #94a3b8;
+      --blue: #3b82f6;
+      --blue-hover: #2563eb;
+      --emerald: #34d399;
+      --emerald-bg: rgba(16, 185, 129, 0.14);
+      --amber: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --red: #fca5a5;
+      --red-bg: rgba(239, 68, 68, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 860px; margin: 36px auto; padding: 0 18px 40px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .hd {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(59, 130, 246, 0.08), transparent);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hd h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .badge-info { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35); }
+    .badge-ok { background: var(--emerald-bg); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.3); }
+    .badge-warn { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
+    .badge-muted { background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid rgba(148, 163, 184, 0.25); }
+    .body { padding: 22px 24px; }
+    .section { margin-top: 24px; }
+    .section-hd { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 8px; }
+    h2 { font-size: 14px; font-weight: 600; margin: 0; color: var(--fg); }
+    .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .tile {
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--blue);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .tile.tile-warn { border-top-color: var(--amber); }
+    .tile.tile-muted { border-top-color: #64748b; }
+    .tile .num { font-size: 28px; font-weight: 700; line-height: 1.15; margin-bottom: 4px; }
+    .tile .lbl { color: var(--muted); font-size: 12px; }
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-alt);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: rgba(30, 41, 59, 0.7);
+    }
+    tr:last-child td { border-bottom: 0; }
+    .num-col { text-align: right; font-variant-numeric: tabular-nums; }
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-alt);
+      overflow: hidden;
+    }
+    li {
+      padding: 12px 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    li:first-child { border-top: 0; }
+    .main-line { font-weight: 600; color: var(--fg); }
+    .small { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .signin-panel {
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .signin-panel p { margin: 0 0 16px; color: #cbd5e1; }
+    .btn {
+      display: inline-block;
+      padding: 10px 20px;
+      min-height: 42px;
+      border-radius: 8px;
+      border: 1px solid var(--blue);
+      background: var(--blue);
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--blue-hover); border-color: var(--blue-hover); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .banner { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+    .banner.warn { background: var(--amber-bg); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.35); }
+    .banner.err { background: var(--red-bg); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.35); }
+    .note {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 24px 0 0;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 600px) {
+      main { margin: 16px auto; padding: 0 12px 28px; }
+      .hd, .body { padding: 16px; }
+      .tiles { grid-template-columns: 1fr; }
+      li { flex-direction: column; align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="demo-banner" class="banner warn hidden" role="alert">
+      <strong>Practice Mode (Demo Data):</strong> These are sample seats, not real licenses.
+    </div>
+    <section class="card" aria-labelledby="page-title">
+      <div class="hd">
+        <div>
+          <h1 id="page-title">Your Gemini Enterprise Seats</h1>
+          <div id="subtitle" class="sub">See the seats your organization has, what you received, and who they are from.</div>
+        </div>
+        <span id="project-badge" class="badge badge-info hidden"></span>
+      </div>
+      <div class="body">
+        <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+        <div id="signin" class="signin-panel">
+          <p>Sign in with your Google account to see your organization's seats. Use an account that can view your Google Cloud project.</p>
+          <button id="btn-signin" class="btn" type="button">Sign in with Google</button>
+        </div>
+
+        <div id="seats" class="hidden">
+          <div class="tiles">
+            <div class="tile">
+              <div id="n-held" class="num">0</div>
+              <div class="lbl">Seats you have now</div>
+            </div>
+            <div class="tile tile-warn">
+              <div id="n-waiting" class="num">0</div>
+              <div class="lbl">Offered, waiting for answer</div>
+            </div>
+            <div class="tile tile-muted">
+              <div id="n-returned" class="num">0</div>
+              <div class="lbl">Seats returned</div>
+            </div>
+          </div>
+
+          <div id="sec-offers" class="section">
+            <div class="section-hd">
+              <h2>Offers waiting for you</h2>
+              <span class="badge badge-warn">Action via invite email</span>
+            </div>
+            <ul id="list-offers"></ul>
+            <p class="small">To accept or decline an offer, the person it was sent to should open the invite link they received. It cannot be opened from this page.</p>
+          </div>
+
+          <div id="sec-holdings" class="section">
+            <div class="section-hd">
+              <h2>Seats you have now</h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Pool</th>
+                    <th>Region</th>
+                    <th class="num-col">Seats</th>
+                    <th class="num-col">Assigned</th>
+                    <th class="num-col">Active (30d)</th>
+                    <th>Usage Sync</th>
+                  </tr>
+                </thead>
+                <tbody id="tb-holdings"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="sec-received" class="section">
+            <div class="section-hd"><h2>Seats you received</h2></div>
+            <ul id="list-received"></ul>
+          </div>
+
+          <div id="sec-returned" class="section">
+            <div class="section-hd"><h2>Seats returned</h2></div>
+            <ul id="list-returned"></ul>
+          </div>
+
+          <p class="note">
+            This page only shows information; nothing here can be changed from it.
+            It shows seat totals only, never which people in your organization use a seat.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const projectNumber = (new URLSearchParams(window.location.search).get('project') || '').trim();
+    const REGION_LABELS = { global: 'Global', us: 'US', eu: 'EU' };
+    const bannerEl = document.getElementById('status-banner');
+    const projectBadgeEl = document.getElementById('project-badge');
+    if (projectNumber) {
+      projectBadgeEl.textContent = `Project ${projectNumber}`;
+      projectBadgeEl.classList.remove('hidden');
+    }
+
+    function showError(msg) {
+      bannerEl.textContent = msg;
+      bannerEl.className = 'banner err';
+    }
+
+    function formatDate(iso) {
+      const parsed = new Date(iso);
+      return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString(undefined, { dateStyle: 'medium' });
+    }
+
+    function seatWord(n) {
+      return n === 1 ? '1 seat' : `${n} seats`;
+    }
+
+    function addRow(listEl, mainText, smallText, badgeText, badgeClass) {
+      const li = document.createElement('li');
+      const text = document.createElement('div');
+      const main = document.createElement('div');
+      main.className = 'main-line';
+      main.textContent = mainText;
+      text.appendChild(main);
+      if (smallText) {
+        const small = document.createElement('div');
+        small.className = 'small';
+        small.textContent = smallText;
+        text.appendChild(small);
+      }
+      li.appendChild(text);
+      if (badgeText) {
+        const badge = document.createElement('span');
+        badge.className = `badge ${badgeClass || 'badge-muted'}`;
+        badge.textContent = badgeText;
+        li.appendChild(badge);
+      }
+      listEl.appendChild(li);
+    }
+
+    function fillSection(name, items, addItem) {
+      document.getElementById(`sec-${name}`).classList.toggle('hidden', items.length === 0);
+      const listEl = document.getElementById(`list-${name}`);
+      listEl.textContent = '';
+      items.forEach((item) => addItem(listEl, item));
+    }
+
+    function fillHoldingsTable(holdings) {
+      document.getElementById('sec-holdings').classList.toggle('hidden', holdings.length === 0);
+      const tbody = document.getElementById('tb-holdings');
+      tbody.textContent = '';
+      holdings.forEach((held) => {
+        const tr = document.createElement('tr');
+        const region = REGION_LABELS[held.region] || held.region;
+        const reported = formatDate(held.usageReportedAt);
+        const cells = [
+          { text: held.pool, cls: 'main-line' },
+          { text: region, cls: '' },
+          { text: String(held.seats), cls: 'num-col' },
+          { text: held.assigned === null ? 'Not reported' : String(held.assigned), cls: 'num-col' },
+          { text: held.usedLast30Days === null ? 'Not reported' : String(held.usedLast30Days), cls: 'num-col' },
+        ];
+        cells.forEach((cell) => {
+          const td = document.createElement('td');
+          if (cell.cls) td.className = cell.cls;
+          td.textContent = cell.text;
+          tr.appendChild(td);
+        });
+        const syncTd = document.createElement('td');
+        const syncBadge = document.createElement('span');
+        if (held.assigned === null) {
+          syncBadge.className = 'badge badge-muted';
+          syncBadge.textContent = 'Not set up';
+        } else {
+          syncBadge.className = 'badge badge-ok';
+          syncBadge.textContent = reported ? `Synced ${reported}` : 'Synced';
+        }
+        syncTd.appendChild(syncBadge);
+        tr.appendChild(syncTd);
+        tbody.appendChild(tr);
+      });
+    }
+
+    function render(data) {
+      document.getElementById('demo-banner').classList.toggle('hidden', !data.demoMode);
+      document.getElementById('subtitle').textContent = `From ${data.from} · for ${data.clientName}`;
+      if (data.projectNumber) {
+        projectBadgeEl.textContent = `Project ${data.projectNumber}`;
+        projectBadgeEl.classList.remove('hidden');
+      }
+      document.getElementById('n-held').textContent = String(data.seatsHeld);
+      document.getElementById('n-waiting').textContent = String(data.seatsWaiting);
+      document.getElementById('n-returned').textContent = String(data.seatsReturned);
+
+      fillSection('offers', data.offers, (listEl, offer) => {
+        const expires = formatDate(offer.expiresAt);
+        addRow(
+          listEl,
+          `${seatWord(offer.seats)} offered · ${offer.pool}`,
+          expires ? `Answer by ${expires}` : '',
+          'Waiting',
+          'badge-warn'
+        );
+      });
+
+      fillHoldingsTable(data.holdings);
+
+      fillSection('received', data.received, (listEl, grant) => {
+        const when = formatDate(grant.acceptedAt);
+        addRow(
+          listEl,
+          `${seatWord(grant.seats)} · ${grant.pool}`,
+          when ? `Accepted ${when}` : 'Received earlier (date not recorded)',
+          'Active',
+          'badge-ok'
+        );
+      });
+
+      fillSection('returned', data.returned, (listEl, ret) => {
+        const when = formatDate(ret.returnedAt);
+        addRow(
+          listEl,
+          `${seatWord(ret.seats)} · ${ret.pool}`,
+          when ? `Returned ${when}` : '',
+          'Returned',
+          'badge-muted'
+        );
+      });
+
+      document.getElementById('signin').classList.add('hidden');
+      document.getElementById('seats').classList.remove('hidden');
+      bannerEl.className = 'banner hidden';
+    }
+
+    async function loadSeats(signInToken) {
+      try {
+        const resp = await fetch(`/api/client/seats?project=${encodeURIComponent(projectNumber)}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${signInToken}` },
+        });
+        if (resp.status === 429) {
+          showError('Too many requests. Please wait a moment and try again.');
+          return;
+        }
+        if (resp.status === 503) {
+          showError('Could not check your project access right now. Please try again in a moment.');
+          return;
+        }
+        if (!resp.ok) {
+          useAnotherAccountNext = true;
+          showError('We could not show seats for this sign-in. Check that you opened the link you were sent and that your Google account can view your Google Cloud project, then sign in again. If it still does not work, ask the organization that shares seats with you.');
+          return;
+        }
+        render(await resp.json());
+      } catch (_) {
+        showError('Could not reach the server. Please check your connection and try again.');
+      }
+    }
+
+    function readSetting(name) {
+      const el = document.querySelector(`meta[name="${name}"]`);
+      return el ? (el.getAttribute('content') || '').trim() : '';
+    }
+    const signinClientId = readSetting('broker-signin-client-id');
+    const signinScopes = readSetting('broker-signin-scopes');
+    const btnSignin = document.getElementById('btn-signin');
+    let tokenClient = null;
+    let useAnotherAccountNext = false;
+
+    function loadGoogleScript() {
+      return new Promise((resolve, reject) => {
+        if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+          resolve();
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Google sign-in could not load.'));
+        document.head.appendChild(script);
+      });
+    }
+
+    function onGoogleToken(resp) {
+      btnSignin.disabled = false;
+      if (!resp || resp.error || !resp.access_token) {
+        showError('Sign-in did not finish. Please try again.');
+        return;
+      }
+      const needed = signinScopes.split(' ').filter((s) => s.startsWith('https://'));
+      const oauth2 = window.google.accounts.oauth2;
+      if (needed.length && oauth2.hasGrantedAllScopes && !oauth2.hasGrantedAllScopes(resp, ...needed)) {
+        useAnotherAccountNext = true;
+        showError('To continue, tick every box on the Google screen so we can check your access to the project, then sign in again.');
+        return;
+      }
+      loadSeats(resp.access_token);
+    }
+
+    async function signIn() {
+      if (!signinClientId) {
+        showError('Sign-in is not set up for this page yet. Please ask the organization that shares seats with you.');
+        return;
+      }
+      btnSignin.disabled = true;
+      try {
+        if (!tokenClient) {
+          await loadGoogleScript();
+          tokenClient = window.google.accounts.oauth2.initTokenClient({
+            client_id: signinClientId,
+            scope: signinScopes,
+            callback: onGoogleToken,
+            error_callback: () => {
+              btnSignin.disabled = false;
+              showError('The Google sign-in window was closed or blocked. Allow pop-ups for this page and try again.');
+            },
+          });
+        }
+        tokenClient.requestAccessToken({ prompt: useAnotherAccountNext ? 'select_account' : '' });
+      } catch (_) {
+        btnSignin.disabled = false;
+        showError('Google sign-in could not load. Check your connection, turn off any blocker for this page, and reload.');
+      }
+    }
+
+    btnSignin.addEventListener('click', signIn);
+  </script>
+</body>
+</html>
