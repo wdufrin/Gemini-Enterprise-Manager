@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { hasEnabledGemini3TextModel } from './ModelConfigurationSection';
 import { FEATURE_DEFS, IGNORED_LEGACY_FEATURE_KEYS } from './featuresCatalog';
 import {
     STANDARD_ENTERPRISE_MODELS,
@@ -255,5 +256,29 @@ describe('modelsCatalog integrity, visibility inference, and workflow filtering'
         expect(getModelDefaultDescription('gemini-2.5-flash')).toMatch(/legacy|retired/i);
         expect(getModelDefaultDescription('gemini-2.5-flash')).toContain('gemini-3.8-flash');
         expect(getModelDefaultDescription('openai-gpt-6_1-sol')).toContain('OpenAI');
+    });
+
+    it('detects whether at least one Gemini 3.x text model is enabled (ignoring image-only models and staged removals)', () => {
+        expect(
+            hasEnabledGemini3TextModel({
+                'gemini-4-neon': true,
+                'gemini-3.1-flash-image-preview': true,
+                'gemini-3.8-flash': false,
+            }),
+        ).toBe(false);
+
+        expect(
+            hasEnabledGemini3TextModel({
+                'gemini-4-neon': true,
+                'gemini-3.8-flash': true,
+            }),
+        ).toBe(true);
+
+        expect(
+            hasEnabledGemini3TextModel(
+                { 'gemini-3.8-flash': true },
+                new Set(['gemini-3.8-flash']),
+            ),
+        ).toBe(false);
     });
 });

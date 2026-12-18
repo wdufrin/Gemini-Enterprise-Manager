@@ -37,7 +37,17 @@ interface ModelConfigurationSectionProps {
     appLocation?: string;
     googleInternalEnrollment?: boolean | null;
     trustedTesterEnrollment?: boolean | null;
+    isCanvasEnabled?: boolean;
 }
+
+export const hasEnabledGemini3TextModel = (
+    modelConfigs: Record<string, boolean>,
+    removedModelKeys: ReadonlySet<string> = new Set(),
+): boolean =>
+    Object.entries(modelConfigs).some(
+        ([id, enabled]) =>
+            enabled && !removedModelKeys.has(id) && /^gemini-3(?:\.\d+)?-/.test(id) && !/image/i.test(id),
+    );
 
 const EMPTY_MODEL_KEY_SET: ReadonlySet<string> = new Set();
 const MODEL_CATEGORIES = ['All', 'Pro / Reasoning', 'Flash / Speed', 'Vision & Image', 'Partner (3P)', 'Preview Models'];
@@ -59,6 +69,7 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
     appLocation = 'global',
     googleInternalEnrollment,
     trustedTesterEnrollment,
+    isCanvasEnabled = false,
 }) => {
     const {
         enrollment: ctxEnrollment,
@@ -157,9 +168,54 @@ export const ModelConfigurationSection: React.FC<ModelConfigurationSectionProps>
         </span>
     ) : undefined;
 
+    const showCanvasModelWarning = useMemo(
+        () => Boolean(isCanvasEnabled) && !hasEnabledGemini3TextModel(modelConfigs, removedModelKeys),
+        [isCanvasEnabled, modelConfigs, removedModelKeys],
+    );
+
+    const suggestedGemini3Model = useMemo(() => {
+        const candidates = dynamicModels.filter(
+            (m) => /^gemini-3(?:\.\d+)?-/.test(m.id) && !/image/i.test(m.id) && !isModelRestricted(m),
+        );
+        return (
+            candidates.find((m) => m.id === 'gemini-3.8-flash') ||
+            candidates.find((m) => m.id === 'gemini-3-flash') ||
+            candidates[0] ||
+            null
+        );
+    }, [dynamicModels, isModelRestricted]);
+
     return (
         <CollapsibleSection title="Model Configuration" badge={sectionBadge}>
             <div className="space-y-4 p-4 bg-gray-900/40 rounded-md border border-gray-700/80">
+                {showCanvasModelWarning && (
+                    <div
+                        role="alert"
+                        className="p-3 rounded-lg bg-amber-950/40 border border-amber-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div className="space-y-1">
+                            <p className="text-xs font-bold text-amber-300">
+                                Canvas requires at least one Gemini 3.x text model
+                            </p>
+                            <p className="text-[11px] text-amber-200/85">
+                                <span className="font-semibold">Canvas Side-by-Side Editor</span> is enabled, but no
+                                Gemini 3.x text model (e.g. <code className="font-mono">gemini-3.8-flash</code> or{' '}
+                                <code className="font-mono">gemini-3-flash</code>) is selected. Disabling all Gemini 3.x
+                                text models omits <code className="font-mono">canvas_agent</code> from the orchestrator
+                                and causes Canvas document creation to fail.
+                            </p>
+                        </div>
+                        {suggestedGemini3Model && (
+                            <button
+                                type="button"
+                                onClick={() => onModelChange(suggestedGemini3Model.id)}
+                                className="px-3 py-1.5 text-xs font-bold rounded bg-amber-600 hover:bg-amber-500 text-white shrink-0 transition-colors"
+                            >
+                                Enable {suggestedGemini3Model.id}
+                            </button>
+                        )}
+                    </div>
+                )}
                 {restrictedConfiguredModels.length > 0 && (
                     <div
                         role="status"

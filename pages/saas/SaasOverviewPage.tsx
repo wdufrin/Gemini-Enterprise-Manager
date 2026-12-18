@@ -40,6 +40,14 @@ const FEATURE_LABELS: Record<string, { label: string; description: string; inver
   'google-search': { label: 'Google Search Grounding', description: 'Enable web grounding via Google Search.' },
   'google-browse': { label: 'Google Browse', description: 'Allow agents to browse live web pages.' },
   canvas: { label: 'Canvas', description: 'Enable interactive document/code canvas workspace.' },
+  'notebook-lm': {
+    label: 'Gemini Notebook (NotebookLM)',
+    description: 'Enable Gemini Notebook / NotebookLM for business on this workspace.',
+  },
+  'mcp-apps': {
+    label: 'MCP Interactive Apps',
+    description: 'Allow interactive MCP server UI apps (SEP-1865) to render inside chat.',
+  },
   'model-selector': { label: 'Model Selector', description: 'Let users switch between available Gemini models.' },
   'allow-auto-mode': { label: 'Auto Mode', description: 'Allow Gemini Agent to automatically choose models and tools.' },
   'personalization-memory': { label: 'Personalization Memory', description: 'Enable user-level memory across sessions.' },

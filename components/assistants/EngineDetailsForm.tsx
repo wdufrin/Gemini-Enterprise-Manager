@@ -301,6 +301,7 @@ const EngineDetailsForm: React.FC<EngineDetailsFormProps> = ({
                     appLocation={config.appLocation}
                     googleInternalEnrollment={googleInternalEnrollment}
                     trustedTesterEnrollment={trustedTesterEnrollment}
+                    isCanvasEnabled={Boolean(features['disable-canvas']) && !features['sobi']}
                 />
 
                 <SearchEngineConfigSection
